@@ -24,7 +24,7 @@ class ThreePhaseNetworkModel:
     """Immutable view of one feeder's base operating point and topology."""
 
     def __init__(self, engine: OpenDSSEngine, snapshot: PowerFlowSnapshot | None = None) -> None:
-        base = snapshot if snapshot is not None else engine.solve()
+        base = snapshot if snapshot is not None else engine.solve(advance_step=False)
 
         nodes: list[tuple[str, int]] = []
         voltages: list[float] = []

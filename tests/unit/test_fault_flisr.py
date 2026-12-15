@@ -11,9 +11,11 @@ from gridmind.modules.fault_flisr import (
     FaultDetector,
     FaultZoneLocator,
     FeederTopologyGraph,
+    FlisrCoordinator,
+    FlisrRestorer,
     load_flisr_config,
 )
-from gridmind.schemas import FaultType, StateEstimateResult
+from gridmind.schemas import FaultType, FlisrPlanEvent, StateEstimateResult
 from gridmind.simulation import OpenDSSEngine, TransformerThermalBank, load_c5791_config
 from gridmind.simulation.scenario_runner import ScenarioRunner
 from gridmind.simulation.virtual_sensors import SensorConfig, VirtualSensorEmulator
@@ -60,6 +62,8 @@ class _Harness:
         self.emulator = VirtualSensorEmulator(
             FULL_VISIBILITY, substation_bus=self.engine.source_bus
         )
+        # Built on the healthy base network, exactly as in production.
+        self.coordinator = FlisrCoordinator(self.engine, config, base_snapshot=base)
 
     def _frame_from(self, snapshot):
         thermal = self.bank.step_from_snapshot(snapshot, AMBIENT_C, DT_SECONDS)
@@ -354,3 +358,184 @@ def test_add_tie_switch_validates_inputs() -> None:
         engine.add_tie_switch("probe_bad_phase", "94", "135", phases=3)
     with pytest.raises(ValueError, match="phases"):
         engine.add_tie_switch("probe_bad_phase_count", "135", "160", phases=5)
+
+
+# ===================== PHASE 3: restorer and coordinator =================== #
+def test_coordinator_registration_is_idempotent(flisr_config) -> None:
+    engine = OpenDSSEngine.from_yaml(IEEE123_CONFIG)
+    engine.load()
+    first = FlisrCoordinator(engine, flisr_config)
+    second = FlisrCoordinator(engine, flisr_config)
+    assert first.graph.zone_of("60") == second.graph.zone_of("60")
+    assert len([name for name in engine.get_switch_states() if "gridmind_tie" in name]) == 4
+
+
+def test_flisr_plan_for_bus60_slg_restores_downstream_zone(harness: _Harness) -> None:
+    _snapshot, frame = harness.solve_faulted("60", "SLG")
+    coordinator = harness.coordinator
+    switches_before = harness.engine.get_switch_states()
+    fault_before = harness.engine.active_fault
+
+    plan = coordinator.process(frame)
+
+    assert plan.fault_detected is True
+    assert plan.fault_type is FaultType.SLG
+    assert plan.suspected_section == harness.graph.zone_of("60")
+    assert plan.radiality_verified is True
+    assert plan.powerflow_verified is True
+    assert plan.unserved_kw == pytest.approx(1975.0)
+    assert plan.restored_kw == pytest.approx(1425.0)
+    assert plan.requires_operator_approval is True
+    assert "60" in plan.affected_buses
+
+    actions = [step.action for step in plan.switching_sequence]
+    assert actions == ["OPEN", "OPEN", "OPEN", "CLOSE"]
+    assert [step.order for step in plan.switching_sequence] == [1, 2, 3, 4]
+    assert [step.switch_name for step in plan.switching_sequence[:3]] == [
+        "Line.Sw2",
+        "Line.Sw4",
+        "Line.Sw6",
+    ]
+    assert plan.switching_sequence[-1].switch_name == "Line.gridmind_tie_135_160"
+
+    # The caller's live engine is left completely untouched
+    assert harness.engine.get_switch_states() == switches_before
+    assert harness.engine.active_fault == fault_before
+    assert FlisrPlanEvent.model_validate_json(plan.model_dump_json()) == plan
+
+
+def test_flisr_plan_for_bus67_three_phase_restores_smaller_zone(harness: _Harness) -> None:
+    _snapshot, frame = harness.solve_faulted("67", "3PH")
+    plan = harness.coordinator.process(frame)
+
+    assert plan.fault_detected is True
+    assert plan.fault_type is FaultType.THREE_PHASE
+    assert plan.radiality_verified is True
+    assert plan.powerflow_verified is True
+    assert plan.unserved_kw == pytest.approx(1425.0)
+    assert plan.restored_kw == pytest.approx(320.0)
+    actions = [(step.action, step.switch_name) for step in plan.switching_sequence]
+    assert actions == [
+        ("OPEN", "Line.Sw4"),
+        ("OPEN", "Line.Sw5"),
+        ("CLOSE", "Line.gridmind_tie_151_300"),
+    ]
+
+
+def test_flisr_plan_for_ll_fault_is_classified_and_restored(harness: _Harness) -> None:
+    _snapshot, frame = harness.solve_faulted("67", "LL")
+    plan = harness.coordinator.process(frame)
+
+    assert plan.fault_detected is True
+    assert plan.fault_type is FaultType.LL
+    assert plan.radiality_verified is True
+    assert plan.powerflow_verified is True
+    assert plan.restored_kw == pytest.approx(320.0)
+
+
+def test_flisr_plan_for_zone_without_downstream_restoration_is_isolation_only(
+    harness: _Harness,
+) -> None:
+    _snapshot, frame = harness.solve_faulted("47", "SLG")
+    plan = harness.coordinator.process(frame)
+
+    assert plan.fault_detected is True
+    assert plan.restored_kw == 0.0
+    assert plan.radiality_verified is True
+    assert plan.powerflow_verified is True
+    assert [(step.action, step.switch_name) for step in plan.switching_sequence] == [
+        ("OPEN", "Line.Sw3")
+    ]
+
+
+def test_no_fault_frame_returns_clean_fast_path_plan(harness: _Harness) -> None:
+    _snapshot, frame = harness.base_frame()
+    plan = harness.coordinator.process(frame)
+
+    assert plan.fault_detected is False
+    assert plan.fault_type is FaultType.NONE
+    assert plan.switching_sequence == []
+    assert plan.restored_kw == 0.0
+    assert plan.requires_operator_approval is True
+
+
+def test_radiality_check_rejects_closed_loop(harness: _Harness) -> None:
+    restorer: FlisrRestorer = harness.coordinator.restorer
+    isolated = dict(harness.engine.get_switch_states())
+    for name in ("Line.Sw2", "Line.Sw4", "Line.Sw6"):
+        isolated[name] = False
+
+    # Two ties simultaneously energise the same island -> loop
+    looped = dict(isolated)
+    looped["Line.gridmind_tie_135_160"] = True
+    looped["Line.gridmind_tie_97_151"] = True
+    radial, _energized = restorer._radial_check(looped, frozenset({"60"}))
+    assert radial is False
+
+    single = dict(isolated)
+    single["Line.gridmind_tie_135_160"] = True
+    radial_ok, energized = restorer._radial_check(single, frozenset({"60"}))
+    assert radial_ok is True
+    assert "160" in energized
+    assert "60" not in energized
+
+
+def test_radiality_check_rejects_energising_faulted_zone(harness: _Harness) -> None:
+    restorer = harness.coordinator.restorer
+    # Fault in zone of bus 67: opening Sw4 + Sw5 isolates it; zone of bus 54 is
+    # still energised, so closing tie 54-94 would back-feed the faulted zone.
+    states = dict(harness.engine.get_switch_states())
+    states["Line.Sw4"] = False
+    states["Line.Sw5"] = False
+    states["Line.gridmind_tie_54_94"] = True
+    fault_buses = frozenset(harness.graph.zone(harness.graph.zone_of("67")).buses)
+    radial, _energized = restorer._radial_check(states, fault_buses)
+    assert radial is False
+
+
+def test_powerflow_check_rejects_voltage_violating_tie_and_accepts_verified_tie(
+    harness: _Harness,
+) -> None:
+    restorer = harness.coordinator.restorer
+    fault_buses = frozenset(harness.graph.zone(harness.graph.zone_of("60")).buses)
+    base_states = dict(harness.engine.get_switch_states())
+    for name in ("Line.Sw2", "Line.Sw4", "Line.Sw6"):
+        base_states[name] = False
+
+    # gridmind_tie_97_151 is radial for this fault but backfeeds reg4 in reverse
+    # and drops bus 160 below 0.90 p.u. -> OpenDSS verification must reject it.
+    rejected_states = dict(base_states)
+    rejected_states["Line.gridmind_tie_97_151"] = True
+    radial, energized = restorer._radial_check(rejected_states, fault_buses)
+    assert radial is True
+    try:
+        assert restorer._power_flow_ok(rejected_states, energized) is False
+
+        accepted_states = dict(base_states)
+        accepted_states["Line.gridmind_tie_135_160"] = True
+        radial_ok, energized_ok = restorer._radial_check(accepted_states, fault_buses)
+        assert radial_ok is True
+        assert restorer._power_flow_ok(accepted_states, energized_ok) is True
+    finally:
+        harness.engine.reset()
+
+
+def test_restorer_handles_fault_without_upstream_switch(harness: _Harness) -> None:
+    """A detection located inside the source zone has no upstream switch."""
+    _snapshot, frame = harness.base_frame()
+    switches_before = harness.engine.get_switch_states()
+    detection = FaultDetectionResult(
+        fault_detected=True,
+        fault_type=FaultType.SLG,
+        candidate_fault_buses=["150"],
+        min_voltage_pu=0.2,
+        max_current_ratio=1.0,
+        sagged_phases=[1],
+        surged_branches={},
+    )
+    plan = harness.coordinator.restorer.plan_restoration(frame, detection)
+    assert plan.fault_detected is True
+    assert plan.switching_sequence == []
+    assert plan.radiality_verified is False
+    assert plan.powerflow_verified is False
+    assert harness.engine.get_switch_states() == switches_before
