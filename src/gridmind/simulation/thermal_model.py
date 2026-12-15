@@ -273,6 +273,16 @@ class TransformerThermalModel:
         self._top_oil_c, self._hotspot_gradient_c = self.steady_state_c(load_factor_k, ambient_c)
         self._initialized = True
 
+    def set_cooling_efficiency(self, factor: float) -> None:
+        """Update the cooling efficiency factor (radiator fouling / fan degradation).
+
+        The current thermal state is preserved - only the ultimate top-oil rise
+        changes - which is the physically correct behaviour for a mid-run
+        degradation event.  The new configuration is re-validated.
+        """
+        updated = self._config.model_copy(update={"cooling_efficiency_factor": factor})
+        self._config = C5791Config.model_validate(updated.model_dump())
+
     def _derivatives(
         self, top_oil_c: float, gradient_c: float, load_factor_k: float, ambient_c: float
     ) -> tuple[float, float]:
@@ -382,6 +392,10 @@ class TransformerThermalBank:
     def model_for(self, transformer_name: str) -> TransformerThermalModel:
         return self._models[transformer_name]
 
+    def set_cooling_efficiency(self, transformer_name: str, factor: float) -> None:
+        """Apply a cooling-efficiency change to one registered transformer."""
+        self._models[transformer_name].set_cooling_efficiency(factor)
+
     @classmethod
     def from_snapshot(
         cls,
@@ -424,3 +438,8 @@ class TransformerThermalBank:
             name: self._models[name].step(metrics.load_factor_k, ambient_c, dt_seconds)
             for name, metrics in snapshot.transformer_metrics.items()
         }
+
+
+# Compatibility alias: the C57.91 nameplate configuration is also exported under
+# the descriptive name used by downstream Part B/C modules.
+TransformerThermalConfig = C5791Config

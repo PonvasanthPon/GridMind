@@ -334,6 +334,7 @@ class OpenDSSEngine:
         # --- caches rebuilt by load() ---
         self._bus_names: list[str] = []
         self._bus_nodes: dict[str, set[int]] = {}
+        self._source_bus: str = ""
         self._node_groups: list[tuple[str, list[tuple[int, int]]]] = []
         self._line_names: list[str] = []
         self._line_idx: dict[str, int] = {}
@@ -406,6 +407,26 @@ class OpenDSSEngine:
     @property
     def load_names(self) -> tuple[str, ...]:
         return tuple(self._load_names)
+
+    @property
+    def source_bus(self) -> str:
+        """Bus name of the circuit Vsource (the substation / source bus)."""
+        self._require_loaded()
+        return self._source_bus
+
+    def get_load_kw_by_name(self) -> dict[str, tuple[str, float]]:
+        """Return ``{load_name: (bus_id, actual_kw)}`` for every load element.
+
+        Reads the *current* (post-multiplier) active power, so virtual smart
+        meters derive their interval energy from real OpenDSS load power.
+        """
+        self._require_loaded()
+        loads: dict[str, tuple[str, float]] = {}
+        for index, name in enumerate(self._load_names, start=1):
+            dss.Loads.Idx(index)
+            bus = _strip_nodes(dss.CktElement.BusNames()[0]).lower()
+            loads[name] = (bus, float(dss.Loads.kW()))
+        return loads
 
     # ------------------------------- lifecycle ----------------------------- #
     def _require_loaded(self) -> None:
@@ -523,11 +544,19 @@ class OpenDSSEngine:
     # -------------------------------- caches ------------------------------- #
     def _build_caches(self) -> None:
         self._bus_names = [bus.lower() for bus in dss.Circuit.AllBusNames()]
+        self._cache_source_bus()
         self._cache_nodes()
         self._cache_lines()
         self._cache_transformers()
         self._cache_loads()
         self._cache_generators()
+
+    def _cache_source_bus(self) -> None:
+        """Locate the bus of the circuit Vsource (the substation / source bus)."""
+        if dss.Vsources.Count() == 0:
+            raise ValueError("compiled circuit contains no Vsource element")
+        dss.Vsources.First()
+        self._source_bus = _strip_nodes(dss.CktElement.BusNames()[0]).lower()
 
     def _cache_nodes(self) -> None:
         groups: dict[str, list[tuple[int, int]]] = {}

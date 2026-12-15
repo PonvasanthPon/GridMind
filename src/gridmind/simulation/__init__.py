@@ -1,8 +1,9 @@
 """GRIDMIND simulation package.
 
-Authoritative three-phase OpenDSS physics plus the IEEE Std C57.91-2011
-Clause 7 transformer thermal model.  OpenDSS is the sole power-flow solver in
-this package; nothing here re-implements network physics.
+Authoritative three-phase OpenDSS physics, the IEEE Std C57.91-2011 Clause 7
+transformer thermal model, the deterministic virtual sensor emulator and the
+coupled scenario runner.  OpenDSS is the sole power-flow solver in this package;
+nothing here re-implements network physics.
 """
 
 from gridmind.simulation.opendss_engine import (
@@ -22,6 +23,7 @@ from gridmind.simulation.thermal_model import (
     C5791Config,
     ThermalRegime,
     TransformerThermalBank,
+    TransformerThermalConfig,
     TransformerThermalModel,
     TransformerThermalState,
     aging_acceleration_factor,
@@ -42,6 +44,7 @@ __all__ = [
     "TopologyEdge",
     "TransformerElectricalState",
     "TransformerThermalBank",
+    "TransformerThermalConfig",
     "TransformerThermalModel",
     "TransformerThermalState",
     "VoltageLimits",
