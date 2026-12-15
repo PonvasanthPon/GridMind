@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gridmind"
+version = "0.1.0"
+description = "GRIDMIND - Edge AI-powered digital twin for intelligent power distribution and renewable energy management"
+requires-python = ">=3.11,<3.13"
+authors = [{ name = "GRIDMIND Engineering" }]
+keywords = ["digital-twin", "power-distribution", "opendss", "edge-ai", "onnx", "mqtt"]
+classifiers = [
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering",
+]
+dependencies = [
+  # --- Power-system physics (OpenDSS is the sole authoritative 3-phase solver) ---
+  "opendssdirect.py==0.9.4",
+  "dss-python==0.15.7",
+  "networkx==3.7",
+  "scipy==1.18.1",
+  "numpy==2.5.5",
+  "pandas==3.1.2",
+  # --- Edge AI & ML ---
+  "scikit-learn==1.10.0",
+  "lightgbm==4.7.0",
+  "onnx==1.23.2",
+  "onnxruntime==1.32.0",
+  "skl2onnx==1.21.0",
+  # --- Backend, telemetry & UI ---
+  "pydantic==2.14.4",
+  "fastapi==0.168.1",
+  "uvicorn[standard]==0.57.0",
+  "paho-mqtt==2.2.0",
+  "pyyaml==6.0.5",
+  "streamlit==1.68.0",
+  "plotly==7.2.0",
+  "httpx==0.29.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "ruff==0.17.7",
+  "mypy==2.4.1",
+]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests", "scripts"]
+extend-exclude = ["data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "N", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["gridmind"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra --strict-markers"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

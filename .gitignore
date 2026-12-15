@@ -1,0 +1,39 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# --- Tooling caches ---
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# --- Environment & secrets ---
+.env
+.env.*
+!.env.example
+
+# --- Generated artifacts (models are produced at build time, not committed) ---
+data/models/*.onnx
+data/models/*.pkl
+data/models/*.joblib
+
+# --- Runtime noise ---
+*.log
+logs/
+*.tmp
+.DS_Store
+
+# --- Local databases ---
+*.sqlite
+*.sqlite3
+*.sqlite*
