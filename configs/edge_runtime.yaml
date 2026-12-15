@@ -1,0 +1,15 @@
+# GRIDMIND Edge AI runtime defaults (Ecrio iota-e style ONNX plug-in host).
+
+# CPU-only by default so edge latency benchmarks are deterministic and no
+# unused execution-provider warnings are emitted.
+providers:
+  - CPUExecutionProvider
+
+# Rolling window (number of inferences) used for p50/p95/max latency telemetry.
+latency_window: 512
+
+# Refuse to load any plug-in whose manifest does not carry a SHA-256 digest.
+require_checksum: true
+
+# Directory where exported plug-ins are stored by default.
+model_directory: data/models
