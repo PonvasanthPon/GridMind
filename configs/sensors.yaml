@@ -1,0 +1,33 @@
+# GRIDMIND virtual sensor realism parameters.
+#
+# These defaults model a realistic but clean AMI/SCADA baseline. Scenario
+# configs may override individual keys via `sensor_overrides`.
+
+seed: 42
+
+# Measurement noise
+voltage_noise_std_pu: 0.004      # 0.4 % Gaussian voltage sensor noise (per-unit)
+current_noise_std_pct: 1.0       # 1.0 % relative Gaussian current noise
+temp_noise_std_c: 0.35           # 0.35 degC RTD thermal sensor noise
+meter_noise_std_pct: 0.5         # 0.5 % relative AMI energy noise
+
+# Sparsity: fraction of NON-substation buses carrying a live voltage sensor.
+# The substation/source bus is always observed.
+ami_observability_ratio: 0.35
+
+# Latency model (clipped normal, milliseconds)
+delay_ms_mean: 45.0
+delay_ms_std: 15.0
+delay_ms_max: 250.0
+
+# Packet loss; 0.0 gives a clean baseline, > 0 is used for stress tests.
+packet_dropout_prob: 0.0
+
+# Optional bad-data injection for Module 4: bus_id -> voltage bias (per-unit).
+drift_sensors: {}
+
+# Optional NTL injection for Module 5: meter_id -> bypass fraction in (0.0, 0.9].
+ntl_bypass_meters: {}
+
+# Telemetry topic namespace
+mqtt_topic_prefix: gridmind

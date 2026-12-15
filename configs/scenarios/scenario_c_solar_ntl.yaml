@@ -1,0 +1,52 @@
+# Scenario C - Midday solar PV surge with non-technical loss injection
+# (IEEE 123-Node feeder).
+#
+# A 24-hour (96 x 15 min) replay with a strong midday PV bell curve held at
+# 100 % of rated output for steps 40..56 (10:00-14:00) against a light midday
+# residential load, plus deliberately corrupted AMI energy readings:
+#   * s47 / s48 / s49b  - 30 % / 45 % / 50 % meter bypass (suspected NTL)
+#   * s50c              - 2 % calibration drift (meter error, not theft)
+# Part A only injects the measurement shortfall; classification into
+# METER_DRIFT vs SUSPECTED_NTL is Module 5's responsibility.
+
+scenario_id: scenario_c_solar_ntl
+description: "Midday solar PV surge with NTL and meter-drift injection"
+
+feeder_config_path: configs/feeder_ieee123.yaml
+thermal_config_path: configs/transformer_c5791.yaml
+sensor_config_path: configs/sensors.yaml
+
+num_steps: 96
+dt_seconds: 900.0
+seed: 303
+start_timestamp_utc: "2026-12-15T00:00:00Z"
+
+load_profile:
+  base_multiplier: 0.60
+  diurnal_amplitude: 0.05
+  diurnal_peak_step: 60
+
+ambient_profile:
+  min_c: 22.0
+  max_c: 34.0
+  peak_step: 60
+
+pv_profile:
+  sunrise_step: 24
+  sunset_step: 72
+  peak_ratio: 1.0
+  peak_start_step: 40
+  peak_end_step: 56
+
+bess_initial_soc_pct: 50.0
+
+cooling_events: []
+
+fault_events: []
+
+sensor_overrides:
+  ntl_bypass_meters:
+    s47: 0.30
+    s48: 0.45
+    s49b: 0.50
+    s50c: 0.02

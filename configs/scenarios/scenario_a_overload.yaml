@@ -1,0 +1,53 @@
+# Scenario A - Progressive transformer thermal overload (IEEE 13-Node feeder).
+#
+# A 24-hour (96 x 15 min) replay in which the substation transformer is driven
+# into a sustained afternoon overload while ambient temperature climbs and the
+# cooling system degrades. This is the Module 1 (transformer intelligence)
+# demonstration case.
+
+scenario_id: scenario_a_overload
+description: "Progressive transformer thermal overload with cooling degradation"
+
+feeder_config_path: configs/feeder_ieee13.yaml
+thermal_config_path: configs/transformer_c5791.yaml
+sensor_config_path: configs/sensors.yaml
+
+num_steps: 96
+dt_seconds: 900.0
+seed: 101
+start_timestamp_utc: "2026-12-15T00:00:00Z"
+
+load_profile:
+  base_multiplier: 0.80
+  diurnal_amplitude: 0.15
+  diurnal_peak_step: 60
+  # Sustained overload plateau: exactly peak_multiplier for steps 56..72
+  # (14:00-18:00), with cosine ramps of `ramp_steps` on either side.
+  peak_multiplier: 1.45
+  peak_start_step: 56
+  peak_end_step: 72
+  ramp_steps: 6
+
+ambient_profile:
+  min_c: 24.0
+  max_c: 38.0
+  peak_step: 60
+
+pv_profile:
+  sunrise_step: 24
+  sunset_step: 72
+  peak_ratio: 0.30
+  peak_start_step: 44
+  peak_end_step: 60
+
+bess_initial_soc_pct: 50.0
+
+# Radiator fouling / fan degradation on the primary substation transformer.
+cooling_events:
+  - step: 48
+    transformer_id: sub
+    cooling_efficiency_factor: 0.70
+
+fault_events: []
+
+sensor_overrides: {}

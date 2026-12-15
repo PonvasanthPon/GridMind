@@ -1,0 +1,57 @@
+# Scenario B - Primary feeder fault and FLISR (IEEE 123-Node feeder).
+#
+# A 6-hour (24 x 15 min) replay containing two controlled fault windows:
+#   * SLG on the verified 3-phase mid-feeder bus 60, active for steps 8..11
+#     (injected at step 8, cleared at step 12);
+#   * 3PH on the verified 3-phase bus 67, active for steps 16..19
+#     (injected at step 16, cleared at step 20).
+# Full observability is requested for this scenario because FLISR needs
+# measurements downstream of the fault to localise the affected section.
+
+scenario_id: scenario_b_flisr
+description: "Primary feeder fault injection and FLISR demonstration"
+
+feeder_config_path: configs/feeder_ieee123.yaml
+thermal_config_path: configs/transformer_c5791.yaml
+sensor_config_path: configs/sensors.yaml
+
+num_steps: 24
+dt_seconds: 900.0
+seed: 202
+start_timestamp_utc: "2026-12-15T06:00:00Z"
+
+load_profile:
+  base_multiplier: 0.85
+  diurnal_amplitude: 0.10
+  diurnal_peak_step: 12
+
+ambient_profile:
+  min_c: 20.0
+  max_c: 30.0
+  peak_step: 14
+
+pv_profile:
+  sunrise_step: 0
+  sunset_step: 48
+  peak_ratio: 0.50
+  peak_start_step: 24
+  peak_end_step: 40
+
+bess_initial_soc_pct: 50.0
+
+cooling_events: []
+
+fault_events:
+  - start_step: 8
+    end_step: 12
+    bus: "60"
+    fault_type: SLG
+    r_ohm: 0.01
+  - start_step: 16
+    end_step: 20
+    bus: "67"
+    fault_type: 3PH
+    r_ohm: 0.01
+
+sensor_overrides:
+  ami_observability_ratio: 1.0

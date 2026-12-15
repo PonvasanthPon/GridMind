@@ -1,0 +1,178 @@
+"""Contracts 2-6 - module-to-module event payloads.
+
+Each event is a versioned, immutable envelope produced by one GRIDMIND module
+and consumed by the decision engine (and, where noted, by other modules).
+"""
+
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import Field, model_validator
+
+from gridmind.schemas.common import FaultType, GridMindModel, RiskLevel, UtcDatetime
+
+
+class StateEstimateResult(GridMindModel):
+    """Contract 2 - Module 4 (3-phase WLS state estimation) -> all modules."""
+
+    schema_version: str = "1.0.0"
+    timestamp_utc: UtcDatetime
+    sim_step: int = Field(ge=0)
+    feeder_id: str
+    converged: bool
+    estimated_voltages_pu: dict[str, dict[int, float]]
+    estimated_angles_deg: dict[str, dict[int, float]]
+    voltage_rmse_pu: float | None = Field(default=None, ge=0.0)
+    max_normalized_residual: float = Field(ge=0.0)
+    bad_data_flags: list[str] = Field(default_factory=list)
+    observability_pct: float = Field(ge=0.0, le=100.0)
+    solve_time_ms: float = Field(ge=0.0)
+
+
+class TransformerRiskEvent(GridMindModel):
+    """Contract 3 - Module 1 (transformer intelligence) -> decision + Module 3."""
+
+    schema_version: str = "1.0.0"
+    timestamp_utc: UtcDatetime
+    sim_step: int = Field(ge=0)
+    asset_id: str
+    load_factor_k: float = Field(ge=0.0)
+    top_oil_c: float
+    hot_spot_c: float
+    thermal_residual_c: float
+    rate_of_rise_c_per_min: float
+    aging_factor_faa: float = Field(ge=0.0)
+    anomaly_score: float = Field(ge=0.0, le=1.0)
+    risk_level: RiskLevel
+    recommended_headroom_kva: float = Field(ge=0.0)
+    inspection_action: str
+    inference_latency_ms: float = Field(ge=0.0)
+
+
+class SwitchingStep(GridMindModel):
+    """One operator-approved switching action inside a FLISR plan."""
+
+    order: int = Field(ge=1)
+    switch_name: str
+    action: Literal["OPEN", "CLOSE"]
+    rationale: str
+
+
+class FlisrPlanEvent(GridMindModel):
+    """Contract 4 - Module 2 (fault / FLISR) -> decision engine.
+
+    HARD SAFETY INVARIANT: ``requires_operator_approval`` is typed as
+    ``Literal[True]`` so that autonomous switching can never be expressed in a
+    validated contract - Pydantic rejects ``False`` with a ``ValidationError``.
+    """
+
+    schema_version: str = "1.0.0"
+    timestamp_utc: UtcDatetime
+    sim_step: int = Field(ge=0)
+    feeder_id: str
+    fault_detected: bool
+    fault_type: FaultType
+    suspected_section: str | None = None
+    affected_buses: list[str] = Field(default_factory=list)
+    unserved_kw: float = Field(default=0.0, ge=0.0)
+    switching_sequence: list[SwitchingStep] = Field(default_factory=list)
+    restored_kw: float = Field(default=0.0, ge=0.0)
+    radiality_verified: bool = False
+    powerflow_verified: bool = False
+    requires_operator_approval: Literal[True] = True
+    solve_time_ms: float = Field(ge=0.0)
+
+
+class DispatchPlanEvent(GridMindModel):
+    """Contract 5 - Module 3 (renewable EMS) -> decision -> OpenDSS.
+
+    BESS setpoints use the project-wide sign convention: positive kW discharges
+    into the feeder, negative kW charges from the feeder.
+    """
+
+    schema_version: str = "1.0.0"
+    timestamp_utc: UtcDatetime
+    sim_step: int = Field(ge=0)
+    feeder_id: str
+    horizon_steps: int = Field(ge=1)
+    bess_setpoints_kw: dict[str, list[float]]
+    flexible_load_shed_kw: dict[str, list[float]] = Field(default_factory=dict)
+    predicted_pv_kw: list[float]
+    predicted_load_kw: list[float]
+    expected_curtailment_kwh: float = Field(ge=0.0)
+    expected_peak_reduction_pct: float
+    transformer_headroom_respected: bool = True
+    solve_time_ms: float = Field(ge=0.0)
+
+    @model_validator(mode="after")
+    def _check_horizon_lengths(self) -> "DispatchPlanEvent":
+        if len(self.predicted_pv_kw) != self.horizon_steps:
+            raise ValueError(
+                f"predicted_pv_kw must have horizon_steps={self.horizon_steps} entries, "
+                f"got {len(self.predicted_pv_kw)}"
+            )
+        if len(self.predicted_load_kw) != self.horizon_steps:
+            raise ValueError(
+                f"predicted_load_kw must have horizon_steps={self.horizon_steps} entries, "
+                f"got {len(self.predicted_load_kw)}"
+            )
+        for asset_id, schedule in self.bess_setpoints_kw.items():
+            if len(schedule) != self.horizon_steps:
+                raise ValueError(
+                    f"bess_setpoints_kw['{asset_id}'] must have "
+                    f"horizon_steps={self.horizon_steps} entries, got {len(schedule)}"
+                )
+        for asset_id, schedule in self.flexible_load_shed_kw.items():
+            if len(schedule) != self.horizon_steps:
+                raise ValueError(
+                    f"flexible_load_shed_kw['{asset_id}'] must have "
+                    f"horizon_steps={self.horizon_steps} entries, got {len(schedule)}"
+                )
+        return self
+
+
+class LossClassification(StrEnum):
+    """Module 5 per-account loss classification."""
+
+    NORMAL = "NORMAL"
+    METER_DRIFT = "METER_DRIFT"
+    TECHNICAL_LOSS_VARIANCE = "TECHNICAL_LOSS_VARIANCE"
+    SUSPECTED_NTL = "SUSPECTED_NTL"
+
+
+class SuspiciousAccountRecord(GridMindModel):
+    """One meter flagged by the non-technical-loss ranker."""
+
+    meter_id: str
+    bus_id: str
+    anomaly_score: float = Field(ge=0.0, le=1.0)
+    classification: LossClassification
+    estimated_missing_kwh: float = Field(ge=0.0)
+    recommended_audit_action: str
+
+
+class NtlAuditEvent(GridMindModel):
+    """Contract 6 - Module 5 (non-technical loss detection) -> decision engine.
+
+    HARD SAFETY INVARIANT: ``auto_disconnect`` is typed as ``Literal[False]`` so
+    that automatic consumer disconnection can never be expressed in a validated
+    contract - Pydantic rejects ``True`` with a ``ValidationError``.
+    """
+
+    schema_version: str = "1.0.0"
+    window_start_utc: UtcDatetime
+    window_end_utc: UtcDatetime
+    feeder_id: str
+    energy_supplied_kwh: float = Field(ge=0.0)
+    energy_metered_kwh: float = Field(ge=0.0)
+    technical_loss_kwh: float = Field(ge=0.0)
+    unexplained_residual_kwh: float
+    unexplained_loss_pct: float
+    suspicious_accounts: list[SuspiciousAccountRecord] = Field(default_factory=list)
+    auto_disconnect: Literal[False] = False
+
+    @model_validator(mode="after")
+    def _check_window(self) -> "NtlAuditEvent":
+        if self.window_end_utc <= self.window_start_utc:
+            raise ValueError("window_end_utc must be strictly after window_start_utc")
+        return self
