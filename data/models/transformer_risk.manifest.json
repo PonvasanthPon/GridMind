@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0.0",
+  "plugin_id": "transformer_risk",
+  "version": "1.0.0",
+  "module_owner": "transformer_intel",
+  "description": "Physics-residual transformer thermal risk classifier (C57.91 shadow residual, overload, cooling degradation, unbalance)",
+  "model_filename": "transformer_risk.onnx",
+  "sha256": "62508bd889b826db15aae26cf09e3ba74b859007f071412af9290d646afdbd6f",
+  "inputs": [
+    {
+      "name": "features",
+      "dtype": "float32",
+      "shape": [
+        null,
+        8
+      ],
+      "feature_names": [
+        "load_factor_k",
+        "top_oil_temp_c",
+        "hot_spot_temp_c",
+        "thermal_residual_c",
+        "oil_residual_c",
+        "rate_of_rise_c_per_min",
+        "phase_unbalance_pct",
+        "log1p_aging_faa"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "label",
+      "dtype": "int64",
+      "shape": [
+        null
+      ],
+      "feature_names": null
+    },
+    {
+      "name": "probabilities",
+      "dtype": "float32",
+      "shape": [
+        null,
+        2
+      ],
+      "feature_names": null
+    }
+  ],
+  "created_utc": "2026-12-15T16:46:26.377947Z",
+  "metadata": {
+    "training_seed": 42,
+    "samples_per_class": 500,
+    "n_train": 800,
+    "n_test": 200,
+    "holdout_precision": 0.9803921568627451,
+    "holdout_recall": 1.0,
+    "holdout_f1": 0.9900990099009901,
+    "holdout_roc_auc": 0.9995,
+    "n_estimators": 80,
+    "max_depth": 8
+  }
+}

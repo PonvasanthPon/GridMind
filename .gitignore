@@ -22,10 +22,12 @@ htmlcov/
 .env.*
 !.env.example
 
-# --- Generated artifacts (models are produced at build time, not committed) ---
-data/models/*.onnx
+# --- Model artifacts ---
+# Verified ONNX plugins are committed (data/models/transformer_risk.onnx plus
+# its SHA-256 .manifest.json); scratch binaries stay ignored.
 data/models/*.pkl
 data/models/*.joblib
+data/models/*.onnx.tmp
 
 # --- Runtime noise ---
 *.log

@@ -1,0 +1,42 @@
+# Module 1 - Transformer Intelligence (physics-residual + ONNX edge AI) defaults.
+#
+# Scoped prognostics: thermal-stress monitoring, early cooling/overload anomaly
+# detection and dynamic thermal headroom estimation.  No multi-year RUL claims.
+
+plugin_id: transformer_risk
+model_manifest_path: data/models/transformer_risk.manifest.json
+training_seed: 42
+target_hotspot_c: 110.0
+
+# Canonical 8-feature vector ordering (must match the exported ONNX manifest).
+feature_schema:
+  - load_factor_k
+  - top_oil_temp_c
+  - hot_spot_temp_c
+  - thermal_residual_c
+  - oil_residual_c
+  - rate_of_rise_c_per_min
+  - phase_unbalance_pct
+  - log1p_aging_faa
+
+# IEEE C57.91-2011 operating limits combined with the ONNX anomaly score.
+risk_thresholds:
+  critical_hotspot_c: 130.0
+  critical_top_oil_c: 110.0
+  critical_hotspot_score_c: 120.0
+  critical_score: 0.70
+  high_hotspot_c: 115.0
+  high_top_oil_c: 102.0
+  high_score: 0.75
+  high_residual_c: 10.0
+  elevated_hotspot_c: 105.0
+  elevated_score: 0.45
+  elevated_residual_c: 5.0
+
+# Dynamic headroom sizing: steady-state C57.91 solve for the load factor that
+# keeps the hot spot at target_hotspot_c derated by cooling-degradation residual.
+headroom:
+  max_derate_c: 15.0
+  k_safe_min: 0.0
+  k_safe_max: 1.25
+  bisection_iterations: 20

@@ -414,6 +414,73 @@ class OpenDSSEngine:
         self._require_loaded()
         return self._source_bus
 
+    @property
+    def active_fault(self) -> dict[str, Any] | None:
+        """Copy of the currently active in-memory fault description, if any."""
+        self._require_loaded()
+        return dict(self._active_fault) if self._active_fault is not None else None
+
+    def get_switch_states(self) -> dict[str, bool]:
+        """Return ``{switch_name: closed}`` for every configured switch and tie."""
+        self._require_loaded()
+        states: dict[str, bool] = {}
+        for key, short_name in self._switch_short.items():
+            dss.Lines.Name(short_name)
+            states[self._switch_by_key[key].name] = not dss.CktElement.IsOpen(1, 0)
+        return states
+
+    def add_tie_switch(
+        self,
+        name: str,
+        bus1: str,
+        bus2: str,
+        phases: int = 3,
+        *,
+        r_ohm: float = 1e-3,
+        x_ohm: float = 1e-3,
+        closed: bool = False,
+    ) -> None:
+        """Create a normally-open in-memory tie line between two buses.
+
+        The tie is a ``Switch=y`` ``Line`` element that fills the gap left by
+        the official IEEE 123 dangling-bus tie stubs (``Sw7``/``Sw8``) so that
+        FLISR can genuinely back-feed a healthy zone.  No ``.dss`` file on disk
+        is touched.  The tie participates in :meth:`get_topology_edges`,
+        :meth:`set_switch_state`, :meth:`get_switch_states` and :meth:`reset`.
+        """
+        self._require_loaded()
+        if phases not in _VALID_PHASES:
+            raise ValueError(f"tie switch phases must be 1, 2 or 3: {phases}")
+        if r_ohm < 0.0 or x_ohm < 0.0:
+            raise ValueError("tie switch impedance must be non-negative")
+        short_name = name.lower().split(".", 1)[1] if "." in name else name.lower()
+        if short_name in self._line_idx:
+            raise ValueError(f"line or switch '{name}' already exists in the circuit")
+
+        phase_list = list(range(1, phases + 1))
+        self._validate_connection(bus1, phase_list, name)
+        self._validate_connection(bus2, phase_list, name)
+        nodes = ".".join(str(phase) for phase in phase_list)
+        dss.Text.Command(
+            f"New Line.{short_name} Phases={phases} Bus1={bus1}.{nodes} Bus2={bus2}.{nodes} "
+            f"Switch=y r1={r_ohm} x1={x_ohm} r0={r_ohm} x0={x_ohm} c1=0 c0=0 Length=0.001"
+        )
+        dss.Lines.Name(short_name)
+        if closed:
+            dss.CktElement.Close(1, 0)
+        else:
+            dss.CktElement.Open(1, 0)
+
+        key = f"line.{short_name}"
+        self._line_names.append(short_name)
+        self._line_idx[short_name] = len(self._line_names)
+        self._line_phase_counts.append(phases)
+        self._switch_by_key[key] = SwitchConfig(
+            name=f"Line.{short_name}", bus1=bus1, bus2=bus2, phases=phase_list, normally_open=True
+        )
+        self._switch_short[key] = short_name
+        self._switch_base_closed[key] = closed
+
     def get_load_kw_by_name(self) -> dict[str, tuple[str, float]]:
         """Return ``{load_name: (bus_id, actual_kw)}`` for every load element.
 
@@ -691,7 +758,17 @@ class OpenDSSEngine:
     # -------------------------------- solving ------------------------------ #
     def _solve_or_raise(self) -> float:
         started = time.perf_counter()
-        dss.Solution.Solve()
+        try:
+            dss.Solution.Solve()
+        except Exception as exc:
+            # OpenDSS reports control-oscillation / singular-matrix failures as
+            # DSS exceptions rather than a False Converged() flag.
+            raise OpenDSSConvergenceError(
+                feeder_id=self._config.feeder_id,
+                step_index=self._step_index,
+                message=f"OpenDSS solve failed: {exc}",
+                context={"master_dss_path": self._config.master_dss_path},
+            ) from exc
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         if not dss.Solution.Converged():
             raise OpenDSSConvergenceError(
@@ -705,13 +782,19 @@ class OpenDSSEngine:
             )
         return elapsed_ms
 
-    def solve(self) -> PowerFlowSnapshot:
-        """Solve the circuit and return a typed, JSON-serialisable snapshot."""
+    def solve(self, *, advance_step: bool = True) -> PowerFlowSnapshot:
+        """Solve the circuit and return a typed, JSON-serialisable snapshot.
+
+        ``advance_step=False`` is used by what-if evaluations (for example the
+        FLISR restoration power-flow checks) that must not advance the scenario
+        step counter of the engine.
+        """
         self._require_loaded()
         solve_time_ms = self._solve_or_raise()
         started = time.perf_counter()
         snapshot = self._build_snapshot(solve_time_ms, started)
-        self._step_index += 1
+        if advance_step:
+            self._step_index += 1
         return snapshot
 
     def _build_snapshot(self, solve_time_ms: float, started: float) -> PowerFlowSnapshot:
