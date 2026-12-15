@@ -259,6 +259,15 @@ class ScenarioRunner:
     def emulator(self) -> VirtualSensorEmulator:
         return self._emulator
 
+    @property
+    def last_snapshot(self) -> PowerFlowSnapshot | None:
+        """Most recent power-flow snapshot.
+
+        Evaluation harnesses use it as ground truth when scoring downstream
+        modules; it never feeds back into the simulation itself.
+        """
+        return self._last_snapshot
+
     # -------------------------------- profiles ----------------------------- #
     def _period_steps(self) -> float:
         """Number of steps in one 24-hour cycle."""

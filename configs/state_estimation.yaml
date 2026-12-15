@@ -1,0 +1,25 @@
+# Module 4 - three-phase distribution WLS state estimation defaults.
+
+# Measurement standard deviations (per-unit).
+scada_sigma_pu: 0.001        # substation SCADA voltage channels
+ami_sigma_pu: 0.01           # field AMI voltage sensors (matches the 1 % stress test)
+delayed_sigma_multiplier: 2.0  # down-weight channels flagged DELAYED
+
+# Regularisation of the sparse WLS gain matrix:
+#   G = H^T W^-1 H + laplacian_weight * L^T L + prior_weight * I
+# Tuned so that 30 % AMI observability with 1 % voltage noise reconstructs every
+# node below 0.01 p.u. RMSE on both IEEE feeders while a +0.10 p.u. sensor bias
+# still produces a normalized residual well above the LNR threshold.
+laplacian_weight: 10000.0
+prior_weight: 1.0
+
+# Iterative Largest Normalized Residual (LNR) bad-data detection.
+bad_data_threshold: 3.5
+max_bad_data_iters: 5
+
+# Substation loading ratio clamp used by the DistFlow prior.
+alpha_min: 0.0
+alpha_max: 3.0
+
+# Safety clip applied to the reconstructed voltage magnitudes.
+voltage_clip_max_pu: 1.5

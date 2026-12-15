@@ -64,8 +64,9 @@ select = ["E", "F", "I", "B", "UP", "N", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 # Type stubs must mirror the third-party API verbatim (DSS uses CamelCase and
-# kW/kvar style member names), so pep8-naming does not apply to them.
-"typings/**/*.pyi" = ["N802"]
+# kW/kvar style member names, scipy uses snake_case matrix classes), so
+# pep8-naming does not apply to them.
+"typings/**/*.pyi" = ["N801", "N802"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["gridmind"]
