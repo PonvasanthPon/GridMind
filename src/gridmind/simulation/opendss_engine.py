@@ -317,6 +317,18 @@ def _strip_nodes(bus_spec: str) -> str:
     return bus_spec.split(".", 1)[0]
 
 
+def _bus_nodes_from_spec(bus_spec: str, phase_count: int) -> list[int]:
+    """Return phase nodes from a DSS bus spec such as ``151.1.2.3``.
+
+    Used for in-memory tie lines whose ``NodeOrder`` OpenDSS only initialises
+    after the next solve.
+    """
+    explicit = [int(part) for part in bus_spec.split(".")[1:] if part.isdigit()]
+    if explicit:
+        return explicit[:phase_count]
+    return list(range(1, phase_count + 1))
+
+
 class OpenDSSEngine:
     """Cached, three-phase unbalanced OpenDSS engine with in-memory controls."""
 
@@ -1098,13 +1110,19 @@ class OpenDSSEngine:
             key = f"line.{name}"
             configured = self._switch_by_key.get(key)
             phase_count = self._line_phase_counts[index - 1]
+            try:
+                line_phases = [
+                    int(node) for node in dss.CktElement.NodeOrder()[:phase_count]
+                ]
+            except Exception:
+                line_phases = _bus_nodes_from_spec(dss.Lines.Bus1(), phase_count)
             edges.append(
                 TopologyEdge(
                     element_name=configured.name if configured is not None else f"Line.{name}",
                     element_type="line",
                     bus1=_strip_nodes(dss.Lines.Bus1()),
                     bus2=_strip_nodes(dss.Lines.Bus2()),
-                    phases=[int(node) for node in dss.CktElement.NodeOrder()[:phase_count]],
+                    phases=line_phases,
                     is_switch=bool(dss.Lines.IsSwitch()),
                     is_closed=not dss.CktElement.IsOpen(1, 0),
                     norm_amps=float(dss.Lines.NormAmps()),

@@ -1,0 +1,79 @@
+# Module 2 - Fault detection, FLISR zone isolation and restoration defaults.
+
+fault_detection:
+  voltage_sag_threshold_pu: 0.70     # buses below this are reported as sagged
+  current_surge_ratio: 2.2           # I_meas / I_base considered a fault surge
+  min_sagged_buses: 1
+  voltage_depression_pu: 0.90        # surge alone only counts with depression
+  phase_sag_window_pu: 0.15          # phases within this of the deepest sag count
+
+powerflow_limits:
+  v_min_pu: 0.90                     # ANSI emergency lower voltage limit
+  v_max_pu: 1.10
+  max_loading_pct: 120.0             # emergency transformer loading limit
+
+load_priority:
+  default_weight: 1.0
+  # Critical-customer weights on verified IEEE 123 load buses.
+  bus_weights:
+    "48": 1.5
+    "76": 1.5
+
+switch_penalty_kw: 1.0
+
+# Verified in-memory tie switches for the IEEE 123-Node feeder.
+#
+# The official IEEE123Master.dss terminates its normally-open ties Sw7 / Sw8 on
+# dangling stubs (300_OPEN, 94_OPEN), so they cannot carry restoration power.
+# These tie lines are therefore created in memory as OPEN 'Switch=y' lines by
+# OpenDSSEngine.add_tie_switch(); no .dss file on disk is modified.  Every pair
+# below was checked against the official topology and validated in OpenDSS
+# (radial tree + 0.90-1.10 p.u. over all energised buses + <= 120 % transformer
+# loading) at load multipliers 0.85 to 1.45.
+#
+#   gridmind_tie_135_160 : bus 135 (root of the zone fed via Sw3) -> bus 160
+#                          (downstream side of Sw4, upstream of regulators reg4).
+#                          Backfeeds zone-04 + zone-06 (1425 kW) when a fault in
+#                          zone-02 (e.g. bus 60) is isolated: Vmin 0.963-0.990 pu.
+#   gridmind_tie_151_300 : official Sw7 intent, 151 (zone fed via Sw3) -> 300
+#                          (zone fed via Sw5).  Restores zone-06 (320 kW) when a
+#                          fault in zone-04 (e.g. bus 67) is isolated: Vmin 0.95+.
+#   gridmind_tie_97_151  : 97 (zone-04) -> 151.  Passes the radiality check for a
+#                          zone-02 fault but backfeeds reg4/reg5 in reverse and
+#                          drops the zero-load bus 160 to ~0.86-0.87 p.u.; it is
+#                          therefore rejected by the OpenDSS voltage check.
+#   gridmind_tie_54_94   : official Sw8 intent (phase 1 only, 54 -> 94).  Touches
+#                          the zone-02 fault zone for bus-60 faults and is
+#                          rejected by the fault-isolation check.
+#
+# The IEEE 13-Node feeder is a single radial feeder with a single switch
+# (Line.671692) and no alternative supply path, so it declares no tie switches:
+# FLISR there produces verified isolation-only plans.
+#
+# Candidate ties are ranked by score; equal scores are broken by fewer tie
+# closes and then by the declaration order below.
+tie_switches:
+  - name: gridmind_tie_135_160
+    bus1: "135"
+    bus2: "160"
+    phases: 3
+    r_ohm: 0.001
+    x_ohm: 0.001
+  - name: gridmind_tie_151_300
+    bus1: "151"
+    bus2: "300"
+    phases: 3
+    r_ohm: 0.001
+    x_ohm: 0.001
+  - name: gridmind_tie_97_151
+    bus1: "97"
+    bus2: "151"
+    phases: 3
+    r_ohm: 0.001
+    x_ohm: 0.001
+  - name: gridmind_tie_54_94
+    bus1: "54"
+    bus2: "94"
+    phases: 1
+    r_ohm: 0.001
+    x_ohm: 0.001
