@@ -1,0 +1,59 @@
+# GRIDMIND feeder configuration - IEEE 13-Node Test Feeder.
+#
+# The official EPRI master file is compiled UNMODIFIED; every DER/BESS element
+# declared here is created in-memory AFTER compile, so the reference case is
+# preserved and no .dss file on disk is ever touched.
+#
+# Bus/phase names below were verified against data/feeders/ieee13/IEEE13Nodeckt.dss.
+
+feeder_id: ieee13
+master_dss_path: data/feeders/ieee13/IEEE13Nodeckt.dss
+base_frequency_hz: 60.0
+default_seed: 13
+
+voltage_limits_pu:
+  normal_min: 0.95
+  normal_max: 1.05
+  emergency_min: 0.90
+  emergency_max: 1.10
+
+# Rooftop PV (3-phase, 4.16 kV line-to-line). base_kw = 0 keeps the augmented
+# circuit electrically identical to the official reference case until a scenario
+# driver dispatches the units.
+pv_units:
+  - name: gridmind_pv_671
+    bus: "671"
+    phases: [1, 2, 3]
+    kv: 4.16
+    rated_kw: 250.0
+    base_kw: 0.0
+    pf: 1.0
+    connection: wye
+  - name: gridmind_pv_675
+    bus: "675"
+    phases: [1, 2, 3]
+    kv: 4.16
+    rated_kw: 200.0
+    base_kw: 0.0
+    pf: 1.0
+    connection: wye
+
+# Controllable BESS. Sign convention: kw > 0 discharges into the feeder,
+# kw < 0 charges from the feeder.
+bess_units:
+  - name: gridmind_bess_671
+    bus: "671"
+    phases: [1, 2, 3]
+    kv: 4.16
+    max_kw: 250.0
+    energy_kwh: 500.0
+    base_kw: 0.0
+    connection: wye
+
+# Existing switch elements present in the official master file.
+switches:
+  - name: Line.671692
+    bus1: "671"
+    bus2: "692"
+    phases: [1, 2, 3]
+    normally_open: false

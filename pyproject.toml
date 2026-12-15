@@ -62,6 +62,11 @@ extend-exclude = ["data"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "N", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# Type stubs must mirror the third-party API verbatim (DSS uses CamelCase and
+# kW/kvar style member names), so pep8-naming does not apply to them.
+"typings/**/*.pyi" = ["N802"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["gridmind"]
 
@@ -69,7 +74,10 @@ known-first-party = ["gridmind"]
 python_version = "3.12"
 strict = true
 warn_unreachable = true
-mypy_path = "src"
+# `typings/` holds hand-written stubs for the untyped third-party packages that
+# GRIDMIND calls directly (opendssdirect.py, PyYAML) so that strict mypy keeps
+# checking the DSS boundary instead of degrading it to Any.
+mypy_path = ["src", "typings"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"

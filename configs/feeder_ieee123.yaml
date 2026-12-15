@@ -1,0 +1,121 @@
+# GRIDMIND feeder configuration - IEEE 123-Node Test Feeder.
+#
+# The official EPRI master file is compiled UNMODIFIED; every DER/BESS element
+# declared here is created in-memory AFTER compile.
+#
+# Switch names/buses below were transcribed verbatim from
+# data/feeders/ieee123/IEEE123Master.dss (lines 174-185):
+#   Sw1..Sw6 are normally-closed sectionalizing switches,
+#   Sw7/Sw8 are normally-open tie switches that the official file models as a
+#   short line to a dangling "*_OPEN" bus so the open-point voltage stays visible.
+# Because of that upstream modelling the DSS element state of Sw7/Sw8 is "closed"
+# while the tie itself is electrically open; `normally_open: true` records intent.
+
+feeder_id: ieee123
+master_dss_path: data/feeders/ieee123/IEEE123Master.dss
+base_frequency_hz: 60.0
+default_seed: 123
+
+voltage_limits_pu:
+  normal_min: 0.95
+  normal_max: 1.05
+  emergency_min: 0.90
+  emergency_max: 1.10
+
+# Distributed PV across major 3-phase buses of the feeder.
+pv_units:
+  - name: gridmind_pv_13
+    bus: "13"
+    phases: [1, 2, 3]
+    kv: 4.16
+    rated_kw: 300.0
+    base_kw: 0.0
+    pf: 1.0
+    connection: wye
+  - name: gridmind_pv_47
+    bus: "47"
+    phases: [1, 2, 3]
+    kv: 4.16
+    rated_kw: 250.0
+    base_kw: 0.0
+    pf: 1.0
+    connection: wye
+  - name: gridmind_pv_60
+    bus: "60"
+    phases: [1, 2, 3]
+    kv: 4.16
+    rated_kw: 250.0
+    base_kw: 0.0
+    pf: 1.0
+    connection: wye
+  - name: gridmind_pv_97
+    bus: "97"
+    phases: [1, 2, 3]
+    kv: 4.16
+    rated_kw: 200.0
+    base_kw: 0.0
+    pf: 1.0
+    connection: wye
+
+# Controllable BESS. kw > 0 discharges into the feeder, kw < 0 charges.
+bess_units:
+  - name: gridmind_bess_23
+    bus: "23"
+    phases: [1, 2, 3]
+    kv: 4.16
+    max_kw: 300.0
+    energy_kwh: 600.0
+    base_kw: 0.0
+    connection: wye
+  - name: gridmind_bess_151
+    bus: "151"
+    phases: [1, 2, 3]
+    kv: 4.16
+    max_kw: 250.0
+    energy_kwh: 500.0
+    base_kw: 0.0
+    connection: wye
+
+switches:
+  # --- normally-closed sectionalizing switches ---
+  - name: Line.Sw1
+    bus1: "150r"
+    bus2: "149"
+    phases: [1, 2, 3]
+    normally_open: false
+  - name: Line.Sw2
+    bus1: "13"
+    bus2: "152"
+    phases: [1, 2, 3]
+    normally_open: false
+  - name: Line.Sw3
+    bus1: "18"
+    bus2: "135"
+    phases: [1, 2, 3]
+    normally_open: false
+  - name: Line.Sw4
+    bus1: "60"
+    bus2: "160"
+    phases: [1, 2, 3]
+    normally_open: false
+  - name: Line.Sw5
+    bus1: "97"
+    bus2: "197"
+    phases: [1, 2, 3]
+    normally_open: false
+  - name: Line.Sw6
+    bus1: "61"
+    bus2: "61s"
+    phases: [1, 2, 3]
+    normally_open: false
+  # --- normally-open tie switches (upstream dangling-bus modelling) ---
+  - name: Line.Sw7
+    bus1: "151"
+    bus2: "300_OPEN"
+    phases: [1, 2, 3]
+    normally_open: true
+  - name: Line.Sw8
+    bus1: "54"
+    bus2: "94_OPEN"
+    phases: [1]
+    normally_open: true
