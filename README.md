@@ -1,0 +1,203 @@
+# GRIDMIND — Edge AI-Powered Digital Twin for Intelligent Power Distribution & Renewable Energy Management
+
+**Author:** Ponvasanth · **Release:** `v1.0.0-ecrio-review` · **Review audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering
+
+GRIDMIND is a 100% software-only industrial digital twin that unites authoritative three-phase unbalanced OpenDSS distribution physics and IEEE Std C57.91-2011 transformer thermal ODEs with five coupled edge-intelligence modules. It runs sub-millisecond ONNX Runtime plug-ins, three-phase WLS state estimation, radiality-verified FLISR restoration, HiGHS MILP renewable/BESS optimization, and physics-informed non-technical-loss detection behind a SQLite WAL offline-resilience store. The platform exposes an Ecrio `iota-e` / `iota-dm` / `iota-dg` / MCPTT-compatible FastAPI gateway with OpenAPI 3.1 docs and a unified Streamlit + Plotly Operations & Field Console.
+
+---
+
+## Honest Engineering Boundaries & Safety Invariants
+
+GRIDMIND is built for audited executive and engineering review; claims are deliberately bounded and machine-checkable.
+
+| Boundary | Verified behavior |
+| --- | --- |
+| **Physical scope** | Zero physical hardware. All telemetry and power flow come from 100% software-only IEEE 13-Node and IEEE 123-Node OpenDSS simulations. |
+| **Ecrio compatibility** | Generic open-API compatibility adapter modeled on Ecrio's publicly documented interfaces. `proprietary_sdk_used: false` — no proprietary Ecrio SDK binaries or closed-source libraries are executed. |
+| **Module 1 scope** | Measurable transformer thermal-risk and anomaly detection based on IEEE C57.91-2011 Clause 7 ODEs and Arrhenius aging (`F_AA`). No fabricated multi-year remaining-useful-life (RUL) claims. |
+| **FLISR safety lock** | `requires_operator_approval: Literal[True]` in the `FlisrPlanEvent` Pydantic contract. Every switching plan is advisory and displays `OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE`. |
+| **NTL safety lock** | `auto_disconnect: Literal[False]` in the `NtlAuditEvent` Pydantic contract. The console displays `AUTO-DISCONNECT DISABLED (AUDIT ONLY)`; alerts are referral-only. |
+| **MCPTT / cloud delivery** | Escalation transcripts are simulated structured records (`simulated_delivery_latency_ms: 18.5`) and cloud sync targets a simulated sink over a real SQLite WAL outbox. |
+| **Authoritative physics** | OpenDSS is the sole power-flow solver (three-phase unbalanced with finite Thevenin source impedance); no `pandapower` or positive-sequence shortcut is used. |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+  subgraph L1["1 · Authoritative Physics"]
+    A1["OpenDSS 3-phase unbalanced feeders<br/>IEEE 13-Node · IEEE 123-Node"]
+    A2["IEEE Std C57.91-2011 thermal ODEs<br/>top-oil · hot-spot · Arrhenius F_AA aging"]
+  end
+  subgraph L2["2 · Virtual Sensing & Telemetry"]
+    B1["Virtual sensor emulator<br/>sparse observability · noise · faults · NTL injections"]
+    B2["Dual-mode telemetry bus<br/>MQTT broker or in-memory broker"]
+  end
+  subgraph L3["3 · Edge AI Runtime"]
+    C1["3 SHA-256 verified ONNX plug-ins<br/>transformer_risk · pv_load_forecast · ntl_ranker"]
+    C2["Three-phase WLS state estimation<br/>LNR bad-data detection & rejection"]
+    C3["FLISR radiality + OpenDSS PF check<br/>HiGHS MILP renewable & BESS EMS"]
+  end
+  subgraph L4["4 · Decision Fusion & Offline Resilience"]
+    D1["Decision fusion · deterministic UUIDv5 alerts<br/>safety guardrails · FLISR/EMS conflict policy"]
+    D2["SQLite WAL store-and-forward<br/>FIFO outbox · retries · dead-letter"]
+  end
+  subgraph L5["5 · Interfaces & Operations"]
+    E1["Ecrio-compatible FastAPI gateway<br/>15 OpenAPI paths / 16 operations · Swagger /docs"]
+    E2["Streamlit + Plotly Operations Console<br/>6 tabs · scenario replay · field workflows"]
+  end
+  L1 --> L2 --> L3 --> L4 --> L5
+  A1 --> E1
+  A2 --> B1
+```
+
+The five coupled modules are:
+
+| Module | Responsibility | Core technique |
+| --- | --- | --- |
+| **M1 · Transformer Intelligence** | Thermal early warning, risk scoring, headroom estimation | C57.91-2011 thermal model + ONNX `transformer_risk` plug-in |
+| **M2 · Fault Intelligence & FLISR** | Fault classification, isolation and tie-switch restoration planning | Sequence thresholds + radiality/OpenDSS-verified search |
+| **M3 · Renewable & Microgrid EMS** | 4-hour PV/load forecast, BESS and flexible-load dispatch | ONNX `pv_load_forecast` + HiGHS MILP with SoC/inverter limits |
+| **M4 · Grid Visibility** | Sparse-sensor voltage state estimation and bad-data rejection | Three-phase unbalanced WLS + largest-normalized-residual test |
+| **M5 · Energy Loss & NTL** | Technical-loss reconciliation and theft vs. drift classification | Energy-balance residual + ONNX `ntl_ranker` |
+
+---
+
+## Verified Empirical Benchmarks (Baseline vs. GRIDMIND)
+
+Every value below is measured live by `gridmind.benchmarks.evaluate` and committed in [`reports/benchmark_results.json`](reports/benchmark_results.json) and [`reports/benchmark_summary.md`](reports/benchmark_summary.md). No benchmark number is hardcoded in the platform.
+
+### Module 4 — Three-Phase WLS State Estimation
+
+| Feeder | Nodes | Observability | Baseline RMSE | GRIDMIND RMSE | Improvement | Bias detected (baseline / GRIDMIND) | Post-rejection RMSE | Median solve |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| IEEE 13 | 41 | 31.25% | `0.02347 p.u.` | `0.00832 p.u.` | **64.53% lower** | `False / True` | `0.00831 p.u.` | `0.499 ms` |
+| IEEE 123 | 278 | 30.30% | `0.02350 p.u.` | `0.00930 p.u.` | **60.42% lower** | `False / True` | `0.00933 p.u.` | `1.203 ms` |
+
+Five deterministic sensor draws (`config.seed + draw`, ~30% observability, 1% voltage noise) are averaged per feeder; +0.10 p.u. sensor bias is flagged and rejected on both feeders.
+
+### Scenario A — Transformer Thermal Early Warning + M1→M3 Coupling (IEEE 13, 96 steps)
+
+| Metric | Baseline | GRIDMIND | Result |
+| --- | --- | --- | --- |
+| First warning / alarm | Static `120 °C` alarm at step `56` | Model-driven warning at step `52` | **+4 steps / +60 min early-warning lead** |
+| Peak hot-spot temperature | — | `158.34 °C` | `23` zero-headroom steps identified |
+| Peak substation import | `5,225.73 kW` | `5,124.29 kW` | **1.94% reduction** |
+| Peak transformer loading | `6,065.77 kVA` | `5,966.36 kVA` | Lower loading via coupled dispatch |
+| Flexible load shed | `0 kWh` | `5,334.47 kWh` | Headroom-driven shedding |
+| BESS discharge | `0 kWh` | `544.24 kWh` | Closed-loop BESS support |
+| `transformer_risk.onnx` latency | — | p50 `0.0150 ms` / p95 `0.0866 ms` | Sub-millisecond edge inference |
+
+### Scenario B — Fault Intelligence & FLISR (IEEE 123, 24 steps, 2 fault events)
+
+| Fault event | Baseline restored | GRIDMIND restored | Switching plan |
+| --- | ---: | --- | --- |
+| Zone-02, SLG bus 60 | `0 kW` of `1,975 kW` | **`1,425 kW` (72.15%)** | `OPEN Sw2 → OPEN Sw4 → OPEN Sw6 → CLOSE gridmind_tie_135_160` |
+| Zone-04, 3PH bus 67 | `0 kW` of `1,425 kW` | **`320 kW` (22.46%)** | `OPEN Sw4 → OPEN Sw5 → CLOSE gridmind_tie_151_300` |
+| **Total** | **`0 / 3,400 kW` (0%)** | **`1,745 / 3,400 kW` (51.32%)** | Radiality `100%` · OpenDSS 3-phase PF `100%` |
+
+False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry `requires_operator_approval: True`; median planning latency `6.24 ms`.
+
+### Scenario C — Renewable EMS + Physics-Informed NTL (IEEE 123, 96 steps)
+
+| Module | Metric | Baseline | GRIDMIND | Result |
+| --- | --- | --- | --- | --- |
+| **M3 EMS** | Peak substation import | `2,357.01 kW` | `2,242.48 kW` | **4.86% reduction** |
+| **M3 EMS** | Peak transformer loading | `2,397.55 kVA` | `2,291.20 kVA` | **4.44% reduction** |
+| **M3 EMS** | Midday maximum voltage | `1.0445 p.u.` | `1.0435 p.u.` | Lower over-voltage stress |
+| **M3 EMS** | PV curtailment / SoC violations / inverter violations | — | `0.000 kWh` / `0` / `0` | Clean constrained dispatch |
+| **M3 EMS** | HiGHS MILP median solve | — | `24.08 ms` | Under `25 ms` edge gate |
+| **M3 EMS** | `pv_load_forecast.onnx` latency | — | p50 `0.0919 ms` / p95 `0.2192 ms` | Sub-millisecond |
+| **M5 NTL** | Energy balance | Feeder billing variance only | Supplied `53,484.94 kWh` · metered `49,928.77 kWh` · OpenDSS technical loss `723.55 kWh` · residual `2,832.62 kWh` (`5.296%`) | Physics-separated residual |
+| **M5 NTL** | Theft accounts identified | `0` | **`3` (`s48`, `s49b`, `s47`)** | `SUSPECTED_NTL` |
+| **M5 NTL** | Drift separation / clean-control false flags | — | `s50c` separated as `METER_DRIFT` / `0` | No false theft classification |
+| **M5 NTL** | `ntl_ranker.onnx` latency | — | p50 `0.2022 ms` | `auto_disconnect: false` on all records |
+
+### Edge Offline Resilience — Scenario A WAN Outage (steps 40–79)
+
+| Metric | Cloud-only baseline | GRIDMIND SQLite WAL |
+| --- | --- | --- |
+| Offline duration | `40` steps | `40` steps |
+| Alerts during outage | `35` dropped, `0` recovered | `35` buffered offline, `35` synced on reconnect |
+| Loss / duplication | `35` lost | `0` dropped, `0` duplicates |
+| Unified 5-module pipeline latency | — | median `14.95 ms` (IEEE 13) / `34.01 ms` (IEEE 123) |
+| ONNX runtime health | — | `3` plugins loaded, `0` inference errors |
+
+**Benchmark provenance:** Python `3.12.16`, seed `20260401`, IEEE 13-Node and IEEE 123-Node feeders, report generated at `2026-12-16T09:44:59Z`, `proprietary_sdk_used: false`. Interactive figures live in [`reports/figures/`](reports/figures/).
+
+---
+
+## ONNX Edge AI Plugin Registry
+
+All three plug-ins execute through the SHA-256 verifying `OnnxPluginHost` with `CPUExecutionProvider`. Full tensor specs, manifest links and full digests are exported in [`docs/handoff/model_registry.json`](docs/handoff/model_registry.json).
+
+| Plug-in | Model file | Size | SHA-256 prefix | Input shape | Output shape(s) | Measured latency |
+| --- | --- | ---: | --- | --- | --- | --- |
+| `transformer_risk` | `data/models/transformer_risk.onnx` | `110,481 B` | `62508bd889b8` | `features` float32 `[batch, 8]` | `label` int64 `[batch]`, `probabilities` float32 `[batch, 2]` | p50 `0.0150 ms` / p95 `0.0866 ms` |
+| `pv_load_forecast` | `data/models/pv_load_forecast.onnx` | `20,579 B` | `bd140e9e5f30` | `features` float32 `[batch, 12]` | `variable` float32 `[batch, 32]` | p50 `0.0919 ms` / p95 `0.2192 ms` |
+| `ntl_ranker` | `data/models/ntl_ranker.onnx` | `23,172 B` | `5d95f242491d` | `features` float32 `[batch, 8]` | `label` int64 `[batch]`, `probabilities` float32 `[batch, 2]` | p50 `0.2022 ms` (`p95` not reported in benchmark JSON) |
+
+---
+
+## Quickstart
+
+### Option A — Native Local Launch (No Docker Required)
+
+```bash
+.venv/bin/python scripts/run_local_stack.py
+```
+
+Wait for `Edge API healthy` and `Dashboard ready`, then open:
+
+- Swagger UI / OpenAPI 3.1: <http://127.0.0.1:8000/docs>
+- Operations & Field Console (Streamlit + Plotly): <http://127.0.0.1:8501>
+
+Use `.venv/bin/python scripts/run_local_stack.py --dry-run` to print resolved commands and URLs without spawning processes. The launcher uses the project virtual environment (CPython 3.12); the gateway defaults to SQLite WAL storage and streams live scenario traces to the dashboard over HTTP.
+
+### Option B — Docker Compose Stack (Mosquitto + Edge API + Dashboard)
+
+```bash
+docker compose up --build
+```
+
+The compose stack starts Eclipse Mosquitto on `1883`, the FastAPI edge gateway on `http://127.0.0.1:8000/docs`, and the Streamlit console on `http://127.0.0.1:8501`, sharing a persistent runtime volume for SQLite WAL state. Configuration lives in `docker-compose.yml`, `Dockerfile`, and `configs/mosquitto/mosquitto.conf`.
+
+### Reproduce Benchmarks & Verification Gates
+
+```bash
+.venv/bin/python -m gridmind.benchmarks.evaluate --output-dir reports
+.venv/bin/python scripts/export_handoff_assets.py --output-dir docs/handoff
+.venv/bin/pytest -v
+.venv/bin/ruff check .
+.venv/bin/mypy src
+```
+
+The benchmark command re-executes every OpenDSS simulation, ONNX inference, HiGHS MILP, FLISR plan and WAL outage live and rewrites the JSON, Markdown and five Plotly HTML figures. The full test suite covers units, multi-stage integrations, headless Streamlit AppTest, Docker/launcher validation and `tests/benchmarks/test_benchmark_invariants.py` beats-baseline assertions. The live MQTT broker test auto-skips only when no broker is listening on `127.0.0.1:1883`. Strict mypy covers all 53 source files with zero `# type: ignore`; official IEEE `.dss` feeders under `data/feeders/` are immutable.
+
+---
+
+## Reusable Handoff Assets & Repository Map
+
+| Handoff asset | Path |
+| --- | --- |
+| **10-Minute Ecrio Executive Live Demo Runbook** | [`docs/handoff/DEMO_RUNBOOK_ECRIO.md`](docs/handoff/DEMO_RUNBOOK_ECRIO.md) |
+| **OpenAPI 3.1 specification (15 paths / 16 operations)** | [`docs/handoff/openapi_ecrio_compatible.json`](docs/handoff/openapi_ecrio_compatible.json) |
+| **7 canonical JSON Schemas (Draft 2020-12)** | [`docs/handoff/schemas/`](docs/handoff/schemas/) |
+| **SHA-256 verified ONNX model registry** | [`docs/handoff/model_registry.json`](docs/handoff/model_registry.json) |
+| **Machine-readable benchmark results** | [`reports/benchmark_results.json`](reports/benchmark_results.json) |
+| **Executive benchmark summary** | [`reports/benchmark_summary.md`](reports/benchmark_summary.md) |
+| **Interactive Plotly benchmark figures** | [`reports/figures/`](reports/figures/) |
+
+The seven exported contracts under `docs/handoff/schemas/` are `telemetry_frame.schema.json`, `state_estimate_result.schema.json`, `transformer_risk_event.schema.json`, `flisr_plan_event.schema.json` (locks `requires_operator_approval` to `const: true`), `dispatch_plan_event.schema.json`, `ntl_audit_event.schema.json` (locks `auto_disconnect` to `const: false`), and `ecrio_alert_envelope.schema.json`.
+
+| Repository area | Contents |
+| --- | --- |
+| `src/gridmind/simulation/` | OpenDSS engine, C57.91-2011 thermal model, virtual sensors, scenario runner |
+| `src/gridmind/modules/` | M1 `transformer_intel`, M2 `fault_flisr`, M3 `renewable_ems`, M4 `state_estimation`, M5 `energy_loss` |
+| `src/gridmind/edge_runtime/` | ONNX host, unified 5-module pipeline, decision fusion, SQLite WAL offline store, Ecrio adapter, FastAPI gateway |
+| `src/gridmind/dashboard/` | Typed dual-mode client, pure Plotly chart builders, Streamlit console |
+| `src/gridmind/benchmarks/` | Conventional baseline controller, live evaluator, benchmark schemas |
+| `scripts/` | `run_local_stack.py` native launcher, `export_handoff_assets.py` contract exporter, `verify_env.py` environment check |
+| `configs/`, `data/models/`, `data/feeders/` | Versioned YAML configuration, SHA-256 verified ONNX plugins + manifests, immutable IEEE feeders |
+| `tests/` | Unit, integration, packaging, dashboard AppTest, benchmark invariant and handoff contract suites |

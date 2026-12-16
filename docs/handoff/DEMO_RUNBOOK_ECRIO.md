@@ -1,0 +1,191 @@
+# GRIDMIND — 10-Minute Executive Live Demo Runbook
+
+**Presenter:** Ponvasanth  
+**Audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering  
+**Goal:** Demonstrate the complete GRIDMIND edge AI digital twin live in 10 minutes — Swagger/OpenAPI, all five coupled modules, SQLite WAL outage recovery, and `iota-e` / `iota-dm` / `iota-dg` / MCPTT field workflows — using only measured results and honest boundaries.
+
+## Presenter Ground Rules
+
+- State plainly that this is a 100% software-only OpenDSS IEEE 13-Node / IEEE 123-Node digital twin with zero physical hardware.
+- State plainly that the Ecrio integration is a **generic open-API compatibility adapter** (`proprietary_sdk_used: false`); no proprietary Ecrio SDK binaries are executed.
+- Never claim multi-year transformer remaining-useful-life prediction, autonomous breaker tripping, autonomous consumer disconnection, or real MCPTT network delivery. FLISR plans require operator approval; NTL records are audit-only (`auto_disconnect: false`).
+
+---
+
+## 1. Pre-Flight Checklist (5 Minutes Before the Meeting)
+
+### Launch the Complete Stack (No Docker Required)
+
+From the repository root:
+
+```bash
+.venv/bin/python scripts/run_local_stack.py
+```
+
+Wait for both readiness lines:
+
+```text
+Edge API healthy: http://127.0.0.1:8000/docs
+Dashboard ready: http://127.0.0.1:8501
+```
+
+Optional dry check of the resolved commands and URLs:
+
+```bash
+.venv/bin/python scripts/run_local_stack.py --dry-run
+```
+
+For a clean counter baseline, start from a fresh runtime database (runtime databases are untracked/generated locally): remove `data/runtime/gridmind_edge.sqlite*` before launching if a previous run exists.
+
+### Health Check
+
+In a second terminal or browser tab:
+
+```bash
+curl -s http://127.0.0.1:8000/health
+```
+
+Expected key fields:
+
+- `"status": "HEALTHY"`
+- `"loaded_plugins_count": 3` (plug-in names include `transformer_risk`, `pv_load_forecast`, `ntl_ranker`)
+- `"sqlite_journal_mode": "wal"`
+- `"connectivity_mode": "ONLINE"`
+- `"compatibility_profile": {"mode": "GENERIC_OPEN_API_EMULATION", "proprietary_sdk_used": false, ...}` with disclaimer `"Generic open-API compatibility adapter modeled on Ecrio documented interfaces; no proprietary Ecrio SDK binaries are executed."`
+
+`uptime_seconds` and `timestamp_utc` will vary by run; the status fields above must match.
+
+### Browser Tabs to Stage
+
+1. **Tab 1 — Swagger UI / OpenAPI 3.1:** `http://127.0.0.1:8000/docs`
+2. **Tab 2 — Operations & Field Console:** `http://127.0.0.1:8501`
+3. **Tab 3 — Benchmark figures:** open the five interactive HTML files in `reports/figures/`:
+   - `reports/figures/fig1_state_estimation_rmse.html`
+   - `reports/figures/fig2_scenario_a_thermal_coupling.html`
+   - `reports/figures/fig3_scenario_b_flisr_restoration.html`
+   - `reports/figures/fig4_scenario_c_ems_ntl.html`
+   - `reports/figures/fig5_edge_latency_resilience.html`
+4. **Reference tab:** `reports/benchmark_summary.md` and `reports/benchmark_results.json`
+
+---
+
+## 2. Minute-by-Minute Live Script (00:00 – 10:00)
+
+### 00:00–01:30 | Edge AI Gateway & Ecrio `iota-e` Alignment (Swagger `/docs`)
+
+1. Open `http://127.0.0.1:8000/docs`. Point out:
+   - Title **GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)**, OpenAPI `3.1.0`, version `0.1.0`.
+   - **15 paths / 16 operations** spanning health, `iota-e` ONNX plugins, alerts/field workflows, connectivity/offline sync, MCPTT escalations, and scenario replay.
+   - The OpenAPI description explicitly states `proprietary_sdk_used is False` and that it is a generic open-API compatibility adapter with **no proprietary Ecrio SDK binaries** executed.
+2. Expand `GET /health` → **Try it out** → **Execute**. Highlight `HEALTHY`, `loaded_plugins_count: 3`, `sqlite_journal_mode: "wal"`, `compatibility_profile.proprietary_sdk_used: false`.
+3. Expand `GET /api/v1/plugins` → **Execute**. Show each registry entry has `checksum_verified: true`, `execution_providers: ["CPUExecutionProvider"]`, and SHA-256 prefixes:
+   - `transformer_risk`: `62508bd889b8`
+   - `pv_load_forecast`: `bd140e9e5f30`
+   - `ntl_ranker`: `5d95f242491d`
+4. Expand `POST /api/v1/infer/transformer_risk` → **Try it out**, paste this live inference payload, and **Execute**:
+
+```json
+{
+  "inputs": {
+    "features": [[1.0, 90.0, 100.0, 5.0, 3.0, 0.2, 1.0, 1.5]]
+  }
+}
+```
+
+   Feature order is `load_factor_k`, `top_oil_temp_c`, `hot_spot_temp_c`, `thermal_residual_c`, `oil_residual_c`, `rate_of_rise_c_per_min`, `phase_unbalance_pct`, `log1p_aging_faa` (float32 `[batch, 8]`).
+5. Highlight the response: `checksum_verified: true`, `outputs.probabilities` is a 1×2 distribution summing to 1, and `latency_ms` is measured live per request. The committed benchmark measures the ONNX core at p50 `0.0150 ms` / p95 `0.0866 ms`; the API `latency_ms` includes HTTP/serialization overhead. Reiterate the explicit `proprietary_sdk_used: false` attribution.
+
+### 01:30–04:00 | Scenario A — Transformer Thermal Early Warning + M1→M3 Coupling + Live Cloud Outage
+
+1. In the Streamlit console (`http://127.0.0.1:8501`), in the sidebar **Scenario Replay**:
+   - Select **`scenario_a (IEEE 13 Thermal Overload)`**.
+   - Check **Simulate Cloud WAN Outage During Scenario** and confirm `disconnect_step = 40`, `reconnect_step = 80`.
+   - Click **Run Scenario**. The success banner confirms **96 steps** and **35 buffered offline**.
+2. Point out the M1 early-warning result (benchmark scorecard): first GRIDMIND warning at step **52** versus the baseline static `120 °C` alarm at step **56** → **+4 steps / +60 minutes lead time**, peak hot-spot **158.34 °C**, **23 zero-headroom steps**, and `transformer_risk.onnx` p50/p95 `0.0150/0.0866 ms`.
+3. Open **Transformer Health (M1)** and **Renewable EMS (M3)**:
+   - Scrub the **sim_step** slider around steps 52–56 to show the thermal-risk curve and headroom before/at the static-alarm threshold.
+   - Show the M1→M3 coupling in the benchmark: peak substation import **5,225.73 → 5,124.29 kW** (**1.94% reduction**), peak transformer loading **6,065.77 → 5,966.36 kVA**, flexible load shed **5,334.47 kWh**, BESS discharge **544.24 kWh**.
+4. Show the WAN outage recovery:
+   - During steps `40..79`, alerts are persisted locally in SQLite WAL; at step `80` the FIFO outbox drains on reconnect.
+   - Sidebar connectivity returns to `ONLINE` with `Pending Outbox: 0`; `GET http://127.0.0.1:8000/api/v1/connectivity` (or Swagger) shows `pending_outbox_count: 0`, `dead_letter_count: 0`, and all 44 scenario alerts (the 9 delivered online plus the 35 buffered offline) reflected in `synced_outbox_count: 44`.
+   - Compare against the cloud-only baseline in `reports/figures/fig5_edge_latency_resilience.html`: baseline **35 dropped, 0 recovered**; GRIDMIND **35 buffered offline, 35 synced on reconnect, 0 drops, 0 duplicates**.
+5. Open **Ecrio Field Console (iota-e/dm/dg)**:
+   - Inspect the **iota-dm Mobile Alert Card** and **iota-dg Smart-Glass HUD Overlay** for a selected alert (both show `proprietary_sdk_used: False`; the glass overlay displays the safety lock notice).
+   - Click **Acknowledge Alert**, then **Resolve Alert** (default operator `op-rajesh`); the alert sync status updates live and acknowledgment adds a Control Room → Field Crew transcript.
+   - Point to **MCPTT Escalation Transcripts**: GRIDMIND edge escalations route CRITICAL alerts to `tg-control-room-primary` on `MCPTT_PTT`, HIGH alerts to `tg-field-ops-dispatch` on `IMS_SIP`, with simulated delivery latency `18.5 ms`; the transcript table shows the Control Room → Field Crew acknowledgment flow. No real MCPTT network or proprietary SDK is used.
+
+### 04:00–06:30 | Scenario B — Self-Healing FLISR on IEEE 123-Node
+
+1. In the sidebar, select **`scenario_b (IEEE 123 Short-Circuit & FLISR)`**, leave the outage checkbox unchecked, and click **Run Scenario**. The banner confirms **24 steps** and **8 alerts**.
+2. Open **Fault & FLISR (M2)** and scrub the **sim_step** slider:
+   - **Step 8** — SLG fault on bus 60 (`zone-02`): `Active fault detected: SLG`, unserved `1975.0 kW`, restored `1425.0 kW`, radiality verified `YES`, OpenDSS power-flow verified `YES`, switching table: `OPEN Sw2`, `OPEN Sw4`, `OPEN Sw6`, `CLOSE gridmind_tie_135_160`.
+   - **Step 16** — 3-phase fault on bus 67 (`zone-04`): `Active fault detected: THREE_PHASE`, unserved `1425.0 kW`, restored `320.0 kW`, switching table: `OPEN Sw4`, `OPEN Sw5`, `CLOSE gridmind_tie_151_300`.
+   - Both windows always display `OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE`; no switching is autonomously executed.
+3. Deliver the real power-systems proof point:
+   - OpenDSS rejected the radial-yet-voltage-infeasible tie `97↔151`: backfeeding regulator `reg4` collapsed bus 160 to `0.856–0.872 p.u.`. GRIDMIND selected the forward-feeding `gridmind_tie_135_160`.
+   - Zone-02 restored **1,425 / 1,975 kW (72.15%)**; zone-04 restored **320 / 1,425 kW (22.46%)**; total **1,745 / 3,400 kW (51.32%)** versus baseline `0 kW` manual restoration.
+   - Verification scorecard: radiality `100%`, OpenDSS 3-phase power-flow `100%`, false positives `0` on healthy steps and `0` on Scenarios A+C, all plans `requires_operator_approval: True`, median planning latency `6.24 ms`.
+   - Optional visual: open `reports/figures/fig3_scenario_b_flisr_restoration.html`.
+
+### 06:30–08:30 | Scenario C — Midday PV Surge + HiGHS MILP EMS + Physics-Informed NTL
+
+1. In the sidebar, select **`scenario_c (IEEE 123 Midday PV + BESS EMS + NTL)`**, leave the outage checkbox unchecked, and click **Run Scenario**. The banner confirms **96 steps**.
+2. Open **Renewable EMS (M3)**:
+   - Point out the 4-hour forecast preview and BESS dispatch chart, plus live KPIs: BESS Net kW, Mean SoC, Flex Load Shed, Curtailment (kWh), and `EMS Permitted: YES`.
+   - Benchmark results: peak substation import **2,357.01 → 2,242.48 kW** (**4.86% reduction**), peak transformer loading **2,397.55 → 2,291.20 kVA** (**4.44% reduction**), midday maximum voltage `1.0445 → 1.0435 p.u.`, PV curtailment **0.000 kWh**, SoC/inverter violations **0 / 0**, HiGHS MILP median solve **24.08 ms**, forecaster ONNX p50/p95 **0.0919/0.2192 ms**.
+3. Open **Energy Loss & NTL (M5)**:
+   - Read the persistent warning **`AUTO-DISCONNECT DISABLED (AUDIT ONLY)`**.
+   - Show the OpenDSS technical-loss energy-balance waterfall. Committed benchmark values: supplied **53,484.94 kWh**, metered **49,928.77 kWh**, OpenDSS technical loss **723.55 kWh**, unexplained residual **2,832.62 kWh (5.296%)**.
+   - Show the suspicious-account table: **3/3** bypass accounts **`s48`, `s49b`, `s47`** classified `SUSPECTED_NTL`, while **`s50c`** (2% calibration drift) is separated as **`METER_DRIFT`**. The clean 96-step negative control produced **0** false theft flags; baseline identified `0`; all records have `auto_disconnect: false`.
+   - Note honestly if asked: the live console replay attaches FLISR tie switches to the full pipeline engine, so its displayed energy-balance kWh figures can differ slightly (roughly a few tenths of a percent on the residual) from the isolated benchmark harness; the committed `reports/benchmark_results.json` values above are the canonical scorecard, and account classifications are identical.
+
+### 08:30–10:00 | Empirical Summary & Technical Q&A Defense Sheet
+
+1. Open `reports/benchmark_summary.md` and the five figures in `reports/figures/` for a 30-second recap of Modules 4 → 1 → 2 → 3 → 5 → Edge Resilience. Every figure and number was generated live by `.venv/bin/python -m gridmind.benchmarks.evaluate --output-dir reports`.
+2. Close with the defensive Q&A below; keep each answer to 2–3 sentences.
+
+#### Q1. Why OpenDSS instead of `pandapower`?
+
+OpenDSS solves the three-phase unbalanced IEEE 13-Node and IEEE 123-Node feeders with finite Thevenin source impedance and phase-specific loads, capacitors, regulators and transformer connections. That matches GRIDMIND's three-phase WLS estimator and FLISR voltage checks; a positive-sequence balanced solver would miss the unbalanced physics. OpenDSS is the sole authoritative power-flow engine and `pandapower` is intentionally not used.
+
+#### Q2. How would Ecrio's real `iota-e` / `iota-dm` / `iota-dg` SDKs plug in?
+
+The gateway is isolated behind `EcrioAdapterService`, the `OnnxPluginHost` plug-in registry/inference contract, and the `CloudSyncSink` protocol for outbound cloud delivery. `iota-e` maps to manifest-driven ONNX plugin load/infer, `iota-dm` to mobile card payloads, `iota-dg` to glass HUD overlay payloads, and MCPTT/IMS/RCS escalation records already carry structured talkgroup/role metadata. Swapping in real SDK transports or a production cloud sink does not change the five-module edge algorithms; the shipped adapter is explicitly `GENERIC_OPEN_API_EMULATION` with `proprietary_sdk_used: false`.
+
+#### Q3. Why scope Module 1 to thermal risk instead of multi-year RUL?
+
+There is no audited multi-year run-to-failure transformer dataset here, so a multi-year RUL number would be fabricated. IEEE Std C57.91-2011 Clause 7 thermal ODEs (top-oil, hot-spot, cooling state) plus Arrhenius `F_AA` aging are physically exact, auditable, and produce an operational early warning. In Scenario A the model warns 4 steps (60 minutes) before the static `120 °C` alarm, with peak hot-spot `158.34 °C` and sub-millisecond `transformer_risk.onnx` inference (`0.0150 ms` p50).
+
+#### Q4. What happens if the WAN link drops mid-outage or the gateway restarts?
+
+Alerts and fusion state are written transactionally to SQLite in WAL mode using explicit `BEGIN IMMEDIATE` transactions and a FIFO outbox keyed by deterministic UUIDv5 alert IDs. On reconnect (or restart), pending rows are replayed in order and idempotently acknowledged by the cloud sink, eliminating duplicates. Scenario A demonstrates this live: 35 alerts buffered offline over steps 40–79, 35 synced on reconnect, 0 dropped and 0 duplicates, versus 35 dropped for a cloud-only baseline.
+
+#### Q5. How fast is edge inference and optimization on CPU-only hardware?
+
+Everything runs on `CPUExecutionProvider` with no GPU. Measured medians from the committed report: ONNX plug-ins `0.0150–0.2022 ms` p50 (`transformer_risk` 0.0150, `pv_load_forecast` 0.0919, `ntl_ranker` 0.2022), three-phase WLS state estimation `0.499–1.203 ms`, FLISR planning `6.24 ms`, HiGHS MILP EMS `24.08 ms`, and the unified five-module pipeline `14.95–34.01 ms` per frame. The MILP latency is measured with a single-threaded CPU pool profile to match typical edge-gateway execution.
+
+#### Q6. How do you guarantee no regressions or fabricated numbers?
+
+Every benchmark number is produced live by `gridmind.benchmarks.evaluate` from real OpenDSS, ONNX Runtime and HiGHS executions, then committed as JSON alongside the summary and Plotly figures. A `378+` pytest suite (at release: 383 tests, including `tests/benchmarks/test_benchmark_invariants.py` beats-baseline gates and `tests/unit/test_handoff_package.py` contract checks) verifies safety locks, exported OpenAPI/JSON Schemas, SHA-256 model checksums and offline invariants. Strict `mypy` passes on all 53 source files with zero `# type: ignore`, and the official IEEE `.dss` feeders have a verified `0`-line diff.
+
+---
+
+## Backup Commands
+
+If a browser tab needs recovery during the meeting:
+
+```bash
+# Confirm gateway is alive
+curl -s http://127.0.0.1:8000/health
+
+# Inspect offline sync counters after Scenario A
+curl -s http://127.0.0.1:8000/api/v1/connectivity
+
+# Regenerate the handoff contract bundle (OpenAPI, 7 JSON Schemas, ONNX registry)
+.venv/bin/python scripts/export_handoff_assets.py --output-dir docs/handoff
+
+# Regenerate every benchmark report and figure live
+.venv/bin/python -m gridmind.benchmarks.evaluate --output-dir reports
+```
+
+Exported contracts for offline review: `docs/handoff/openapi_ecrio_compatible.json`, `docs/handoff/schemas/`, and `docs/handoff/model_registry.json`.
