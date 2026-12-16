@@ -774,11 +774,8 @@ class DecisionFusionEngine:
             return True
         last_step, last_severity = previous
         escalated = SEVERITY_RANK[severity] > SEVERITY_RANK[last_severity]
-        if escalated and dedup.escalate_immediately:
-            self._dedup[key] = (sim_step, severity)
-            return True
         within_cooldown = 0 <= sim_step - last_step <= dedup.cooldown_steps
-        if not escalated and within_cooldown:
+        if within_cooldown and not (escalated and dedup.escalate_immediately):
             return False
         self._dedup[key] = (sim_step, severity)
         return True

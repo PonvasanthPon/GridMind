@@ -1,0 +1,337 @@
+"""Part C Stage 1 - unified 5-module GRIDMIND edge pipeline.
+
+``GridMindEdgePipeline`` wires :class:`ScenarioRunner` telemetry through all
+five Part B modules in canonical order::
+
+    TelemetryFrame -> M4 (WLS state estimation)
+                   -> M1 (transformer thermal intelligence)
+                   -> M2 (fault detection / FLISR)
+                   -> M3 (renewable EMS rolling-horizon MILP)
+                   -> M5 (optional energy-balance / NTL audit)
+                   -> DecisionFusionEngine (risk fusion + safety guardrails)
+                   -> OfflineResilienceManager (SQLite WAL + FIFO outbox)
+
+The pipeline is deliberately transport-agnostic: callers may drive it from a
+live telemetry subscriber callback or replay stored frames directly.  It is the
+reusable orchestration seam for Part C Stage 2's API adapter and Stage 3's
+operational dashboard.
+"""
+
+import time
+from collections import deque
+from pathlib import Path
+
+from pydantic import Field
+
+from gridmind.edge_runtime.decision_engine import (
+    DecisionEngineConfig,
+    DecisionFusionEngine,
+    FusedDecisionSnapshot,
+    load_decision_engine_config,
+)
+from gridmind.edge_runtime.offline_store import (
+    CloudSyncSink,
+    OfflineEdgeStore,
+    OfflineResilienceManager,
+    SimulatedCloudSink,
+    StepPersistenceResult,
+)
+from gridmind.edge_runtime.onnx_plugin_host import OnnxPluginHost
+from gridmind.modules.energy_loss import (
+    EnergyLossConfig,
+    NtlCoordinator,
+    load_energy_loss_config,
+)
+from gridmind.modules.fault_flisr import FlisrConfig, FlisrCoordinator, load_flisr_config
+from gridmind.modules.renewable_ems import (
+    RenewableEmsConfig,
+    RenewableEmsCoordinator,
+    load_renewable_ems_config,
+)
+from gridmind.modules.state_estimation import (
+    StateEstimationConfig,
+    ThreePhaseNetworkModel,
+    ThreePhaseWLSEstimator,
+    load_state_estimation_config,
+)
+from gridmind.modules.transformer_intel import (
+    TransformerIntelConfig,
+    TransformerIntelligenceMonitor,
+    load_transformer_intel_config,
+)
+from gridmind.schemas import (
+    DispatchPlanEvent,
+    FlisrPlanEvent,
+    GridMindModel,
+    NtlAuditEvent,
+    StateEstimateResult,
+    TelemetryFrame,
+    TransformerRiskEvent,
+)
+from gridmind.simulation import load_c5791_config
+from gridmind.simulation.scenario_runner import ScenarioRunner
+
+
+class EdgeStepOutput(GridMindModel):
+    """Immutable output bundle for one fused edge pipeline step."""
+
+    frame: TelemetryFrame
+    state_estimate: StateEstimateResult
+    transformer_risks: tuple[TransformerRiskEvent, ...]
+    flisr_plan: FlisrPlanEvent
+    dispatch_plan: DispatchPlanEvent
+    ntl_audit: NtlAuditEvent | None = None
+    decision: FusedDecisionSnapshot
+    persistence: StepPersistenceResult
+    pipeline_latency_ms: float = Field(ge=0.0)
+
+
+class GridMindEdgePipeline:
+    """Unified 5-module inference, fusion and offline-persistence orchestrator."""
+
+    def __init__(
+        self,
+        *,
+        runner: ScenarioRunner,
+        config: DecisionEngineConfig,
+        plugin_host: OnnxPluginHost,
+        estimator: ThreePhaseWLSEstimator,
+        transformer_monitor: TransformerIntelligenceMonitor,
+        flisr_coordinator: FlisrCoordinator,
+        ems_coordinator: RenewableEmsCoordinator,
+        ntl_coordinator: NtlCoordinator,
+        fusion_engine: DecisionFusionEngine,
+        store: OfflineEdgeStore,
+        resilience: OfflineResilienceManager,
+        ntl_window_steps: int,
+    ) -> None:
+        self._runner = runner
+        self._config = config
+        self._host = plugin_host
+        self._estimator = estimator
+        self._transformer_monitor = transformer_monitor
+        self._flisr_coordinator = flisr_coordinator
+        self._ems_coordinator = ems_coordinator
+        self._ntl_coordinator = ntl_coordinator
+        self._fusion_engine = fusion_engine
+        self._store = store
+        self._resilience = resilience
+        self._ntl_window_steps = max(2, ntl_window_steps)
+        self._ntl_frames: deque[TelemetryFrame] = deque(maxlen=self._ntl_window_steps)
+        self._closed = False
+
+    @classmethod
+    def from_scenario_runner(
+        cls,
+        runner: ScenarioRunner,
+        db_path: Path | str,
+        cloud_sink: CloudSyncSink | None = None,
+        *,
+        project_root: Path | None = None,
+        decision_config: DecisionEngineConfig | None = None,
+    ) -> "GridMindEdgePipeline":
+        """Build a full 5-module edge pipeline bound to ``runner.engine``."""
+        root = (
+            project_root
+            if project_root is not None
+            else Path(__file__).resolve().parents[3]
+        ).resolve()
+        config = (
+            decision_config
+            if decision_config is not None
+            else load_decision_engine_config(root / "configs" / "decision_engine.yaml")
+        )
+        host = OnnxPluginHost(require_checksum=True)
+
+        flisr_config_rw = load_flisr_config(root / "configs" / "flisr.yaml")
+        feeder_buses = {bus.lower() for bus in runner.engine.bus_names}
+        valid_ties = [
+            tie
+            for tie in flisr_config_rw.tie_switches
+            if tie.bus1.lower() in feeder_buses and tie.bus2.lower() in feeder_buses
+        ]
+        flisr_config: FlisrConfig = flisr_config_rw.model_copy(
+            update={"tie_switches": valid_ties}
+        )
+        flisr_coordinator = FlisrCoordinator(runner.engine, flisr_config)
+
+        est_config: StateEstimationConfig = load_state_estimation_config(
+            root / "configs" / "state_estimation.yaml"
+        )
+        estimator = ThreePhaseWLSEstimator(
+            ThreePhaseNetworkModel(runner.engine, flisr_coordinator.base_snapshot),
+            est_config,
+        )
+
+        thermal_config = load_c5791_config(root / "configs" / "transformer_c5791.yaml")
+        intel_config: TransformerIntelConfig = load_transformer_intel_config(
+            root / "configs" / "transformer_intel.yaml"
+        )
+        transformer_monitor = TransformerIntelligenceMonitor(
+            host, thermal_config, intel_config, project_root=root
+        )
+
+        ems_config: RenewableEmsConfig = load_renewable_ems_config(
+            root / "configs" / "renewable_ems.yaml"
+        )
+        ems_coordinator = RenewableEmsCoordinator.from_base_snapshot(
+            ems_config,
+            root / runner.config.feeder_config_path,
+            host,
+            flisr_coordinator.base_snapshot,
+            project_root=root,
+        )
+
+        loss_config: EnergyLossConfig = load_energy_loss_config(
+            root / "configs" / "energy_loss.yaml"
+        )
+        account_base_kw = {
+            name: float(kw)
+            for name, (_bus, kw) in runner.engine.get_load_kw_by_name().items()
+        }
+        ntl_coordinator = NtlCoordinator(
+            loss_config, host, account_base_kw=account_base_kw, project_root=root
+        )
+
+        fusion_engine = DecisionFusionEngine(config)
+        store = OfflineEdgeStore(
+            db_path,
+            busy_timeout_ms=config.offline_sync.sqlite_busy_timeout_ms,
+        )
+        sink: CloudSyncSink = cloud_sink if cloud_sink is not None else SimulatedCloudSink()
+        resilience = OfflineResilienceManager(store, sink, config.offline_sync)
+        return cls(
+            runner=runner,
+            config=config,
+            plugin_host=host,
+            estimator=estimator,
+            transformer_monitor=transformer_monitor,
+            flisr_coordinator=flisr_coordinator,
+            ems_coordinator=ems_coordinator,
+            ntl_coordinator=ntl_coordinator,
+            fusion_engine=fusion_engine,
+            store=store,
+            resilience=resilience,
+            ntl_window_steps=loss_config.window_steps,
+        )
+
+    # ------------------------------ properties ------------------------------ #
+    @property
+    def runner(self) -> ScenarioRunner:
+        return self._runner
+
+    @property
+    def config(self) -> DecisionEngineConfig:
+        return self._config
+
+    @property
+    def host(self) -> OnnxPluginHost:
+        return self._host
+
+    @property
+    def plugin_host(self) -> OnnxPluginHost:
+        return self._host
+
+    @property
+    def estimator(self) -> ThreePhaseWLSEstimator:
+        return self._estimator
+
+    @property
+    def transformer_monitor(self) -> TransformerIntelligenceMonitor:
+        return self._transformer_monitor
+
+    @property
+    def flisr_coordinator(self) -> FlisrCoordinator:
+        return self._flisr_coordinator
+
+    @property
+    def ems_coordinator(self) -> RenewableEmsCoordinator:
+        return self._ems_coordinator
+
+    @property
+    def ntl_coordinator(self) -> NtlCoordinator:
+        return self._ntl_coordinator
+
+    @property
+    def decision_engine(self) -> DecisionFusionEngine:
+        return self._fusion_engine
+
+    @property
+    def fusion_engine(self) -> DecisionFusionEngine:
+        return self._fusion_engine
+
+    @property
+    def store(self) -> OfflineEdgeStore:
+        return self._store
+
+    @property
+    def offline_store(self) -> OfflineEdgeStore:
+        return self._store
+
+    @property
+    def resilience(self) -> OfflineResilienceManager:
+        return self._resilience
+
+    # ------------------------------- processing ----------------------------- #
+    def process_frame(
+        self, frame: TelemetryFrame, *, run_ntl_audit: bool = False
+    ) -> EdgeStepOutput:
+        """Run M4 -> M1 -> M2 -> M3 -> (optional M5) -> fusion -> persistence."""
+        started = time.perf_counter()
+        snapshot = self._runner.last_snapshot
+        ground_truth = (
+            snapshot.bus_voltages_pu
+            if snapshot is not None and snapshot.step_index == frame.sim_step
+            else None
+        )
+        state_estimate = self._estimator.estimate(
+            frame, ground_truth_voltages=ground_truth
+        )
+        transformer_risks = tuple(
+            self._transformer_monitor.evaluate(frame, state_estimate)
+        )
+        flisr_plan = self._flisr_coordinator.process(frame, state_estimate)
+        dispatch_plan = self._ems_coordinator.process(
+            frame, state_estimate, transformer_risks
+        )
+
+        self._ntl_frames.append(frame)
+        ntl_audit = self._ntl_coordinator.ingest(frame)
+        if run_ntl_audit and ntl_audit is None and len(self._ntl_frames) >= 2:
+            ntl_audit = self._ntl_coordinator.audit(list(self._ntl_frames))
+
+        decision = self._fusion_engine.evaluate(
+            frame=frame,
+            state_estimate=state_estimate,
+            transformer_risks=transformer_risks,
+            flisr_plan=flisr_plan,
+            dispatch_plan=dispatch_plan,
+            ntl_audit=ntl_audit,
+        )
+        persistence = self._resilience.ingest_step(frame, decision)
+        latency_ms = (time.perf_counter() - started) * 1000.0
+        return EdgeStepOutput(
+            frame=frame,
+            state_estimate=state_estimate,
+            transformer_risks=transformer_risks,
+            flisr_plan=flisr_plan,
+            dispatch_plan=dispatch_plan,
+            ntl_audit=ntl_audit,
+            decision=decision,
+            persistence=persistence,
+            pipeline_latency_ms=latency_ms,
+        )
+
+    # ------------------------------- lifecycle ------------------------------ #
+    def close(self) -> None:
+        """Close the underlying SQLite edge store."""
+        if not self._closed:
+            self._store.close()
+            self._closed = True
+
+    def __enter__(self) -> "GridMindEdgePipeline":
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        del exc_type, exc, tb
+        self.close()
