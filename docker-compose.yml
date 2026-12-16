@@ -1,26 +1,61 @@
-# GRIDMIND local telemetry broker (Eclipse Mosquitto).
-# Dev-only: anonymous access is enabled in configs/mosquitto.conf and the
-# published port is bound to 127.0.0.1 so the broker is unreachable from the LAN.
-# Do NOT reuse this configuration outside local development.
-
+# GRIDMIND Part C production-structured edge stack:
+#   mosquitto (local MQTT broker) -> edge-api (FastAPI + ONNX + SQLite WAL) -> dashboard (Streamlit)
 services:
   mosquitto:
-    image: eclipse-mosquitto:2
-    container_name: gridmind-mosquitto
-    restart: unless-stopped
+    image: eclipse-mosquitto:2.0
     ports:
-      - "127.0.0.1:1883:1883"
+      - "1883:1883"
     volumes:
-      - ./configs/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./configs/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mosquitto_data:/mosquitto/data
-      - mosquitto_log:/mosquitto/log
+    networks:
+      - gridmind-net
     healthcheck:
-      test: ["CMD-SHELL", "timeout 3 bash -c '</dev/tcp/127.0.0.1/1883' || exit 1"]
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -t '$$SYS/#' -C 1 -W 3 >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 5s
 
+  edge-api:
+    build: .
+    command: ["uvicorn", "gridmind.edge_runtime.api:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    environment:
+      GRIDMIND_DB_PATH: /app/data/runtime/gridmind_edge.sqlite
+      GRIDMIND_MQTT_HOST: mosquitto
+    volumes:
+      - gridmind_runtime_data:/app/data/runtime
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    networks:
+      - gridmind-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  dashboard:
+    build: .
+    command: ["streamlit", "run", "src/gridmind/dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+    ports:
+      - "8501:8501"
+    environment:
+      GRIDMIND_API_URL: http://edge-api:8000
+    depends_on:
+      edge-api:
+        condition: service_healthy
+    networks:
+      - gridmind-net
+
 volumes:
+  gridmind_runtime_data:
   mosquitto_data:
-  mosquitto_log:
+
+networks:
+  gridmind-net:
+    driver: bridge
