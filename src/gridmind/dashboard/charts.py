@@ -1,0 +1,564 @@
+"""Pure Plotly visualization builders for the GRIDMIND operations console.
+
+Every figure is built from real computed scenario traces / NTL audit payloads;
+there are no hardcoded metrics and no Streamlit or OpenDSS imports in this
+module, keeping chart generation directly unit-testable under strict mypy.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+
+import networkx as nx
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
+
+from gridmind.edge_runtime.ecrio_adapter import ScenarioStepTrace, TopologyEdgeView
+from gridmind.schemas import LossClassification, NtlAuditEvent
+
+_CLOSED_LINE_COLOR = "#64748b"
+_OPEN_SWITCH_COLOR = "#f59e0b"
+_HIGHLIGHT_COLOR = "#06b6d4"
+_NTL_CRIMSON = "#dc2626"
+_NTL_AMBER = "#f59e0b"
+_NTL_OTHER = "#94a3b8"
+
+
+def _deterministic_layout(graph: nx.Graph) -> dict[str, tuple[float, float]]:
+    """Deterministic force-directed layout using only stable graph iteration."""
+    nodes = sorted(str(node) for node in graph.nodes)
+    count = len(nodes)
+    if count == 0:
+        return {}
+    if count == 1:
+        return {nodes[0]: (0.0, 0.0)}
+    positions: dict[str, tuple[float, float]] = {
+        node: (
+            math.cos(2.0 * math.pi * index / count),
+            math.sin(2.0 * math.pi * index / count),
+        )
+        for index, node in enumerate(nodes)
+    }
+    edges = [(str(u), str(v)) for u, v, _data in graph.edges(data=True) if u != v]
+    area = max(1.0, float(count))
+    k = math.sqrt(4.0 / area)
+    iterations = 55
+    for iteration in range(iterations):
+        dx_map = {node: 0.0 for node in nodes}
+        dy_map = {node: 0.0 for node in nodes}
+        for index, node_a in enumerate(nodes):
+            ax, ay = positions[node_a]
+            for node_b in nodes[index + 1 :]:
+                bx, by = positions[node_b]
+                dx = ax - bx
+                dy = ay - by
+                distance = math.hypot(dx, dy)
+                if distance < 1e-6:
+                    dx, dy, distance = 1e-3, 1e-3, math.sqrt(2e-6)
+                repulsion = (k * k) / distance
+                ux, uy = dx / distance, dy / distance
+                dx_map[node_a] += ux * repulsion
+                dy_map[node_a] += uy * repulsion
+                dx_map[node_b] -= ux * repulsion
+                dy_map[node_b] -= uy * repulsion
+        for node_u, node_v in edges:
+            if node_u not in positions or node_v not in positions:
+                continue
+            ux_pos, uy_pos = positions[node_u]
+            vx_pos, vy_pos = positions[node_v]
+            dx = ux_pos - vx_pos
+            dy = uy_pos - vy_pos
+            distance = math.hypot(dx, dy)
+            if distance < 1e-6:
+                continue
+            attraction = (distance * distance) / k
+            fx, fy = dx / distance * attraction, dy / distance * attraction
+            dx_map[node_u] -= fx
+            dy_map[node_u] -= fy
+            dx_map[node_v] += fx
+            dy_map[node_v] += fy
+        temperature = max(0.02, 0.25 * (1.0 - iteration / iterations))
+        for node in nodes:
+            dx = dx_map[node]
+            dy = dy_map[node]
+            length = math.hypot(dx, dy)
+            if length < 1e-9:
+                continue
+            scale = min(length, temperature) / length
+            px, py = positions[node]
+            positions[node] = (px + dx * scale, py + dy * scale)
+    return positions
+
+
+def _switch_short_name(name: str) -> str:
+    lowered = name.lower()
+    for prefix in ("line.", "switch."):
+        if lowered.startswith(prefix):
+            return name[len(prefix) :]
+    return name
+
+
+def _status_label(value: float) -> str:
+    return f"{value:.4f}"
+
+
+def build_feeder_topology_figure(
+    edges: Sequence[TopologyEdgeView],
+    bus_voltages_pu: Mapping[str, float],
+    *,
+    highlighted_switches: Sequence[str] = (),
+    title: str = "Feeder Topology & Estimated Bus Voltages",
+) -> go.Figure:
+    """Interactive topology graph colored by estimated bus voltage (p.u.)."""
+    graph: nx.Graph = nx.Graph()
+    bus_ids: set[str] = {str(bus) for bus in bus_voltages_pu}
+    for edge in edges:
+        bus_ids.add(edge.from_bus)
+        bus_ids.add(edge.to_bus)
+    for bus in sorted(bus_ids):
+        graph.add_node(bus)
+    for edge in edges:
+        if edge.from_bus == edge.to_bus:
+            continue
+        graph.add_edge(
+            edge.from_bus,
+            edge.to_bus,
+            name=edge.name,
+            is_switch=edge.is_switch,
+            is_closed=edge.is_closed,
+            is_tie=edge.is_tie,
+        )
+    positions = _deterministic_layout(graph)
+    highlighted = {_switch_short_name(name).lower() for name in highlighted_switches}
+    highlighted_edges: list[TopologyEdgeView] = []
+    open_edges: list[TopologyEdgeView] = []
+    closed_edges: list[TopologyEdgeView] = []
+    for edge in edges:
+        short = _switch_short_name(edge.name).lower()
+        if edge.is_switch and (short in highlighted or edge.name.lower() in highlighted):
+            highlighted_edges.append(edge)
+        elif edge.is_switch and (not edge.is_closed or edge.is_tie):
+            open_edges.append(edge)
+        else:
+            closed_edges.append(edge)
+
+    def _segments(
+        group: Sequence[TopologyEdgeView],
+    ) -> tuple[list[float | None], list[float | None]]:
+        xs: list[float | None] = []
+        ys: list[float | None] = []
+        for edge in group:
+            start = positions.get(edge.from_bus)
+            end = positions.get(edge.to_bus)
+            if start is None or end is None:
+                continue
+            xs.extend([start[0], end[0], None])
+            ys.extend([start[1], end[1], None])
+        return xs, ys
+
+    figure = go.Figure()
+    if closed_edges:
+        xs, ys = _segments(closed_edges)
+        figure.add_trace(
+            go.Scatter(
+                x=xs,
+                y=ys,
+                mode="lines",
+                name="Closed feeder lines",
+                line={"color": _CLOSED_LINE_COLOR, "width": 1.6},
+                hoverinfo="skip",
+            )
+        )
+    if open_edges:
+        xs, ys = _segments(open_edges)
+        figure.add_trace(
+            go.Scatter(
+                x=xs,
+                y=ys,
+                mode="lines",
+                name="Open / tie switches",
+                line={"color": _OPEN_SWITCH_COLOR, "width": 2.2, "dash": "dash"},
+                hoverinfo="skip",
+            )
+        )
+    if highlighted_edges:
+        xs, ys = _segments(highlighted_edges)
+        figure.add_trace(
+            go.Scatter(
+                x=xs,
+                y=ys,
+                mode="lines",
+                name="FLISR switched lines",
+                line={"color": _HIGHLIGHT_COLOR, "width": 4.5},
+                hoverinfo="skip",
+            )
+        )
+    nodes = sorted(positions)
+    node_x = [positions[node][0] for node in nodes]
+    node_y = [positions[node][1] for node in nodes]
+    node_voltage = [float(bus_voltages_pu.get(node, 1.0)) for node in nodes]
+    node_text = [
+        (
+            f"Bus: {node} | Est. V: {_status_label(bus_voltages_pu[node])} p.u."
+            if node in bus_voltages_pu
+            else f"Bus: {node} | Est. V: n/a"
+        )
+        for node in nodes
+    ]
+    figure.add_trace(
+        go.Scatter(
+            x=node_x,
+            y=node_y,
+            mode="markers",
+            name="Estimated bus voltage",
+            text=node_text,
+            hoverinfo="text",
+            marker={
+                "size": 11,
+                "color": node_voltage,
+                "colorscale": "RdYlGn",
+                "cmin": 0.90,
+                "cmax": 1.10,
+                "showscale": True,
+                "colorbar": {"title": "V (p.u.)"},
+                "line": {"color": "#0f172a", "width": 1},
+            },
+        )
+    )
+    figure.update_layout(
+        title=title,
+        template="plotly_white",
+        showlegend=True,
+        margin={"l": 20, "r": 20, "t": 55, "b": 20},
+        xaxis={"visible": False},
+        yaxis={"visible": False, "scaleanchor": "x", "scaleratio": 1},
+    )
+    return figure
+
+
+def build_voltage_profile_figure(
+    steps: Sequence[ScenarioStepTrace], selected_step: int
+) -> go.Figure:
+    """Min/max estimated bus voltage trajectory with ANSI C84.1 bands."""
+    x_values = [step.sim_step for step in steps]
+    min_values = [step.voltage_min_pu for step in steps]
+    max_values = [step.voltage_max_pu for step in steps]
+    figure = go.Figure()
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=min_values,
+            mode="lines+markers",
+            name="V min (p.u.)",
+            line={"color": "#2563eb", "width": 2},
+        )
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=max_values,
+            mode="lines+markers",
+            name="V max (p.u.)",
+            line={"color": "#dc2626", "width": 2},
+        )
+    )
+    if x_values:
+        first_x, last_x = x_values[0], x_values[-1]
+    else:
+        first_x, last_x = 0, 0
+    for label, value, color in (
+        ("ANSI normal 0.95 p.u.", 0.95, "#16a34a"),
+        ("ANSI normal 1.05 p.u.", 1.05, "#16a34a"),
+        ("ANSI emergency 0.90 p.u.", 0.90, "#f59e0b"),
+        ("ANSI emergency 1.10 p.u.", 1.10, "#f59e0b"),
+    ):
+        figure.add_trace(
+            go.Scatter(
+                x=[first_x, last_x],
+                y=[value, value],
+                mode="lines",
+                name=label,
+                line={"color": color, "width": 1.2, "dash": "dash"},
+            )
+        )
+    figure.add_trace(
+        go.Scatter(
+            x=[selected_step, selected_step],
+            y=[0.86, 1.14],
+            mode="lines",
+            name=f"Selected step {selected_step}",
+            line={"color": "#475569", "width": 1.6, "dash": "dot"},
+        )
+    )
+    y_candidates = min_values + max_values + [0.90, 0.95, 1.05, 1.10]
+    y_min = min(y_candidates) - 0.01
+    y_max = max(y_candidates) + 0.01
+    figure.update_layout(
+        title="Voltage Profile & ANSI C84.1 Bounds",
+        template="plotly_white",
+        xaxis_title="Simulation Step",
+        yaxis_title="Voltage (p.u.)",
+        yaxis={"range": [y_min, y_max]},
+        hovermode="x unified",
+        legend={"orientation": "h", "y": -0.2},
+    )
+    return figure
+
+
+def build_transformer_thermal_figure(
+    steps: Sequence[ScenarioStepTrace], selected_step: int
+) -> go.Figure:
+    """IEEE C57.91 thermal trajectory plus dynamic headroom."""
+    x_values = [step.sim_step for step in steps]
+    top_oil = [step.transformer_top_oil_c for step in steps]
+    hot_spot = [step.transformer_hot_spot_c for step in steps]
+    headroom = [step.transformer_headroom_kva for step in steps]
+    figure = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        row_heights=[0.65, 0.35],
+        vertical_spacing=0.10,
+        subplot_titles=("IEEE C57.91 Thermal Trajectory", "Dynamic Headroom (kVA)"),
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=top_oil,
+            mode="lines+markers",
+            name="Top-oil (C)",
+            line={"color": "#0ea5e9", "width": 2},
+        ),
+        row=1,
+        col=1,
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=hot_spot,
+            mode="lines+markers",
+            name="Hot-spot (C)",
+            line={"color": "#dc2626", "width": 2},
+        ),
+        row=1,
+        col=1,
+    )
+    if x_values:
+        first_x, last_x = x_values[0], x_values[-1]
+    else:
+        first_x, last_x = 0, 0
+    for label, value, color in (
+        ("120 C Normal limit", 120.0, "#16a34a"),
+        ("130 C Planned Overload limit", 130.0, "#f59e0b"),
+        ("140 C Emergency limit", 140.0, "#b91c1c"),
+    ):
+        figure.add_trace(
+            go.Scatter(
+                x=[first_x, last_x],
+                y=[value, value],
+                mode="lines",
+                name=label,
+                line={"color": color, "width": 1.2, "dash": "dash"},
+            ),
+            row=1,
+            col=1,
+        )
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=headroom,
+            mode="lines+markers",
+            name="Recommended headroom (kVA)",
+            line={"color": "#7c3aed", "width": 2},
+            fill="tozeroy",
+            fillcolor="rgba(124, 58, 237, 0.12)",
+        ),
+        row=2,
+        col=1,
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=[selected_step, selected_step],
+            y=[0.0, max(hot_spot + top_oil + [145.0])],
+            mode="lines",
+            name=f"Selected step {selected_step}",
+            line={"color": "#475569", "width": 1.4, "dash": "dot"},
+        ),
+        row=1,
+        col=1,
+    )
+    figure.update_layout(
+        title="Transformer Thermal Stress & Headroom",
+        template="plotly_white",
+        legend={"orientation": "h", "y": -0.15},
+    )
+    return figure
+
+
+def build_ems_dispatch_figure(
+    steps: Sequence[ScenarioStepTrace], selected_step: int
+) -> go.Figure:
+    """EMS power dispatch stack plus BESS SoC hard-bound subplot."""
+    x_values = [step.sim_step for step in steps]
+    import_kw = [step.substation_import_kw for step in steps]
+    pv_kw = [step.total_pv_kw for step in steps]
+    bess_kw = [step.ems_bess_net_kw for step in steps]
+    shed_kw = [step.ems_flexible_load_shed_kw for step in steps]
+    soc_values = [step.ems_bess_mean_soc_pct for step in steps]
+    figure = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        row_heights=[0.65, 0.35],
+        vertical_spacing=0.10,
+        subplot_titles=("Power Dispatch (kW)", "Mean BESS SoC (%)"),
+    )
+    traces = (
+        ("Substation import (kW)", import_kw, "#475569"),
+        ("PV generation (kW)", pv_kw, "#f59e0b"),
+        ("BESS net setpoint (kW)", bess_kw, "#16a34a"),
+        ("Flexible load shed (kW)", shed_kw, "#dc2626"),
+    )
+    for name, y_values, color in traces:
+        figure.add_trace(
+            go.Scatter(
+                x=x_values,
+                y=y_values,
+                mode="lines",
+                name=name,
+                line={"color": color, "width": 1.8},
+            ),
+            row=1,
+            col=1,
+        )
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=soc_values,
+            mode="lines+markers",
+            name="BESS mean SoC (%)",
+            line={"color": "#2563eb", "width": 2},
+        ),
+        row=2,
+        col=1,
+    )
+    if x_values:
+        first_x, last_x = x_values[0], x_values[-1]
+    else:
+        first_x, last_x = 0, 0
+    for label, value, color in (
+        ("Hard SoC min 15%", 15.0, "#dc2626"),
+        ("Hard SoC max 90%", 90.0, "#f59e0b"),
+    ):
+        figure.add_trace(
+            go.Scatter(
+                x=[first_x, last_x],
+                y=[value, value],
+                mode="lines",
+                name=label,
+                line={"color": color, "width": 1.2, "dash": "dash"},
+            ),
+            row=2,
+            col=1,
+        )
+    figure.add_trace(
+        go.Scatter(
+            x=[selected_step, selected_step],
+            y=[0.0, 1.0],
+            mode="lines",
+            name=f"Selected step {selected_step}",
+            line={"color": "#475569", "width": 1.2, "dash": "dot"},
+        ),
+        row=2,
+        col=1,
+    )
+    figure.update_layout(
+        title="Renewable EMS Dispatch & BESS State of Charge",
+        template="plotly_white",
+        legend={"orientation": "h", "y": -0.15},
+    )
+    return figure
+
+
+def build_ntl_energy_balance_figure(audit: NtlAuditEvent) -> go.Figure:
+    """Waterfall reconciliation of supplied, metered, technical and NTL energy."""
+    figure = go.Figure(
+        go.Waterfall(
+            name="Energy balance (kWh)",
+            orientation="v",
+            measure=["absolute", "relative", "relative", "total"],
+            x=[
+                "Energy Supplied (kWh)",
+                "- Metered Energy (kWh)",
+                "- OpenDSS Technical Losses (kWh)",
+                "= Unexplained NTL Residual (kWh)",
+            ],
+            y=[
+                audit.energy_supplied_kwh,
+                -audit.energy_metered_kwh,
+                -audit.technical_loss_kwh,
+                audit.unexplained_residual_kwh,
+            ],
+            text=[
+                f"{audit.energy_supplied_kwh:.1f}",
+                f"-{audit.energy_metered_kwh:.1f}",
+                f"-{audit.technical_loss_kwh:.1f}",
+                f"{audit.unexplained_residual_kwh:.1f} ({audit.unexplained_loss_pct:.2f}%)",
+            ],
+            textposition="outside",
+            increasing={"marker": {"color": _NTL_CRIMSON}},
+            decreasing={"marker": {"color": "#16a34a"}},
+            totals={"marker": {"color": _NTL_AMBER}},
+            connector={"line": {"color": "#94a3b8"}},
+        )
+    )
+    figure.update_layout(
+        title="Energy Balance & Unexplained NTL Residual (auto_disconnect=False)",
+        template="plotly_white",
+        xaxis_title="Energy Component",
+        yaxis_title="Energy (kWh)",
+        showlegend=False,
+    )
+    return figure
+
+
+def build_ntl_suspicious_accounts_figure(audit: NtlAuditEvent) -> go.Figure:
+    """Horizontal ranked suspicious-account bar chart (audit-only)."""
+    accounts = list(audit.suspicious_accounts)
+    meter_ids = [account.meter_id for account in accounts]
+    missing_kwh = [account.estimated_missing_kwh for account in accounts]
+    colors: list[str] = []
+    texts: list[str] = []
+    for account in accounts:
+        if account.classification is LossClassification.SUSPECTED_NTL:
+            colors.append(_NTL_CRIMSON)
+        elif account.classification is LossClassification.METER_DRIFT:
+            colors.append(_NTL_AMBER)
+        else:
+            colors.append(_NTL_OTHER)
+        texts.append(
+            f"{account.classification.value} | score {account.anomaly_score:.2f} | "
+            f"{account.estimated_missing_kwh:.1f} kWh | auto_disconnect=False"
+        )
+    figure = go.Figure(
+        go.Bar(
+            x=missing_kwh,
+            y=meter_ids,
+            orientation="h",
+            name="Estimated missing energy (kWh)",
+            marker={"color": colors},
+            text=texts,
+            textposition="auto",
+            hovertext=texts,
+            hoverinfo="text",
+        )
+    )
+    figure.update_layout(
+        title="Ranked Suspicious Accounts (auto_disconnect=False - audit only)",
+        template="plotly_white",
+        xaxis_title="Estimated Missing Energy (kWh)",
+        yaxis_title="Meter ID",
+        showlegend=False,
+    )
+    return figure

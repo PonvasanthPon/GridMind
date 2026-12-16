@@ -1,0 +1,688 @@
+"""GRIDMIND Unified Operations & Field Console (Streamlit + Plotly).
+
+All displayed metrics come from :class:`~gridmind.dashboard.client.DashboardClient`
+(HTTP gateway or embedded in-process adapter); the dashboard never imports
+OpenDSS directly.  The console exposes all five coupled distribution modules,
+honest generic Ecrio-compatible attribution, safety locks and field workflows.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import streamlit as st
+
+from gridmind.dashboard.charts import (
+    build_ems_dispatch_figure,
+    build_feeder_topology_figure,
+    build_ntl_energy_balance_figure,
+    build_ntl_suspicious_accounts_figure,
+    build_transformer_thermal_figure,
+    build_voltage_profile_figure,
+)
+from gridmind.dashboard.client import DashboardClient
+from gridmind.edge_runtime.ecrio_adapter import (
+    ConnectivityStatusResponse,
+    McpttEscalationTranscript,
+    PluginRegistryEntry,
+    ScenarioStepTrace,
+    ScenarioTracePayload,
+)
+from gridmind.edge_runtime.offline_store import ConnectivityMode
+from gridmind.schemas import EcrioAlertEnvelope
+
+SCENARIO_OPTIONS: tuple[str, ...] = ("scenario_a", "scenario_b", "scenario_c")
+SCENARIO_LABELS: dict[str, str] = {
+    "scenario_a": "scenario_a (IEEE 13 Thermal Overload)",
+    "scenario_b": "scenario_b (IEEE 123 Short-Circuit & FLISR)",
+    "scenario_c": "scenario_c (IEEE 123 Midday PV + BESS EMS + NTL)",
+}
+FLISR_APPROVAL_NOTICE = "OPERATOR APPROVAL REQUIRED \u2014 DO NOT AUTO-EXECUTE"
+NTL_AUDIT_NOTICE = "AUTO-DISCONNECT DISABLED (AUDIT ONLY)"
+SAFETY_APPROVAL_LOCK = "OPERATOR APPROVAL REQUIRED"
+
+
+@st.cache_resource
+def _get_embedded_client(db_path: str) -> DashboardClient:
+    from gridmind.edge_runtime.ecrio_adapter import EcrioAdapterService
+
+    adapter = EcrioAdapterService.from_config(db_path=db_path)
+    return DashboardClient.from_adapter(adapter)
+
+
+def _render_topology_tab(
+    trace: ScenarioTracePayload | None,
+    selected_step: int,
+    selected_trace: ScenarioStepTrace | None,
+) -> None:
+    if trace is None or selected_trace is None:
+        st.info("Run a scenario to populate real M4 topology and voltage data.")
+        return
+    highlighted = tuple(
+        step.split(" ", 1)[-1] for step in selected_trace.flisr_switching_steps
+    )
+    st.plotly_chart(
+        build_feeder_topology_figure(
+            trace.topology_edges,
+            selected_trace.bus_voltages_pu,
+            highlighted_switches=highlighted,
+        ),
+        width="stretch",
+        key="topology_figure",
+    )
+    st.plotly_chart(
+        build_voltage_profile_figure(trace.steps, selected_step),
+        width="stretch",
+        key="voltage_profile_figure",
+    )
+    col_rmse, col_obs, col_flags = st.columns(3)
+    with col_rmse:
+        st.metric("WLS Voltage RMSE (p.u.)", f"{selected_trace.voltage_rmse_pu:.5f}")
+    with col_obs:
+        st.metric("Observability (%)", f"{selected_trace.observability_pct:.1f}")
+    with col_flags:
+        st.metric("Bad-Data Flags", str(len(selected_trace.bad_data_flags)))
+    if selected_trace.bad_data_flags:
+        st.warning(
+            "Flagged measurements: " + ", ".join(selected_trace.bad_data_flags)
+        )
+
+
+def _render_transformer_tab(
+    trace: ScenarioTracePayload | None,
+    selected_step: int,
+    selected_trace: ScenarioStepTrace | None,
+) -> None:
+    if trace is None or selected_trace is None:
+        st.info("Run a scenario to populate IEEE C57.91 transformer thermal traces.")
+        return
+    st.plotly_chart(
+        build_transformer_thermal_figure(trace.steps, selected_step),
+        width="stretch",
+        key="transformer_thermal_figure",
+    )
+    cols = st.columns(5)
+    metrics = (
+        ("Top-Oil (C)", f"{selected_trace.transformer_top_oil_c:.1f}"),
+        ("Hot-Spot (C)", f"{selected_trace.transformer_hot_spot_c:.1f}"),
+        ("F_AA Aging Factor", f"{selected_trace.transformer_aging_faa:.3f}"),
+        ("Risk Level", selected_trace.transformer_risk_level),
+        ("Headroom (kVA)", f"{selected_trace.transformer_headroom_kva:.1f}"),
+    )
+    for column, (label, value) in zip(cols, metrics, strict=True):
+        with column:
+            st.metric(label, value)
+
+
+def _render_flisr_tab(selected_trace: ScenarioStepTrace | None) -> None:
+    st.warning(FLISR_APPROVAL_NOTICE)
+    if selected_trace is None:
+        st.info("Run a scenario to populate Module 2 fault detection and FLISR plans.")
+        return
+    if selected_trace.flisr_fault_detected:
+        st.error(
+            f"Active fault detected: {selected_trace.flisr_fault_type or 'UNKNOWN'} "
+            f"on {selected_trace.flisr_suspected_section or 'unknown section'}"
+        )
+    else:
+        st.info("No active fault detected at the selected step.")
+    cols = st.columns(4)
+    with cols[0]:
+        st.metric("Unserved (kW)", f"{selected_trace.flisr_unserved_kw:.1f}")
+    with cols[1]:
+        st.metric("Restored (kW)", f"{selected_trace.flisr_restored_kw:.1f}")
+    with cols[2]:
+        st.metric(
+            "Radiality Verified",
+            "YES" if selected_trace.flisr_radiality_verified else "NO",
+        )
+    with cols[3]:
+        st.metric(
+            "OpenDSS Power-Flow Verified",
+            "YES" if selected_trace.flisr_powerflow_verified else "NO",
+        )
+    if selected_trace.flisr_switching_steps:
+        switching_rows = [
+            {"order": order, "switching_action": action}
+            for order, action in enumerate(selected_trace.flisr_switching_steps, start=1)
+        ]
+        st.dataframe(switching_rows, width="stretch", hide_index=True)
+    else:
+        st.info("No switching sequence required at the selected step.")
+    st.caption("Safety lock: " + FLISR_APPROVAL_NOTICE)
+
+
+def _render_ems_tab(
+    trace: ScenarioTracePayload | None,
+    selected_step: int,
+    selected_trace: ScenarioStepTrace | None,
+) -> None:
+    if trace is None or selected_trace is None:
+        st.info("Run a scenario to populate Module 3 forecast, dispatch and SoC traces.")
+        return
+    st.plotly_chart(
+        build_ems_dispatch_figure(trace.steps, selected_step),
+        width="stretch",
+        key="ems_dispatch_figure",
+    )
+    cols = st.columns(5)
+    with cols[0]:
+        st.metric("BESS Net kW", f"{selected_trace.ems_bess_net_kw:.1f}")
+    with cols[1]:
+        st.metric("BESS Mean SoC (%)", f"{selected_trace.ems_bess_mean_soc_pct:.1f}")
+    with cols[2]:
+        st.metric(
+            "Flex Load Shed (kW)", f"{selected_trace.ems_flexible_load_shed_kw:.1f}"
+        )
+    with cols[3]:
+        st.metric("Curtailment (kWh)", f"{selected_trace.ems_curtailment_kwh:.2f}")
+    with cols[4]:
+        st.metric(
+            "EMS Permitted",
+            "YES" if selected_trace.ems_dispatch_permitted else "NO (FLISR conflict)",
+        )
+    plan = trace.last_dispatch_plan
+    if plan is not None and plan.predicted_load_kw and plan.predicted_pv_kw:
+        st.caption(
+            f"4-hour forecast preview ({plan.horizon_steps} steps): "
+            f"step-0 predicted load {plan.predicted_load_kw[0]:.1f} kW, "
+            f"predicted PV {plan.predicted_pv_kw[0]:.1f} kW, "
+            f"expected peak reduction {plan.expected_peak_reduction_pct:.2f}%"
+        )
+
+
+def _render_ntl_tab(trace: ScenarioTracePayload | None) -> None:
+    st.error(NTL_AUDIT_NOTICE)
+    if trace is None or trace.ntl_audit is None:
+        st.info("Run a scenario with Module 5 auditing to populate NTL reconciliation.")
+        return
+    audit = trace.ntl_audit
+    cols = st.columns(3)
+    with cols[0]:
+        st.metric(
+            "Unexplained NTL Residual (kWh)",
+            f"{audit.unexplained_residual_kwh:.2f}",
+        )
+    with cols[1]:
+        st.metric("Unexplained Loss (%)", f"{audit.unexplained_loss_pct:.3f}")
+    with cols[2]:
+        st.metric(
+            "Suspicious Accounts",
+            str(len(audit.suspicious_accounts)),
+        )
+    st.plotly_chart(
+        build_ntl_energy_balance_figure(audit),
+        width="stretch",
+        key="ntl_energy_balance_figure",
+    )
+    st.plotly_chart(
+        build_ntl_suspicious_accounts_figure(audit),
+        width="stretch",
+        key="ntl_accounts_figure",
+    )
+    if audit.suspicious_accounts:
+        rows: list[dict[str, Any]] = [
+            {
+                "meter_id": account.meter_id,
+                "bus_id": account.bus_id,
+                "classification": account.classification.value,
+                "anomaly_score": round(account.anomaly_score, 4),
+                "estimated_missing_kwh": round(account.estimated_missing_kwh, 2),
+                "audit_action": account.recommended_audit_action,
+            }
+            for account in audit.suspicious_accounts
+        ]
+        st.dataframe(rows, width="stretch", hide_index=True)
+    else:
+        st.info("No suspicious accounts flagged in the latest energy-balance window.")
+    st.caption("Safety lock: " + NTL_AUDIT_NOTICE)
+
+
+def _render_field_console_tab(
+    client: DashboardClient,
+    plugins: list[PluginRegistryEntry],
+    alerts: list[EcrioAlertEnvelope],
+    escalations: list[McpttEscalationTranscript],
+    connectivity: ConnectivityStatusResponse | None,
+) -> None:
+    st.subheader("iota-e ONNX Plugin Registry")
+    plugin_rows = [
+        {
+            "plugin_name": plugin.plugin_name,
+            "version": plugin.model_version,
+            "sha256": plugin.sha256_checksum[:12],
+            "checksum_verified": plugin.checksum_verified,
+            "p50_ms": round(plugin.p50_latency_ms, 4),
+            "p95_ms": round(plugin.p95_latency_ms, 4),
+            "max_ms": round(plugin.max_latency_ms, 4),
+            "errors": plugin.error_count,
+        }
+        for plugin in plugins
+    ]
+    if plugin_rows:
+        st.dataframe(plugin_rows, width="stretch", hide_index=True)
+    else:
+        st.info("No ONNX plugins registered.")
+
+    st.subheader("Alert Inbox & Field Workflow")
+    filter_col, selector_col = st.columns([1, 2])
+    with filter_col:
+        alert_filter = str(
+            st.selectbox(
+                "Alert Severity Filter",
+                options=["All", "CRITICAL", "HIGH", "WARNING"],
+                key="alert_filter",
+            )
+        )
+    filtered_alerts = (
+        list(alerts)
+        if alert_filter == "All"
+        else [alert for alert in alerts if alert.severity.value == alert_filter]
+    )
+    if not filtered_alerts:
+        st.info("No alerts match the current filter.")
+    else:
+        by_id = {alert.alert_id: alert for alert in filtered_alerts}
+        if (
+            "alert_selector" in st.session_state
+            and st.session_state.get("alert_selector") not in by_id
+        ):
+            del st.session_state["alert_selector"]
+        with selector_col:
+            selected_alert_id = str(
+                st.selectbox(
+                    "Select Alert",
+                    options=list(by_id),
+                    format_func=lambda alert_id: (
+                        f"{by_id[alert_id].severity.value} | "
+                        f"{by_id[alert_id].source_module.value} | "
+                        f"{by_id[alert_id].asset_id} | {alert_id[:8]}"
+                    ),
+                    key="alert_selector",
+                )
+            )
+        selected_alert = by_id[selected_alert_id]
+        st.dataframe(
+            [
+                {
+                    "alert_id": alert.alert_id,
+                    "severity": alert.severity.value,
+                    "source_module": alert.source_module.value,
+                    "asset_id": alert.asset_id,
+                    "sync_status": alert.sync_status.value,
+                    "summary": alert.summary,
+                }
+                for alert in filtered_alerts
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+        mobile_col, glass_col = st.columns(2)
+        with mobile_col:
+            st.markdown("#### iota-dm Mobile Alert Card")
+            mobile = client.get_mobile_card(selected_alert.alert_id)
+            st.markdown(f"**{mobile.mobile_card.headline}**")
+            st.caption(
+                f"Severity: {mobile.severity.value} | Status: {mobile.sync_status.value} "
+                f"| Talkgroup: {mobile.mcptt_talkgroup} | "
+                f"proprietary_sdk_used: {mobile.proprietary_sdk_used}"
+            )
+            st.write(mobile.summary)
+            if mobile.mobile_card.key_metrics:
+                st.json(mobile.mobile_card.key_metrics)
+            st.markdown("**Inspection checklist**")
+            for item in mobile.mobile_card.inspection_checklist:
+                st.markdown(f"- {item}")
+        with glass_col:
+            st.markdown("#### iota-dg Smart-Glass HUD Overlay")
+            glass = client.get_glass_overlay(selected_alert.alert_id)
+            st.markdown(f"**{glass.hud_banner}**")
+            if SAFETY_APPROVAL_LOCK in glass.safety_lock_notice:
+                st.error(glass.safety_lock_notice)
+            elif "AUTO-DISCONNECT DISABLED" in glass.safety_lock_notice:
+                st.warning(glass.safety_lock_notice)
+            else:
+                st.info(glass.safety_lock_notice)
+            st.caption(
+                f"interface_profile: {glass.interface_profile} | "
+                f"proprietary_sdk_used: {glass.proprietary_sdk_used}"
+            )
+            for step in glass.glass_steps:
+                st.markdown(f"{step.step_number}. {step.short_instruction}")
+                if step.safety_warning:
+                    st.error(step.safety_warning)
+
+        operator_id = str(
+            st.text_input("Operator ID", value="op-rajesh", key="operator_id")
+        )
+        operator_notes = str(
+            st.text_input("Operator Notes", value="", key="operator_notes")
+        )
+        action_ack, action_resolve = st.columns(2)
+        with action_ack:
+            if st.button("Acknowledge Alert", key="ack_alert"):
+                try:
+                    updated = client.acknowledge_alert(
+                        selected_alert.alert_id, operator_id, operator_notes
+                    )
+                    st.success(
+                        f"Alert {updated.alert_id} acknowledged "
+                        f"({updated.sync_status.value})"
+                    )
+                except Exception as exc:
+                    st.error(f"Acknowledge failed: {exc}")
+        with action_resolve:
+            if st.button("Resolve Alert", key="resolve_alert"):
+                try:
+                    updated = client.resolve_alert(
+                        selected_alert.alert_id, operator_id, operator_notes
+                    )
+                    st.success(
+                        f"Alert {updated.alert_id} resolved "
+                        f"({updated.sync_status.value})"
+                    )
+                except Exception as exc:
+                    st.error(f"Resolve failed: {exc}")
+
+    st.subheader("MCPTT Escalation Transcripts")
+    if escalations:
+        st.dataframe(
+            [
+                {
+                    "escalation_id": item.escalation_id[:12],
+                    "alert_id": item.alert_id[:12],
+                    "sender_role": item.sender_role,
+                    "recipient_roles": ", ".join(item.recipient_roles),
+                    "channel_type": item.channel_type,
+                    "talkgroup_id": item.talkgroup_id,
+                    "delivery_status": item.delivery_status,
+                    "auto_disconnect": item.auto_disconnect,
+                    "message": item.message_text,
+                }
+                for item in escalations
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        st.info("No MCPTT escalation transcripts recorded yet.")
+
+    st.subheader("Connectivity Audit Trail")
+    if connectivity is not None and connectivity.audit_trail:
+        st.dataframe(
+            [
+                {
+                    "timestamp_utc": entry.timestamp_utc.isoformat(),
+                    "previous_mode": entry.previous_mode.value,
+                    "new_mode": entry.new_mode.value,
+                    "pending_queue_depth": entry.pending_queue_depth,
+                    "reason": entry.reason,
+                }
+                for entry in connectivity.audit_trail
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        st.info("No connectivity transitions recorded yet.")
+
+
+def render_app(client: DashboardClient) -> None:
+    """Render the complete GRIDMIND operations & field console for a client."""
+    try:
+        initial_heartbeat = client.get_heartbeat()
+    except Exception as exc:
+        st.error(f"GRIDMIND gateway unavailable: {exc}")
+        return
+    st.title("GRIDMIND \u2014 Edge AI Distribution Grid Operations Console")
+    profile = initial_heartbeat.compatibility_profile
+    st.markdown(
+        f"**Gateway:** `{initial_heartbeat.gateway_id}` | "
+        f"**Compatibility:** `{profile.mode}` "
+        f"(`proprietary_sdk_used: {profile.proprietary_sdk_used}`) | "
+        f"**SQLite Journal:** `{initial_heartbeat.sqlite_journal_mode.upper()}`"
+    )
+    st.caption(profile.disclaimer)
+
+    with st.sidebar:
+        st.header("Operations Controls")
+        st.subheader("Scenario Replay")
+        selected_scenario = str(
+            st.selectbox(
+                "Scenario",
+                options=list(SCENARIO_OPTIONS),
+                format_func=lambda scenario_id: SCENARIO_LABELS.get(
+                    str(scenario_id), str(scenario_id)
+                ),
+                key="scenario_select",
+            )
+        )
+        simulate_outage = bool(
+            st.checkbox(
+                "Simulate Cloud WAN Outage During Scenario", key="simulate_outage"
+            )
+        )
+        default_disconnect = 6 if selected_scenario == "scenario_b" else 40
+        default_reconnect = 18 if selected_scenario == "scenario_b" else 80
+        disconnect_step: int | None = None
+        reconnect_step: int | None = None
+        if simulate_outage:
+            disconnect_step = int(
+                st.number_input(
+                    "disconnect_step",
+                    min_value=0,
+                    max_value=95,
+                    value=default_disconnect,
+                    step=1,
+                    key="disconnect_step",
+                )
+            )
+            reconnect_step = int(
+                st.number_input(
+                    "reconnect_step",
+                    min_value=1,
+                    max_value=95,
+                    value=default_reconnect,
+                    step=1,
+                    key="reconnect_step",
+                )
+            )
+        if st.button("Run Scenario", key="run_scenario", type="primary"):
+            try:
+                summary = client.run_scenario(
+                    selected_scenario,
+                    disconnect_step=disconnect_step,
+                    reconnect_step=reconnect_step,
+                )
+                st.session_state["sim_step"] = 0
+                st.success(
+                    f"Scenario {summary.scenario_id} completed: "
+                    f"{summary.steps_executed} steps, "
+                    f"{summary.alerts_generated} alerts, "
+                    f"{summary.offline_alerts_buffered} buffered offline"
+                )
+            except Exception as exc:
+                st.error(f"Scenario execution failed: {exc}")
+
+        st.subheader("Live Edge Connectivity & Resilience")
+        if st.button("Go Offline (Cut Cloud Link)", key="go_offline"):
+            try:
+                client.set_connectivity(
+                    ConnectivityMode.OFFLINE, "operator_console_offline"
+                )
+            except Exception as exc:
+                st.error(f"Offline transition failed: {exc}")
+        if st.button("Reconnect & Drain Outbox", key="reconnect_drain"):
+            try:
+                response = client.set_connectivity(
+                    ConnectivityMode.ONLINE, "operator_console_reconnect"
+                )
+                if response.sync_report is not None:
+                    st.session_state["last_sync_report"] = (
+                        response.sync_report.model_dump(mode="json")
+                    )
+            except Exception as exc:
+                st.error(f"Reconnect failed: {exc}")
+        if st.button("Sync Pending", key="sync_pending"):
+            try:
+                report = client.sync_outbox()
+                st.session_state["last_sync_report"] = report.model_dump(mode="json")
+            except Exception as exc:
+                st.error(f"Sync failed: {exc}")
+
+        connectivity_sidebar: ConnectivityStatusResponse | None
+        try:
+            connectivity_sidebar = client.get_connectivity()
+            st.markdown(
+                f"**Connectivity:** `{connectivity_sidebar.connectivity_mode.value}` | "
+                f"**Pending Outbox:** `{connectivity_sidebar.pending_outbox_count}`"
+            )
+        except Exception as exc:
+            connectivity_sidebar = None
+            st.error(f"Connectivity status unavailable: {exc}")
+        last_sync = st.session_state.get("last_sync_report")
+        if isinstance(last_sync, dict):
+            st.caption(
+                "Last sync: "
+                f"attempted={last_sync.get('attempted')} "
+                f"synced={last_sync.get('synced')} "
+                f"remaining={last_sync.get('remaining_pending')} "
+                f"mode={last_sync.get('final_mode')}"
+            )
+
+        st.subheader("Step Replay Scrubber")
+        sidebar_trace: ScenarioTracePayload | None
+        try:
+            sidebar_trace = client.get_latest_trace()
+        except Exception as exc:
+            sidebar_trace = None
+            st.error(f"Scenario trace unavailable: {exc}")
+        selected_step = 0
+        if sidebar_trace is not None and sidebar_trace.steps:
+            max_step = len(sidebar_trace.steps) - 1
+            current_step = st.session_state.get("sim_step")
+            if (
+                "sim_step" not in st.session_state
+                or not isinstance(current_step, int)
+                or current_step < 0
+                or current_step > max_step
+            ):
+                st.session_state["sim_step"] = 0
+            selected_step = int(
+                st.slider(
+                    "sim_step",
+                    min_value=0,
+                    max_value=max_step,
+                    step=1,
+                    key="sim_step",
+                )
+            )
+            st.caption(
+                f"Trace: {sidebar_trace.scenario_id} | step "
+                f"{selected_step} / {max_step}"
+            )
+        else:
+            st.caption("No scenario trace loaded yet.")
+
+    try:
+        heartbeat = client.get_heartbeat()
+        plugins = client.list_plugins()
+        alerts = client.list_alerts(limit=500)
+        connectivity = connectivity_sidebar or client.get_connectivity()
+        escalations = client.list_escalations(limit=500)
+        trace = client.get_latest_trace()
+    except Exception as exc:
+        st.error(f"Failed to fetch edge gateway state: {exc}")
+        return
+
+    if trace is not None and trace.steps:
+        selected_step = max(0, min(selected_step, len(trace.steps) - 1))
+        selected_trace: ScenarioStepTrace | None = trace.steps[selected_step]
+    else:
+        selected_trace = None
+    pending_approvals = (
+        1 if selected_trace is not None and selected_trace.flisr_fault_detected else 0
+    )
+    if selected_trace is not None:
+        composite_risk = f"{selected_trace.composite_risk_score:.1f}"
+    elif trace is not None:
+        composite_risk = f"{trace.summary.max_composite_risk_score:.1f}"
+    else:
+        composite_risk = "N/A"
+
+    kpi_columns = st.columns(5)
+    with kpi_columns[0]:
+        st.metric("Gateway Status", heartbeat.status)
+    with kpi_columns[1]:
+        st.metric(
+            "Connectivity & Outbox",
+            connectivity.connectivity_mode.value,
+            f"{connectivity.pending_outbox_count} pending",
+        )
+    with kpi_columns[2]:
+        st.metric("ONNX Plugins (3)", str(len(plugins)))
+    with kpi_columns[3]:
+        st.metric("Composite Risk Score", composite_risk)
+    with kpi_columns[4]:
+        st.metric(
+            "Active Alerts / Pending Approvals",
+            f"{len(alerts)} / {pending_approvals}",
+        )
+
+    (
+        tab_topology,
+        tab_transformer,
+        tab_flisr,
+        tab_ems,
+        tab_ntl,
+        tab_field,
+    ) = st.tabs(
+        [
+            "Topology & Visibility (M4)",
+            "Transformer Health (M1)",
+            "Fault & FLISR (M2)",
+            "Renewable EMS (M3)",
+            "Energy Loss & NTL (M5)",
+            "Ecrio Field Console (iota-e/dm/dg)",
+        ]
+    )
+    with tab_topology:
+        _render_topology_tab(trace, selected_step, selected_trace)
+    with tab_transformer:
+        _render_transformer_tab(trace, selected_step, selected_trace)
+    with tab_flisr:
+        _render_flisr_tab(selected_trace)
+    with tab_ems:
+        _render_ems_tab(trace, selected_step, selected_trace)
+    with tab_ntl:
+        _render_ntl_tab(trace)
+    with tab_field:
+        _render_field_console_tab(
+            client, plugins, alerts, escalations, connectivity
+        )
+
+
+def main() -> None:
+    """Streamlit entrypoint selecting HTTP gateway or embedded adapter mode."""
+    st.set_page_config(
+        page_title="GRIDMIND Edge AI Distribution Grid Operations Console",
+        layout="wide",
+    )
+    api_url = os.environ.get("GRIDMIND_API_URL", "").strip()
+    if api_url:
+        client = DashboardClient.from_http(api_url)
+        try:
+            render_app(client)
+        finally:
+            client.close()
+        return
+    db_path = os.environ.get(
+        "GRIDMIND_DB_PATH", "data/runtime/gridmind_dashboard.sqlite"
+    )
+    embedded_client = _get_embedded_client(db_path)
+    render_app(embedded_client)
+
+
+if __name__ == "__main__":
+    main()
