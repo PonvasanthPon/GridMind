@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import Field
@@ -37,6 +37,7 @@ from gridmind.edge_runtime.ecrio_adapter import (
     PluginRegistryEntry,
     ScenarioExecutionSummary,
     ScenarioRunRequest,
+    ScenarioTracePayload,
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode, SyncDrainReport
 from gridmind.edge_runtime.onnx_plugin_host import (
@@ -335,6 +336,20 @@ def create_app(
     )
     def run_scenario(request: ScenarioRunRequest) -> ScenarioExecutionSummary:
         return ensure_adapter().run_scenario(request)
+
+    @app.get(
+        "/api/v1/scenarios/latest-trace",
+        response_model=ScenarioTracePayload,
+        tags=["Scenario Replay"],
+        responses={404: {"model": ErrorDetailResponse}},
+    )
+    def get_latest_trace() -> ScenarioTracePayload:
+        trace = ensure_adapter().get_latest_trace()
+        if trace is None:
+            raise HTTPException(
+                status_code=404, detail="No scenario trace available yet."
+            )
+        return trace
 
     return app
 

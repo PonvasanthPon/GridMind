@@ -1,0 +1,335 @@
+"""Typed dual-mode dashboard client (HTTP gateway or embedded adapter).
+
+The dashboard layer uses this client exclusively for every number it renders.
+No OpenDSS imports are allowed here: HTTP mode talks to the FastAPI Edge AI
+Gateway (and accepts a FastAPI ``TestClient`` as an ``httpx.Client`` transport
+for zero-socket integration tests), while embedded mode calls the in-process
+:class:`~gridmind.edge_runtime.ecrio_adapter.EcrioAdapterService` directly.
+"""
+
+from __future__ import annotations
+
+from typing import Any, TypeVar
+
+import httpx
+from pydantic import BaseModel, ValidationError
+
+from gridmind.edge_runtime.ecrio_adapter import (
+    ConnectivityStatusResponse,
+    EcrioAdapterService,
+    EcrioGlassPayload,
+    EcrioMobilePayload,
+    EdgeGatewayHeartbeat,
+    McpttEscalationTranscript,
+    PluginRegistryEntry,
+    ScenarioExecutionSummary,
+    ScenarioRunRequest,
+    ScenarioTracePayload,
+)
+from gridmind.edge_runtime.offline_store import ConnectivityMode, SyncDrainReport
+from gridmind.schemas import EcrioAlertEnvelope, SeverityLevel, SyncStatus
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+class DashboardClientError(RuntimeError):
+    """Typed error raised for gateway transport or validation failures."""
+
+
+class DashboardClient:
+    """Uniform typed API over HTTP and embedded Ecrio adapter transports."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str | None = None,
+        http: httpx.Client | None = None,
+        owns_http: bool = False,
+        adapter: EcrioAdapterService | None = None,
+    ) -> None:
+        self._base_url = (base_url or "").rstrip("/")
+        self._http = http
+        self._owns_http = owns_http
+        self._adapter = adapter
+        self._closed = False
+
+    @classmethod
+    def from_http(cls, base_url: str, *, client: httpx.Client | None = None) -> DashboardClient:
+        """Create an HTTP client against the FastAPI gateway or a TestClient."""
+        if client is not None:
+            return cls(base_url=base_url, http=client, owns_http=False)
+        http_client = httpx.Client(base_url=base_url.rstrip("/"), timeout=30.0)
+        return cls(base_url=base_url, http=http_client, owns_http=True)
+
+    @classmethod
+    def from_adapter(cls, adapter: EcrioAdapterService) -> DashboardClient:
+        """Create an embedded in-process client over an adapter service."""
+        return cls(adapter=adapter)
+
+    @property
+    def transport_mode(self) -> str:
+        return "embedded" if self._adapter is not None else "http"
+
+    # ----------------------------- transport -------------------------------- #
+    def _http_url(self, path: str) -> str:
+        if self._http is None:
+            raise DashboardClientError("HTTP transport is not configured")
+        base = str(self._http.base_url).rstrip("/")
+        if base and "://" in base:
+            return path
+        if self._base_url:
+            return f"{self._base_url}{path}"
+        return path
+
+    def _http_request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+        json_body: dict[str, object] | None = None,
+    ) -> httpx.Response:
+        if self._closed:
+            raise DashboardClientError("DashboardClient is closed")
+        if self._http is None:
+            raise DashboardClientError("HTTP transport is not configured")
+        try:
+            return self._http.request(
+                method,
+                self._http_url(path),
+                params=params,
+                json=json_body,
+            )
+        except httpx.HTTPError as exc:
+            raise DashboardClientError(f"gateway request failed: {exc}") from exc
+
+    @staticmethod
+    def _error_detail(response: httpx.Response) -> str:
+        try:
+            payload: Any = response.json()
+        except ValueError:
+            return response.text or f"HTTP {response.status_code}"
+        if isinstance(payload, dict):
+            detail = payload.get("detail")
+            if detail is not None:
+                return str(detail)
+        return response.text or f"HTTP {response.status_code}"
+
+    def _raise_for_status(self, response: httpx.Response) -> None:
+        if response.status_code >= 400:
+            raise DashboardClientError(
+                f"HTTP {response.status_code}: {self._error_detail(response)}"
+            )
+
+    def _request_model(
+        self,
+        method: str,
+        path: str,
+        model_type: type[ModelT],
+        *,
+        params: dict[str, str] | None = None,
+        json_body: dict[str, object] | None = None,
+    ) -> ModelT:
+        response = self._http_request(
+            method, path, params=params, json_body=json_body
+        )
+        self._raise_for_status(response)
+        try:
+            payload: Any = response.json()
+            return model_type.model_validate(payload)
+        except (ValueError, ValidationError) as exc:
+            raise DashboardClientError(
+                f"invalid {model_type.__name__} payload from gateway: {exc}"
+            ) from exc
+
+    def _request_list(
+        self,
+        path: str,
+        model_type: type[ModelT],
+        *,
+        params: dict[str, str] | None = None,
+    ) -> list[ModelT]:
+        response = self._http_request("GET", path, params=params)
+        self._raise_for_status(response)
+        try:
+            payload: Any = response.json()
+        except ValueError as exc:
+            raise DashboardClientError(f"invalid JSON list from gateway: {exc}") from exc
+        if not isinstance(payload, list):
+            raise DashboardClientError("gateway returned a non-list payload")
+        try:
+            return [model_type.model_validate(item) for item in payload]
+        except ValidationError as exc:
+            raise DashboardClientError(
+                f"invalid {model_type.__name__} list payload from gateway: {exc}"
+            ) from exc
+
+    # ---------------------------- gateway API ------------------------------- #
+    def get_heartbeat(self) -> EdgeGatewayHeartbeat:
+        if self._adapter is not None:
+            return self._adapter.heartbeat()
+        return self._request_model("GET", "/health", EdgeGatewayHeartbeat)
+
+    def list_plugins(self) -> list[PluginRegistryEntry]:
+        if self._adapter is not None:
+            return self._adapter.list_plugins()
+        return self._request_list("/api/v1/plugins", PluginRegistryEntry)
+
+    def list_alerts(
+        self,
+        *,
+        feeder_id: str | None = None,
+        sync_status: SyncStatus | None = None,
+        severity: SeverityLevel | None = None,
+        limit: int = 100,
+    ) -> list[EcrioAlertEnvelope]:
+        if self._adapter is not None:
+            return self._adapter.list_alerts(
+                feeder_id=feeder_id,
+                sync_status=sync_status,
+                severity=severity,
+                limit=limit,
+            )
+        params: dict[str, str] = {"limit": str(limit)}
+        if feeder_id is not None:
+            params["feeder_id"] = feeder_id
+        if sync_status is not None:
+            params["sync_status"] = sync_status.value
+        if severity is not None:
+            params["severity"] = severity.value
+        return self._request_list("/api/v1/alerts", EcrioAlertEnvelope, params=params)
+
+    def get_mobile_card(self, alert_id: str) -> EcrioMobilePayload:
+        if self._adapter is not None:
+            return self._adapter.mobile_payload(alert_id)
+        return self._request_model(
+            "GET", f"/api/v1/alerts/{alert_id}/mobile-card", EcrioMobilePayload
+        )
+
+    def get_glass_overlay(self, alert_id: str) -> EcrioGlassPayload:
+        if self._adapter is not None:
+            return self._adapter.glass_payload(alert_id)
+        return self._request_model(
+            "GET", f"/api/v1/alerts/{alert_id}/glass-overlay", EcrioGlassPayload
+        )
+
+    def acknowledge_alert(
+        self, alert_id: str, operator_id: str, notes: str = ""
+    ) -> EcrioAlertEnvelope:
+        if self._adapter is not None:
+            return self._adapter.acknowledge_alert(alert_id, operator_id, notes)
+        return self._request_model(
+            "POST",
+            f"/api/v1/alerts/{alert_id}/acknowledge",
+            EcrioAlertEnvelope,
+            json_body={"operator_id": operator_id, "notes": notes},
+        )
+
+    def resolve_alert(
+        self, alert_id: str, operator_id: str, notes: str = ""
+    ) -> EcrioAlertEnvelope:
+        if self._adapter is not None:
+            return self._adapter.resolve_alert(alert_id, operator_id, notes)
+        return self._request_model(
+            "POST",
+            f"/api/v1/alerts/{alert_id}/resolve",
+            EcrioAlertEnvelope,
+            json_body={"operator_id": operator_id, "notes": notes},
+        )
+
+    def get_connectivity(self) -> ConnectivityStatusResponse:
+        if self._adapter is not None:
+            return self._adapter.get_connectivity_status()
+        return self._request_model(
+            "GET", "/api/v1/connectivity", ConnectivityStatusResponse
+        )
+
+    def set_connectivity(
+        self, mode: ConnectivityMode, reason: str = "operator_request"
+    ) -> ConnectivityStatusResponse:
+        if self._adapter is not None:
+            return self._adapter.set_connectivity(mode, reason)
+        return self._request_model(
+            "POST",
+            "/api/v1/connectivity",
+            ConnectivityStatusResponse,
+            json_body={"mode": mode.value, "reason": reason},
+        )
+
+    def sync_outbox(self) -> SyncDrainReport:
+        if self._adapter is not None:
+            return self._adapter.sync_pending()
+        return self._request_model(
+            "POST", "/api/v1/connectivity/sync", SyncDrainReport
+        )
+
+    def list_escalations(
+        self, *, alert_id: str | None = None, limit: int = 100
+    ) -> list[McpttEscalationTranscript]:
+        if self._adapter is not None:
+            return self._adapter.list_escalations(alert_id=alert_id, limit=limit)
+        params: dict[str, str] = {"limit": str(limit)}
+        if alert_id is not None:
+            params["alert_id"] = alert_id
+        return self._request_list(
+            "/api/v1/escalations", McpttEscalationTranscript, params=params
+        )
+
+    def run_scenario(
+        self,
+        scenario_id: str,
+        *,
+        disconnect_step: int | None = None,
+        reconnect_step: int | None = None,
+        run_ntl_audit_at_end: bool = True,
+    ) -> ScenarioExecutionSummary:
+        if self._adapter is not None:
+            request = ScenarioRunRequest.model_validate(
+                {
+                    "scenario_id": scenario_id,
+                    "disconnect_step": disconnect_step,
+                    "reconnect_step": reconnect_step,
+                    "run_ntl_audit_at_end": run_ntl_audit_at_end,
+                }
+            )
+            return self._adapter.run_scenario(request)
+        return self._request_model(
+            "POST",
+            "/api/v1/scenarios/run",
+            ScenarioExecutionSummary,
+            json_body={
+                "scenario_id": scenario_id,
+                "disconnect_step": disconnect_step,
+                "reconnect_step": reconnect_step,
+                "run_ntl_audit_at_end": run_ntl_audit_at_end,
+            },
+        )
+
+    def get_latest_trace(self) -> ScenarioTracePayload | None:
+        if self._adapter is not None:
+            return self._adapter.get_latest_trace()
+        response = self._http_request("GET", "/api/v1/scenarios/latest-trace")
+        if response.status_code == 404:
+            return None
+        self._raise_for_status(response)
+        try:
+            payload: Any = response.json()
+            return ScenarioTracePayload.model_validate(payload)
+        except (ValueError, ValidationError) as exc:
+            raise DashboardClientError(
+                f"invalid ScenarioTracePayload from gateway: {exc}"
+            ) from exc
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._owns_http and self._http is not None:
+            self._http.close()
+
+    def __enter__(self) -> DashboardClient:
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        del exc_type, exc, tb
+        self.close()

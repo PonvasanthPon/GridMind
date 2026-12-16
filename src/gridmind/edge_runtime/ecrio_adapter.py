@@ -64,14 +64,17 @@ from gridmind.modules.transformer_intel import (
     load_transformer_intel_config,
 )
 from gridmind.schemas import (
+    DispatchPlanEvent,
     EcrioAlertEnvelope,
     GlassOverlayStep,
     GridMindModel,
     MobileAlertCard,
+    NtlAuditEvent,
     SeverityLevel,
     SourceModule,
     SyncStatus,
     TelemetryFrame,
+    TransformerRiskEvent,
     UtcDatetime,
     utc_now,
 )
@@ -343,6 +346,85 @@ class ScenarioExecutionSummary(GridMindModel):
     mean_step_latency_ms: float = Field(ge=0.0)
 
 
+class TopologyEdgeView(GridMindModel):
+    """Compact topology edge view for downstream dashboard visualization."""
+
+    name: str
+    from_bus: str
+    to_bus: str
+    is_switch: bool
+    is_closed: bool
+    is_tie: bool = False
+
+
+class ScenarioStepTrace(GridMindModel):
+    """Compact per-step replay trace across all five coupled modules."""
+
+    sim_step: int = Field(ge=0)
+    timestamp_utc: UtcDatetime
+    substation_import_kw: float
+    total_pv_kw: float
+    total_load_kw: float
+    voltage_min_pu: float
+    voltage_max_pu: float
+    voltage_rmse_pu: float = Field(ge=0.0)
+    observability_pct: float = Field(ge=0.0, le=100.0)
+    bad_data_flags: tuple[str, ...] = ()
+    bus_voltages_pu: dict[str, float] = Field(default_factory=dict)
+    transformer_top_oil_c: float
+    transformer_hot_spot_c: float
+    transformer_aging_faa: float = Field(ge=0.0)
+    transformer_risk_level: str
+    transformer_anomaly_score: float = Field(ge=0.0, le=1.0)
+    transformer_headroom_kva: float = Field(ge=0.0)
+    flisr_fault_detected: bool
+    flisr_fault_type: str | None = None
+    flisr_suspected_section: str | None = None
+    flisr_unserved_kw: float = Field(ge=0.0)
+    flisr_restored_kw: float = Field(ge=0.0)
+    flisr_radiality_verified: bool
+    flisr_powerflow_verified: bool
+    flisr_switching_steps: tuple[str, ...] = ()
+    ems_bess_net_kw: float
+    ems_bess_mean_soc_pct: float = Field(ge=0.0, le=100.0)
+    ems_flexible_load_shed_kw: float = Field(ge=0.0)
+    ems_curtailment_kwh: float = Field(ge=0.0)
+    ems_peak_reduction_pct: float
+    ems_dispatch_permitted: bool
+    composite_risk_score: float = Field(ge=0.0, le=100.0)
+    dominant_module: str | None = None
+    connectivity_mode: ConnectivityMode
+    alerts_emitted_count: int = Field(ge=0)
+
+
+class ScenarioTracePayload(GridMindModel):
+    """Latest executed scenario replay trace for dashboard rendering."""
+
+    scenario_id: str
+    feeder_id: str
+    summary: ScenarioExecutionSummary
+    topology_edges: tuple[TopologyEdgeView, ...]
+    steps: tuple[ScenarioStepTrace, ...]
+    ntl_audit: NtlAuditEvent | None = None
+    last_dispatch_plan: DispatchPlanEvent | None = None
+
+
+_RISK_LEVEL_ORDER: dict[str, int] = {
+    "NORMAL": 0,
+    "ELEVATED": 1,
+    "HIGH": 2,
+    "CRITICAL": 3,
+}
+
+
+def _short_switch_name(switch_name: str) -> str:
+    lowered = switch_name.lower()
+    for prefix in ("line.", "switch."):
+        if lowered.startswith(prefix):
+            return switch_name[len(prefix) :]
+    return switch_name
+
+
 # --------------------------------------------------------------------------- #
 # Builder helpers
 # --------------------------------------------------------------------------- #
@@ -432,6 +514,7 @@ class EcrioAdapterService:
             )
         self._started_monotonic = time.monotonic()
         self._scenario_lock = threading.Lock()
+        self._latest_trace: ScenarioTracePayload | None = None
         self._closed = False
 
     @classmethod
@@ -958,6 +1041,126 @@ class EcrioAdapterService:
     def _duplicate_delivery_count(self) -> int:
         return int(getattr(self._cloud_sink, "duplicate_delivery_count", 0))
 
+    def _build_step_trace(self, output: EdgeStepOutput) -> ScenarioStepTrace:
+        frame = output.frame
+        estimate = output.state_estimate
+        decision = output.decision
+        plan = output.dispatch_plan
+        flisr = output.flisr_plan
+
+        phase_values = [
+            float(value)
+            for phases in estimate.estimated_voltages_pu.values()
+            for value in phases.values()
+        ]
+        voltage_min = min(phase_values) if phase_values else 0.0
+        voltage_max = max(phase_values) if phase_values else 0.0
+        bus_voltages: dict[str, float] = {}
+        for bus_id, phases in estimate.estimated_voltages_pu.items():
+            if phases:
+                bus_voltages[bus_id] = float(sum(phases.values()) / len(phases))
+
+        risk_events: list[TransformerRiskEvent] = list(output.transformer_risks)
+        top_oil_c = 0.0
+        hot_spot_c = 0.0
+        aging_faa = 0.0
+        risk_level = "NORMAL"
+        anomaly_score = 0.0
+        headroom_kva = 0.0
+        if risk_events:
+            worst_risk = max(
+                risk_events,
+                key=lambda event: (
+                    _RISK_LEVEL_ORDER.get(event.risk_level.value, 0),
+                    event.hot_spot_c,
+                    event.asset_id,
+                ),
+            )
+            top_oil_c = float(worst_risk.top_oil_c)
+            hot_spot_c = float(worst_risk.hot_spot_c)
+            aging_faa = float(worst_risk.aging_factor_faa)
+            risk_level = worst_risk.risk_level.value
+            anomaly_score = float(worst_risk.anomaly_score)
+            headroom_kva = float(worst_risk.recommended_headroom_kva)
+        elif frame.transformers:
+            worst_reading = max(
+                frame.transformers.values(), key=lambda reading: reading.hot_spot_temp_c
+            )
+            top_oil_c = float(worst_reading.top_oil_temp_c)
+            hot_spot_c = float(worst_reading.hot_spot_temp_c)
+            aging_faa = float(worst_reading.aging_factor_faa)
+
+        pv_kw = float(sum(frame.pv_outputs_kw.values()))
+        bess_kw = float(sum(frame.bess_power_kw.values()))
+        gross_load_kw = max(
+            0.0,
+            float(frame.substation_p_kw) + pv_kw + bess_kw - float(frame.technical_losses_kw),
+        )
+
+        ordered_switching = sorted(flisr.switching_sequence, key=lambda item: item.order)
+        switching_steps = tuple(
+            f"{item.action} {_short_switch_name(item.switch_name)}"
+            for item in ordered_switching
+        )
+        soc_values = [float(value) for value in frame.bess_soc_pct.values()]
+        mean_soc = statistics.mean(soc_values) if soc_values else 0.0
+        bess_step0_values = [
+            float(schedule[0]) for schedule in plan.bess_setpoints_kw.values() if schedule
+        ]
+        shed_step0_values = [
+            float(schedule[0])
+            for schedule in plan.flexible_load_shed_kw.values()
+            if schedule
+        ]
+        rmse_value = (
+            float(estimate.voltage_rmse_pu)
+            if estimate.voltage_rmse_pu is not None
+            else 0.0
+        )
+        return ScenarioStepTrace(
+            sim_step=frame.sim_step,
+            timestamp_utc=frame.timestamp_utc,
+            substation_import_kw=float(frame.substation_p_kw),
+            total_pv_kw=pv_kw,
+            total_load_kw=gross_load_kw,
+            voltage_min_pu=float(voltage_min),
+            voltage_max_pu=float(voltage_max),
+            voltage_rmse_pu=rmse_value,
+            observability_pct=float(estimate.observability_pct),
+            bad_data_flags=tuple(str(flag) for flag in estimate.bad_data_flags),
+            bus_voltages_pu=bus_voltages,
+            transformer_top_oil_c=top_oil_c,
+            transformer_hot_spot_c=hot_spot_c,
+            transformer_aging_faa=aging_faa,
+            transformer_risk_level=risk_level,
+            transformer_anomaly_score=anomaly_score,
+            transformer_headroom_kva=headroom_kva,
+            flisr_fault_detected=bool(flisr.fault_detected),
+            flisr_fault_type=flisr.fault_type.value if flisr.fault_detected else None,
+            flisr_suspected_section=(
+                flisr.suspected_section if flisr.fault_detected else None
+            ),
+            flisr_unserved_kw=float(flisr.unserved_kw),
+            flisr_restored_kw=float(flisr.restored_kw),
+            flisr_radiality_verified=bool(flisr.radiality_verified),
+            flisr_powerflow_verified=bool(flisr.powerflow_verified),
+            flisr_switching_steps=switching_steps,
+            ems_bess_net_kw=float(sum(bess_step0_values)),
+            ems_bess_mean_soc_pct=float(mean_soc),
+            ems_flexible_load_shed_kw=float(sum(shed_step0_values)),
+            ems_curtailment_kwh=float(plan.expected_curtailment_kwh),
+            ems_peak_reduction_pct=float(plan.expected_peak_reduction_pct),
+            ems_dispatch_permitted=bool(decision.ems_dispatch_permitted),
+            composite_risk_score=float(decision.composite_risk_score),
+            dominant_module=(
+                decision.dominant_module.value
+                if decision.dominant_module is not None
+                else None
+            ),
+            connectivity_mode=self._resilience.mode,
+            alerts_emitted_count=len(decision.alerts),
+        )
+
     def run_scenario(self, request: ScenarioRunRequest) -> ScenarioExecutionSummary:
         """Replay a canonical scenario through the live 5-module pipeline."""
         if (
@@ -988,6 +1191,7 @@ class EcrioAdapterService:
         )
         pipeline = self._build_pipeline(runner)
         outputs: list[EdgeStepOutput] = []
+        traces: list[ScenarioStepTrace] = []
         offline_alerts_buffered = 0
         escalations_generated = 0
         reconnect_report: SyncDrainReport | None = None
@@ -1015,6 +1219,7 @@ class EcrioAdapterService:
                 ),
             )
             outputs.append(output)
+            traces.append(self._build_step_trace(output))
             if self._resilience.mode is ConnectivityMode.OFFLINE:
                 offline_alerts_buffered += len(output.decision.alerts)
             for alert in output.decision.alerts:
@@ -1029,7 +1234,7 @@ class EcrioAdapterService:
         total_alerts = sum(len(output.decision.alerts) for output in outputs)
         max_risk = max(output.decision.composite_risk_score for output in outputs)
         latencies = [output.pipeline_latency_ms for output in outputs]
-        return ScenarioExecutionSummary(
+        summary = ScenarioExecutionSummary(
             scenario_id=request.scenario_id,
             feeder_id=outputs[0].frame.feeder_id,
             steps_executed=len(outputs),
@@ -1044,6 +1249,35 @@ class EcrioAdapterService:
             final_connectivity_mode=self._resilience.mode,
             mean_step_latency_ms=float(statistics.mean(latencies)),
         )
+        topology_edges = tuple(
+            TopologyEdgeView(
+                name=edge.element_name,
+                from_bus=edge.bus1,
+                to_bus=edge.bus2,
+                is_switch=bool(edge.is_switch),
+                is_closed=bool(edge.is_closed),
+                is_tie=bool(edge.normally_open),
+            )
+            for edge in runner.engine.get_topology_edges()
+        )
+        final_ntl_audit = next(
+            (output.ntl_audit for output in reversed(outputs) if output.ntl_audit is not None),
+            None,
+        )
+        self._latest_trace = ScenarioTracePayload(
+            scenario_id=request.scenario_id,
+            feeder_id=summary.feeder_id,
+            summary=summary,
+            topology_edges=topology_edges,
+            steps=tuple(traces),
+            ntl_audit=final_ntl_audit,
+            last_dispatch_plan=outputs[-1].dispatch_plan,
+        )
+        return summary
+
+    def get_latest_trace(self) -> ScenarioTracePayload | None:
+        """Return the most recent scenario replay trace, if any."""
+        return self._latest_trace
 
     # ------------------------------- lifecycle ------------------------------ #
     def close(self) -> None:

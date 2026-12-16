@@ -43,9 +43,9 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     schema = schema_response.json()
     assert schema["openapi"].startswith("3.1")
     assert set(schema["paths"]) >= REQUIRED_PATHS
-    assert len(schema["paths"]) == 14
+    assert len(schema["paths"]) == 15
     operation_count = sum(len(methods) for methods in schema["paths"].values())
-    assert operation_count == 15
+    assert operation_count == 16
     assert schema["info"]["title"] == (
         "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)"
     )
