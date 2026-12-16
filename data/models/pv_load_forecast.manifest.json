@@ -5,7 +5,7 @@
   "module_owner": "renewable_ems",
   "description": "4-hour PV generation and feeder load forecaster (polynomial ridge regression, 12 features -> 32 targets)",
   "model_filename": "pv_load_forecast.onnx",
-  "sha256": "644cd55d4794e8cdbec38701468cde11d7ac51c172033df05f3ca5a76709b9ed",
+  "sha256": "bd140e9e5f30d1963861cf441f2c66988c2884ded05d0dfd02cd386cbaaa69f4",
   "inputs": [
     {
       "name": "features",
@@ -41,18 +41,18 @@
       "feature_names": null
     }
   ],
-  "created_utc": "2026-12-16T06:34:26.400270Z",
+  "created_utc": "2026-12-16T07:19:17.346914Z",
   "metadata": {
     "training_seed": 20260301,
     "training_days": 90,
     "step_minutes": 15.0,
     "horizon_steps": 16,
-    "pv_mae_norm": 0.011667169560840367,
-    "pv_rmse_norm": 0.016580563304583348,
-    "load_mae_norm": 0.02322173126154253,
-    "load_rmse_norm": 0.030946931202739617,
+    "pv_mae_norm": 0.01839855237617622,
+    "pv_rmse_norm": 0.02464006630669232,
+    "load_mae_norm": 0.05015464646313901,
+    "load_rmse_norm": 0.08525866624579621,
     "n_train": 6896,
     "n_test": 1724,
-    "model": "PolynomialFeatures(2)+StandardScaler+Ridge(alpha=1.0)"
+    "model": "PolynomialFeatures(2)+StandardScaler+Ridge(alpha=10.0)"
   }
 }

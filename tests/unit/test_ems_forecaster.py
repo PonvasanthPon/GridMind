@@ -184,13 +184,15 @@ def test_held_out_metrics_meet_exit_gates() -> None:
 
 
 def test_retraining_reproduces_parity_and_artifact(tmp_path: Path) -> None:
-    metrics = train_and_export_forecaster(tmp_path, seed=20260301, days=30)
+    metrics = train_and_export_forecaster(tmp_path, seed=20260301, days=90)
     assert (tmp_path / "pv_load_forecast.onnx").is_file()
     assert metrics.manifest_path == tmp_path / "pv_load_forecast.manifest.json"
     assert metrics.onnx_max_abs_diff < 1e-4
     assert metrics.n_train + metrics.n_test > 0
     assert metrics.pv_mae_norm < 0.08
+    assert metrics.pv_rmse_norm < 0.12
     assert metrics.load_mae_norm < 0.06
+    assert metrics.load_rmse_norm < 0.09
 
 
 def test_training_profiles_are_deterministic() -> None:

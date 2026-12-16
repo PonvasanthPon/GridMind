@@ -381,13 +381,17 @@ class RollingHorizonOptimizer:
         discharge: dict[str, tuple[float, ...]] = {}
         end_soc: dict[str, float] = {}
         for b, unit in enumerate(units):
-            ch_values = tuple(max(0.0, float(x[ch(b, t)])) for t in range(h))
-            dis_values = tuple(max(0.0, float(x[dis(b, t)])) for t in range(h))
+            # Clamp solver floating-point tolerance noise to the physical inverter
+            # rating so downstream power-flow controls never receive e.g. 250.0000000000008 kW.
+            ch_values = tuple(
+                min(unit.max_kw, max(0.0, float(x[ch(b, t)]))) for t in range(h)
+            )
+            dis_values = tuple(
+                min(unit.max_kw, max(0.0, float(x[dis(b, t)]))) for t in range(h)
+            )
             charge[unit.name] = ch_values
             discharge[unit.name] = dis_values
-            setpoints[unit.name] = tuple(
-                dis_values[t] - ch_values[t] for t in range(h)
-            )
+            setpoints[unit.name] = tuple(dis_values[t] - ch_values[t] for t in range(h))
             end_soc[unit.name] = float(
                 max(0.0, min(100.0, x[energy(b, h - 1)] / unit.energy_kwh * 100.0))
             )

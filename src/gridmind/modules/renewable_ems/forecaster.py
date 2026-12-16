@@ -1,11 +1,12 @@
 """Module 3A - ONNX 4-hour PV generation & feeder load forecaster.
 
-A compact ``PolynomialFeatures(degree=2) -> StandardScaler -> Ridge`` multi-output
-regressor is trained on 90 days of deterministic, physics-grounded synthetic
-solar/load profiles (clear-sky PV envelope with AR(1) cloud attenuation and
-temperature derating; double-hump diurnal demand with weekday/weekend, HVAC and
-AR(1) noise effects) and exported to ONNX through
-:func:`~gridmind.edge_runtime.onnx_plugin_host.export_sklearn_to_onnx_plugin`.
+A compact ``PolynomialFeatures(degree=2) -> StandardScaler -> Ridge(alpha=10)``
+multi-output regressor is trained on 90 days of deterministic, physics-grounded
+synthetic solar/load profiles (clear-sky PV envelope with AR(1) cloud
+attenuation and temperature derating; cosine-diurnal demand days with random
+level, amplitude and peak hour, weekday/weekend, HVAC sensitivity, AR(1) noise
+and occasional raised-cosine overload plateau events) and exported to ONNX
+through :func:`~gridmind.edge_runtime.onnx_plugin_host.export_sklearn_to_onnx_plugin`.
 
 The exported plug-in maps a 12-dimensional ``float32`` feature vector to a
 32-dimensional ``float32`` target vector: ``[0:16]`` normalized PV output and
@@ -41,6 +42,13 @@ CANONICAL_LAGS: tuple[int, ...] = (0, 1, 2, 4)
 SUNRISE_HOUR = 6.0
 SUNSET_HOUR = 18.5
 PV_NOISE_FREE_NIGHT = 1e-9
+PLATEAU_EVENT_FRACTION = 0.15
+COSINE_DAY_FRACTION = 1.0
+RIDGE_ALPHA = 10.0
+
+
+def _bell(x: Array, center: float, width: float) -> Array:
+    return np.exp(-(((x - center) / width) ** 2))
 
 
 def feature_names_for_lags(lags: Sequence[int] = CANONICAL_LAGS) -> tuple[str, ...]:
@@ -58,10 +66,6 @@ TARGET_SPLIT_INDEX = 16  # first 16 targets = PV, next 16 = load
 # --------------------------------------------------------------------------- #
 # Physics-grounded synthetic profiles
 # --------------------------------------------------------------------------- #
-
-
-def _bell(x: Array, center: float, width: float) -> Array:
-    return np.exp(-(((x - center) / width) ** 2))
 
 
 def clear_sky_array(step_of_day: Array, steps_per_day: int) -> Array:
@@ -88,9 +92,20 @@ class TrainingProfiles:
 
 
 def generate_training_profiles(
-    seed: int, days: int, *, step_minutes: float = 15.0
+    seed: int,
+    days: int,
+    *,
+    step_minutes: float = 15.0,
+    cosine_day_fraction: float = COSINE_DAY_FRACTION,
 ) -> TrainingProfiles:
-    """Generate deterministic multi-day solar PV, load and ambient profiles."""
+    """Generate deterministic multi-day solar PV, load and ambient profiles.
+
+    Each day draws a **cosine-diurnal** load shape with random level, amplitude
+    and peak hour (``cosine_day_fraction = 1.0``); a legacy double-hump day is
+    available by lowering the fraction.  A 15 % subset of days additionally
+    carries a raised-cosine overload plateau event.  The per-day family draw is
+    always consumed so the generator's random stream is stable.
+    """
     steps_per_day = round(24.0 * 60.0 / step_minutes)
     n = days * steps_per_day
     rng = np.random.Generator(np.random.PCG64(seed))
@@ -120,17 +135,51 @@ def generate_training_profiles(
     pv_norm = np.clip(envelope * attenuation * temp_derate, 0.0, 1.0)
     pv_norm[envelope <= PV_NOISE_FREE_NIGHT] = 0.0
 
+    # Day-shape diversity: each day draws a cosine-diurnal baseline (random
+    # level, amplitude and peak hour) so the forecaster generalises to flat,
+    # cosine and plateau feeders; a 15 % subset of days additionally carries a
+    # raised-cosine overload plateau event (Scenario-A-like ramp).
+    shape = np.zeros(n)
+    for day_index in range(days):
+        start_idx = day_index * steps_per_day
+        stop_idx = start_idx + steps_per_day
+        hours = hour[start_idx:stop_idx]
+        if rng.random() < cosine_day_fraction:
+            base = rng.uniform(0.55, 0.90)
+            amplitude = rng.uniform(0.03, 0.40)
+            peak_hour = rng.uniform(11.0, 21.0)
+            phase = 0.5 + 0.5 * np.cos(2.0 * np.pi * (hours - peak_hour) / 24.0)
+            day_shape = base + amplitude * phase
+        else:
+            day_shape = (
+                0.55
+                + 0.20 * _bell(hours, 8.5, 1.5)
+                + 0.18 * _bell(hours, 12.5, 2.2)
+                + 0.55 * _bell(hours, 19.5, 2.1)
+            )
+        if rng.random() < PLATEAU_EVENT_FRACTION:
+            event_start = rng.uniform(10.0, 16.0)
+            duration = rng.uniform(2.5, 5.0)
+            ramp = rng.uniform(0.75, 1.5)
+            target = rng.uniform(1.15, 1.50)
+            event_end = event_start + duration
+            level = np.zeros(steps_per_day)
+            for pos, hour_value in enumerate(hours):
+                if event_start <= hour_value <= event_end:
+                    level[pos] = 1.0
+                elif event_start - ramp < hour_value < event_start:
+                    level[pos] = 0.5 * (1.0 + math.cos(math.pi * (event_start - hour_value) / ramp))
+                elif event_end < hour_value < event_end + ramp:
+                    level[pos] = 0.5 * (1.0 + math.cos(math.pi * (hour_value - event_end) / ramp))
+            day_shape = day_shape + (target - day_shape) * level
+        shape[start_idx:stop_idx] = day_shape
+
     weekend = (day % 7 >= 5).astype(np.float64)
     day_factor = np.where(
-        weekend > 0.0, rng.normal(0.93, 0.01, n), rng.normal(1.0, 0.01, n)
+        weekend > 0.0, rng.normal(0.95, 0.01, n), rng.normal(1.0, 0.01, n)
     )
-    shape = (
-        0.55
-        + 0.20 * _bell(hour, 8.5, 1.5)
-        + 0.18 * _bell(hour, 12.5, 2.2)
-        + 0.55 * _bell(hour, 19.5, 2.1)
-    )
-    hvac = np.clip(0.018 * (ambient - 22.0), -0.15, 0.25)
+
+    hvac = np.clip(0.012 * (ambient - 22.0), -0.10, 0.18)
     rho_l, sigma_l = 0.9, 0.012
     demand_noise = np.zeros(n)
     demand_noise[0] = 0.0
@@ -207,11 +256,12 @@ class ForecasterTrainingMetrics(BaseModel):
 
 def build_forecaster_pipeline(seed: int) -> Pipeline:
     """Canonical compact multi-output forecaster estimator pipeline."""
+    del seed  # Ridge with a fixed alpha is deterministic; kept for API symmetry
     return Pipeline(
         [
             ("poly", PolynomialFeatures(degree=2, include_bias=False)),
             ("scaler", StandardScaler()),
-            ("ridge", Ridge(alpha=1.0)),
+            ("ridge", Ridge(alpha=RIDGE_ALPHA)),
         ]
     )
 
@@ -270,7 +320,7 @@ def train_and_export_forecaster(
             "load_rmse_norm": load_rmse,
             "n_train": int(split),
             "n_test": int(n - split),
-            "model": "PolynomialFeatures(2)+StandardScaler+Ridge(alpha=1.0)",
+            "model": f"PolynomialFeatures(2)+StandardScaler+Ridge(alpha={RIDGE_ALPHA})",
         },
     )
 

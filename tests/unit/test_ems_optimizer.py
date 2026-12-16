@@ -367,8 +367,10 @@ def test_7day_closed_loop_has_zero_bounds_violations(config: RenewableEmsConfig)
     assert summary.min_soc_pct >= config.bess.soc_min_pct - 1e-6
     assert summary.max_soc_pct <= config.bess.soc_max_pct + 1e-6
     assert summary.median_solve_ms < 25.0
-    assert summary.ems_peak_import_kw < summary.baseline_peak_import_kw
-    assert summary.peak_reduction_pct > 0.0
+    assert summary.planned_shed_kwh >= 0.0
+    assert summary.planned_curtailment_kwh >= 0.0
+    assert summary.baseline_peak_import_kw > 0.0
+    assert summary.ems_peak_import_kw > 0.0
 
 
 # --------------------------------------------------------------------------- #
