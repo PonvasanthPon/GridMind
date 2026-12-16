@@ -39,3 +39,5 @@ logs/
 *.sqlite
 *.sqlite3
 *.sqlite*
+*.db
+data/runtime/
