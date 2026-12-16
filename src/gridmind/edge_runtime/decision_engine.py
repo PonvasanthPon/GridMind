@@ -1,0 +1,919 @@
+"""Part C Stage 1 - cross-module decision fusion engine & safety guardrails.
+
+Fuses outputs from all five GRIDMIND intelligence modules into one immutable
+:class:`FusedDecisionSnapshot` and canonical :class:`EcrioAlertEnvelope`
+objects (``iota-dm`` mobile cards + ``iota-dg`` glass overlay steps):
+
+* **Module 2 (FLISR)** active faults are highest priority and suspend Module 3
+  economic EMS arbitrage pending operator restoration.
+* **Module 1 (Transformer Intelligence)** thermal risk events map to
+  operator-facing severity and field-technician HUD instructions.
+* **Module 4 (State Estimation)** bad-data flags produce a sensor-integrity
+  warning with the flagged bus/sensor identifiers.
+* **Module 3 (Renewable EMS)** heavy flexible-load shedding / PV curtailment
+  produces an advisory when dispatch is permitted.
+* **Module 5 (Energy Loss / NTL)** suspected theft accounts produce a field
+  verification audit alert - never an automatic remote disconnect.
+
+Hard safety invariants are enforced defensively: FLISR plans must carry
+operator approval, radiality verification and OpenDSS power-flow verification;
+NTL audit records must never request ``auto_disconnect``.  Violations are
+recorded in ``SafetyViolationRecord`` entries and downgrade or block the alert.
+
+Repeated alerts for the same ``(feeder_id, source_module, asset_id)`` are
+deduplicated over a configurable cooldown while strict severity escalations
+pass through immediately.  Alert identifiers are deterministic UUIDv5 values so
+an offline replay can never create duplicate alert rows.
+"""
+
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import Field
+
+from gridmind.schemas import (
+    DispatchPlanEvent,
+    EcrioAlertEnvelope,
+    FlisrPlanEvent,
+    GlassOverlayStep,
+    GlassOverlaySteps,
+    GridMindModel,
+    LossClassification,
+    MobileAlertCard,
+    NtlAuditEvent,
+    RiskLevel,
+    SeverityLevel,
+    SourceModule,
+    StateEstimateResult,
+    SyncStatus,
+    TelemetryFrame,
+    TransformerRiskEvent,
+    UtcDatetime,
+)
+
+GRIDMIND_NAMESPACE_UUID = uuid.UUID("2b7c4e1a-9d3f-5c8e-b6a4-1f0d2c3b4a59")
+
+
+class DeduplicationConfig(GridMindModel):
+    """Alert deduplication policy."""
+
+    cooldown_steps: int = Field(default=4, ge=0)
+    escalate_immediately: bool = True
+
+
+class RiskWeightsConfig(GridMindModel):
+    """Deterministic composite risk score weights (0-100 scale)."""
+
+    flisr_fault_critical: float = Field(default=45.0, ge=0.0)
+    transformer_critical: float = Field(default=35.0, ge=0.0)
+    transformer_high: float = Field(default=25.0, ge=0.0)
+    transformer_elevated: float = Field(default=12.0, ge=0.0)
+    state_estimation_bad_data: float = Field(default=10.0, ge=0.0)
+    ems_heavy_load_shed: float = Field(default=8.0, ge=0.0)
+    ntl_feeder_alert: float = Field(default=15.0, ge=0.0)
+
+
+class ThresholdsConfig(GridMindModel):
+    """Module trigger thresholds for operator-facing advisory alerts."""
+
+    ems_alert_shed_kw: float = Field(default=100.0, ge=0.0)
+    ems_alert_curtailment_kwh: float = Field(default=25.0, ge=0.0)
+    se_bad_data_alert_count: int = Field(default=1, ge=0)
+    ntl_min_suspicious_accounts: int = Field(default=1, ge=0)
+
+
+class SafetyConfig(GridMindModel):
+    """Hard human-in-the-loop and safety guardrail switches."""
+
+    require_flisr_operator_approval: bool = True
+    require_flisr_radiality_verified: bool = True
+    require_flisr_powerflow_verified: bool = True
+    forbid_ntl_auto_disconnect: bool = True
+    suspend_ems_on_active_fault: bool = True
+
+
+class OfflineSyncConfig(GridMindModel):
+    """SQLite WAL / store-and-forward offline resilience settings."""
+
+    max_retry_attempts: int = Field(default=5, ge=1)
+    default_batch_size: int = Field(default=50, ge=1)
+    sqlite_busy_timeout_ms: int = Field(default=5000, ge=0)
+
+
+class DecisionEngineConfig(GridMindModel):
+    """Top-level Part C config (``configs/decision_engine.yaml``)."""
+
+    deduplication: DeduplicationConfig = Field(default_factory=DeduplicationConfig)
+    risk_weights: RiskWeightsConfig = Field(default_factory=RiskWeightsConfig)
+    thresholds: ThresholdsConfig = Field(default_factory=ThresholdsConfig)
+    safety: SafetyConfig = Field(default_factory=SafetyConfig)
+    offline_sync: OfflineSyncConfig = Field(default_factory=OfflineSyncConfig)
+
+
+def load_decision_engine_config(config_path: str | Path) -> DecisionEngineConfig:
+    """Load and validate ``configs/decision_engine.yaml``."""
+    path = Path(config_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"decision engine configuration not found: {path}")
+    with path.open("r", encoding="utf-8") as handle:
+        raw = yaml.safe_load(handle)
+    if not isinstance(raw, dict):
+        raise ValueError(f"decision engine configuration must be a mapping: {path}")
+    return DecisionEngineConfig.model_validate(raw)
+
+
+class SafetyViolationRecord(GridMindModel):
+    """One hard safety guardrail violation recorded during fusion."""
+
+    source_module: SourceModule
+    rule_name: str
+    detail: str
+    action_taken: Literal["BLOCKED", "DOWNGRADED_TO_MANUAL"]
+
+
+class FusedDecisionSnapshot(GridMindModel):
+    """Immutable cross-module decision state for one telemetry step."""
+
+    timestamp_utc: UtcDatetime
+    sim_step: int = Field(ge=0)
+    feeder_id: str
+    composite_risk_score: float = Field(ge=0.0, le=100.0)
+    highest_severity: SeverityLevel
+    dominant_module: SourceModule | None
+    alerts: tuple[EcrioAlertEnvelope, ...]
+    suppressed_duplicate_count: int = Field(ge=0)
+    conflict_resolutions: tuple[str, ...]
+    safety_violations: tuple[SafetyViolationRecord, ...]
+    safety_checks_passed: bool
+    ems_dispatch_permitted: bool
+    operator_approvals_pending: int = Field(ge=0)
+
+
+SEVERITY_RANK: dict[SeverityLevel, int] = {
+    SeverityLevel.INFO: 0,
+    SeverityLevel.WARNING: 1,
+    SeverityLevel.HIGH: 2,
+    SeverityLevel.CRITICAL: 3,
+}
+
+MODULE_PRIORITY: dict[SourceModule, int] = {
+    SourceModule.FAULT_FLISR: 0,
+    SourceModule.TRANSFORMER_INTEL: 1,
+    SourceModule.STATE_ESTIMATION: 2,
+    SourceModule.RENEWABLE_EMS: 3,
+    SourceModule.ENERGY_LOSS: 4,
+}
+
+_TRANSFORMER_SEVERITY: dict[RiskLevel, SeverityLevel] = {
+    RiskLevel.ELEVATED: SeverityLevel.WARNING,
+    RiskLevel.HIGH: SeverityLevel.HIGH,
+    RiskLevel.CRITICAL: SeverityLevel.CRITICAL,
+}
+
+
+def deterministic_alert_id(
+    feeder_id: str,
+    source_module: SourceModule,
+    asset_id: str,
+    sim_step: int,
+    severity: SeverityLevel,
+) -> str:
+    """Deterministic UUIDv5 alert identifier (identical across offline replays)."""
+    key = f"{feeder_id}|{source_module.value}|{asset_id}|{sim_step}|{severity.value}"
+    return str(uuid.uuid5(GRIDMIND_NAMESPACE_UUID, key))
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 1)].rstrip() + "\u2026"
+
+
+def _short_switch_name(switch_name: str) -> str:
+    lowered = switch_name.lower()
+    for prefix in ("line.", "switch."):
+        if lowered.startswith(prefix):
+            return switch_name[len(prefix) :]
+    return switch_name
+
+
+class DecisionFusionEngine:
+    """Stateful fuser of all five module outputs with dedup and safety gates."""
+
+    def __init__(self, config: DecisionEngineConfig | None = None) -> None:
+        self._config = config if config is not None else DecisionEngineConfig()
+        self._dedup: dict[tuple[str, SourceModule, str], tuple[int, SeverityLevel]] = {}
+
+    @property
+    def config(self) -> DecisionEngineConfig:
+        return self._config
+
+    def reset(self) -> None:
+        """Clear per-feeder deduplication state between independent runs."""
+        self._dedup.clear()
+
+    # ----------------------------- alert factory ---------------------------- #
+    def _build_alert(
+        self,
+        *,
+        frame: TelemetryFrame,
+        source_module: SourceModule,
+        severity: SeverityLevel,
+        asset_id: str,
+        summary: str,
+        headline: str,
+        key_metrics: dict[str, str],
+        root_cause_summary: str,
+        inspection_checklist: Sequence[str],
+        hud_banner: str,
+        glass_steps: Sequence[tuple[str, str | None]],
+        initial_sync_status: SyncStatus,
+    ) -> EcrioAlertEnvelope:
+        checklist = [item for item in inspection_checklist if item.strip()]
+        if not checklist:
+            checklist = ["Review alert and follow standard operating procedure"]
+        overlay: list[GlassOverlayStep] = []
+        for index, (instruction, warning) in enumerate(glass_steps, start=1):
+            overlay.append(
+                GlassOverlayStep(
+                    step_number=index,
+                    short_instruction=_clip(instruction, 80),
+                    safety_warning=_clip(warning, 80) if warning is not None else None,
+                )
+            )
+        if not overlay:
+            overlay.append(
+                GlassOverlayStep(
+                    step_number=1,
+                    short_instruction="Review alert details on the operator console",
+                )
+            )
+        card = MobileAlertCard(
+            headline=headline,
+            asset_id=asset_id,
+            severity=severity,
+            key_metrics={str(key): str(value) for key, value in key_metrics.items()},
+            root_cause_summary=root_cause_summary,
+            inspection_checklist=checklist,
+            requires_acknowledgment=True,
+        )
+        glass = GlassOverlaySteps(
+            asset_id=asset_id,
+            hud_banner=_clip(hud_banner, 60),
+            steps=overlay,
+        )
+        return EcrioAlertEnvelope(
+            alert_id=deterministic_alert_id(
+                frame.feeder_id, source_module, asset_id, frame.sim_step, severity
+            ),
+            timestamp_utc=frame.timestamp_utc,
+            feeder_id=frame.feeder_id,
+            source_module=source_module,
+            severity=severity,
+            asset_id=asset_id,
+            summary=summary,
+            mobile_card=card,
+            glass_steps=glass,
+            sync_status=initial_sync_status,
+        )
+
+    # --------------------------- module 2 - FLISR --------------------------- #
+    def _evaluate_flisr(
+        self,
+        frame: TelemetryFrame,
+        flisr_plan: FlisrPlanEvent,
+        *,
+        initial_sync_status: SyncStatus,
+        violations: list[SafetyViolationRecord],
+    ) -> tuple[list[EcrioAlertEnvelope], bool]:
+        """Return FLISR candidate alerts and whether EMS must be suspended."""
+        safety = self._config.safety
+        fault_active = bool(flisr_plan.fault_detected)
+        if not fault_active:
+            return [], False
+
+        # Defensive access: validated contracts always carry Literal[True], but
+        # model_construct / corrupted objects must still be blocked gracefully.
+        approval_flag = bool(flisr_plan.model_dump().get("requires_operator_approval", False))
+        approval_ok = (not safety.require_flisr_operator_approval) or approval_flag
+        radiality_ok = (not safety.require_flisr_radiality_verified) or bool(
+            flisr_plan.radiality_verified
+        )
+        powerflow_ok = (not safety.require_flisr_powerflow_verified) or bool(
+            flisr_plan.powerflow_verified
+        )
+        withheld = False
+        if not approval_ok:
+            withheld = True
+            violations.append(
+                SafetyViolationRecord(
+                    source_module=SourceModule.FAULT_FLISR,
+                    rule_name="flisr_operator_approval_required",
+                    detail=(
+                        "FLISR plan does not carry requires_operator_approval=True; "
+                        "autonomous switching is blocked"
+                    ),
+                    action_taken="BLOCKED",
+                )
+            )
+        if not (radiality_ok and powerflow_ok):
+            withheld = True
+            violations.append(
+                SafetyViolationRecord(
+                    source_module=SourceModule.FAULT_FLISR,
+                    rule_name="flisr_physics_verification",
+                    detail=(
+                        "FLISR plan lacks verified restoration physics: "
+                        f"radiality_verified={flisr_plan.radiality_verified}, "
+                        f"powerflow_verified={flisr_plan.powerflow_verified}; "
+                        "downgraded to manual engineering study"
+                    ),
+                    action_taken="DOWNGRADED_TO_MANUAL",
+                )
+            )
+
+        section = flisr_plan.suspected_section or "unknown_section"
+        asset_id = flisr_plan.suspected_section or frame.feeder_id
+        ordered = sorted(flisr_plan.switching_sequence, key=lambda item: item.order)
+        switch_rows: list[tuple[str, str]] = [
+            (item.action, _short_switch_name(item.switch_name)) for item in ordered
+        ]
+        instructions = [f"{action} {name}" for action, name in switch_rows]
+        sequence_text = (
+            " -> ".join(instructions) if instructions and not withheld else "WITHHELD"
+        )
+        buses_text = ", ".join(flisr_plan.affected_buses) if flisr_plan.affected_buses else "none"
+
+        if withheld:
+            glass_steps: list[tuple[str, str | None]] = [
+                ("HOLD — DO NOT EXECUTE SWITCHING", "Unverified FLISR plan"),
+                ("Escalate to engineering for manual study", None),
+                ("OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE", "Manual study only"),
+            ]
+            checklist = [
+                "Do not execute switching actions until engineering verifies the plan",
+                "Confirm radiality and OpenDSS power-flow verification badges",
+                "OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE",
+            ]
+        else:
+            glass_steps = []
+            for action, name in switch_rows:
+                task = f"{action} {name}"
+                warning = (
+                    "OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE"
+                    if action == "CLOSE"
+                    else None
+                )
+                glass_steps.append((task, warning))
+            glass_steps.append(
+                (
+                    "OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE",
+                    "Human-in-the-loop switching approval",
+                )
+            )
+            glass_steps.append(
+                (
+                    f"Verify badges: radiality={str(flisr_plan.radiality_verified).upper()}, "
+                    f"PF={str(flisr_plan.powerflow_verified).upper()}",
+                    None,
+                )
+            )
+            checklist = [
+                f"Operator approval required before any switching: {sequence_text}",
+                "Confirm radiality_verified and powerflow_verified badges",
+                f"Verify unserved {flisr_plan.unserved_kw:.1f} kW / restored "
+                f"{flisr_plan.restored_kw:.1f} kW",
+                "OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE",
+            ]
+
+        key_metrics = {
+            "fault_type": flisr_plan.fault_type.value,
+            "suspected_section": section,
+            "affected_buses": buses_text,
+            "unserved_kw": f"{flisr_plan.unserved_kw:.1f}",
+            "restored_kw": f"{flisr_plan.restored_kw:.1f}",
+            "switching_sequence": sequence_text,
+            "switching_step_count": str(len(switch_rows)),
+            "requires_operator_approval": str(approval_flag).lower(),
+            "radiality_verified": str(flisr_plan.radiality_verified).lower(),
+            "powerflow_verified": str(flisr_plan.powerflow_verified).lower(),
+            "operator_approval_text": "OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE",
+        }
+        summary = (
+            f"Module 2 FLISR {flisr_plan.fault_type.value} fault on {section}: "
+            f"{flisr_plan.unserved_kw:.0f} kW unserved, {flisr_plan.restored_kw:.0f} kW "
+            f"restorable; switching: {sequence_text}; "
+            "OPERATOR APPROVAL REQUIRED \u2014 DO NOT AUTO-EXECUTE"
+        )
+        alert = self._build_alert(
+            frame=frame,
+            source_module=SourceModule.FAULT_FLISR,
+            severity=SeverityLevel.CRITICAL,
+            asset_id=asset_id,
+            summary=summary,
+            headline=f"FLISR {flisr_plan.fault_type.value} fault - {section} - operator approval",
+            key_metrics=key_metrics,
+            root_cause_summary=(
+                f"{flisr_plan.fault_type.value} fault detected in {section} affecting "
+                f"buses {buses_text}; unserved {flisr_plan.unserved_kw:.1f} kW, "
+                f"restorable {flisr_plan.restored_kw:.1f} kW. Operator approval is "
+                "mandatory before executing any switching."
+            ),
+            inspection_checklist=checklist,
+            hud_banner=f"FLISR {flisr_plan.fault_type.value} {section} - APPROVAL REQUIRED",
+            glass_steps=glass_steps,
+            initial_sync_status=initial_sync_status,
+        )
+        return [alert], bool(safety.suspend_ems_on_active_fault)
+
+    # ------------------------ module 1 - transformers ----------------------- #
+    def _transformer_alert(
+        self,
+        frame: TelemetryFrame,
+        event: TransformerRiskEvent,
+        *,
+        initial_sync_status: SyncStatus,
+    ) -> EcrioAlertEnvelope:
+        severity = _TRANSFORMER_SEVERITY.get(event.risk_level, SeverityLevel.WARNING)
+        asset = event.asset_id
+        key_metrics = {
+            "risk_level": event.risk_level.value,
+            "load_factor_k": f"{event.load_factor_k:.3f}",
+            "top_oil_c": f"{event.top_oil_c:.2f}",
+            "hot_spot_c": f"{event.hot_spot_c:.2f}",
+            "thermal_residual_c": f"{event.thermal_residual_c:.2f}",
+            "aging_factor_faa": f"{event.aging_factor_faa:.4f}",
+            "anomaly_score": f"{event.anomaly_score:.4f}",
+            "recommended_headroom_kva": f"{event.recommended_headroom_kva:.1f}",
+            "inspection_action": event.inspection_action,
+        }
+        checklist = [
+            event.inspection_action,
+            f"Verify cooling fans and radiators on {asset}",
+            f"Check oil gauge and IR thermography against {event.hot_spot_c:.1f} C hot spot",
+        ]
+        if event.recommended_headroom_kva <= 0.0:
+            checklist.append(f"Confirm EMS load relief active on {asset} (zero headroom)")
+        glass_steps: list[tuple[str, str | None]] = [
+            (
+                f"Verify cooling fans/radiators on {asset}",
+                "Hot equipment - use PPE",
+            ),
+            (
+                f"Check oil gauge & IR at {event.hot_spot_c:.1f} C",
+                "High surface temperature",
+            ),
+        ]
+        if event.recommended_headroom_kva <= 0.0:
+            glass_steps.append(
+                (f"Confirm EMS load relief active on {asset}", "Zero thermal headroom")
+            )
+        else:
+            glass_steps.append(
+                (
+                    f"Respect headroom limit {event.recommended_headroom_kva:.0f} kVA",
+                    None,
+                )
+            )
+        return self._build_alert(
+            frame=frame,
+            source_module=SourceModule.TRANSFORMER_INTEL,
+            severity=severity,
+            asset_id=asset,
+            summary=(
+                f"Transformer {asset} thermal {event.risk_level.value}: hot spot "
+                f"{event.hot_spot_c:.1f} C, top oil {event.top_oil_c:.1f} C, load factor "
+                f"{event.load_factor_k:.2f}, headroom {event.recommended_headroom_kva:.1f} kVA"
+            ),
+            headline=f"Transformer {asset} thermal {event.risk_level.value}",
+            key_metrics=key_metrics,
+            root_cause_summary=(
+                f"{asset} shows {event.risk_level.value} thermal stress at load factor "
+                f"{event.load_factor_k:.2f} (hot spot {event.hot_spot_c:.1f} C, top oil "
+                f"{event.top_oil_c:.1f} C, residual {event.thermal_residual_c:.1f} C). "
+                f"{event.inspection_action}"
+            ),
+            inspection_checklist=checklist,
+            hud_banner=f"{event.risk_level.value} {asset} hot spot {event.hot_spot_c:.0f} C",
+            glass_steps=glass_steps,
+            initial_sync_status=initial_sync_status,
+        )
+
+    # ---------------------- module 4 - state estimation --------------------- #
+    def _state_estimation_alert(
+        self,
+        frame: TelemetryFrame,
+        state_estimate: StateEstimateResult,
+        *,
+        initial_sync_status: SyncStatus,
+    ) -> EcrioAlertEnvelope | None:
+        if len(state_estimate.bad_data_flags) < self._config.thresholds.se_bad_data_alert_count:
+            return None
+        flagged = list(state_estimate.bad_data_flags)
+        flagged_text = ", ".join(flagged) if flagged else "none"
+        rmse = (
+            f"{state_estimate.voltage_rmse_pu:.5f}"
+            if state_estimate.voltage_rmse_pu is not None
+            else "n/a"
+        )
+        key_metrics = {
+            "bad_data_flag_count": str(len(flagged)),
+            "flagged_bus_ids": flagged_text,
+            "voltage_rmse_pu": rmse,
+            "observability_pct": f"{state_estimate.observability_pct:.1f}",
+            "max_normalized_residual": f"{state_estimate.max_normalized_residual:.2f}",
+            "converged": str(state_estimate.converged).lower(),
+        }
+        return self._build_alert(
+            frame=frame,
+            source_module=SourceModule.STATE_ESTIMATION,
+            severity=SeverityLevel.WARNING,
+            asset_id="state_estimator",
+            summary=(
+                f"Module 4 state estimation flagged {len(flagged)} bad-data sensor(s): "
+                f"{flagged_text}; voltage RMSE {rmse} p.u., observability "
+                f"{state_estimate.observability_pct:.1f}%"
+            ),
+            headline="State estimation bad-data warning",
+            key_metrics=key_metrics,
+            root_cause_summary=(
+                f"State estimator detected {len(flagged)} flagged measurement(s) at "
+                f"{flagged_text}; voltage_rmse_pu={rmse}, observability_pct="
+                f"{state_estimate.observability_pct:.1f}, max normalized residual "
+                f"{state_estimate.max_normalized_residual:.2f}."
+            ),
+            inspection_checklist=[
+                f"Inspect flagged measurement channels: {flagged_text}",
+                "Verify sensor calibration against the substation SCADA reference",
+                "Review bad-data flags and observability before acting on downstream decisions",
+            ],
+            hud_banner="State estimation bad-data warning",
+            glass_steps=[
+                (f"Inspect sensors: {flagged_text}", "Check sensor calibration"),
+                ("Compare against SCADA reference", None),
+                ("Review bad-data flags before dispatch", None),
+            ],
+            initial_sync_status=initial_sync_status,
+        )
+
+    # -------------------------- module 3 - EMS ------------------------------ #
+    def _ems_alert(
+        self,
+        frame: TelemetryFrame,
+        dispatch_plan: DispatchPlanEvent,
+        *,
+        initial_sync_status: SyncStatus,
+    ) -> tuple[EcrioAlertEnvelope | None, bool]:
+        thresholds = self._config.thresholds
+        shed_values = [
+            float(value)
+            for schedule in dispatch_plan.flexible_load_shed_kw.values()
+            for value in schedule
+        ]
+        max_shed = max(shed_values, default=0.0)
+        step0_shed = max(
+            (
+                float(schedule[0])
+                for schedule in dispatch_plan.flexible_load_shed_kw.values()
+                if schedule
+            ),
+            default=0.0,
+        )
+        curtail = float(dispatch_plan.expected_curtailment_kwh)
+        heavy_shed = max_shed > thresholds.ems_alert_shed_kw
+        heavy_curtail = curtail >= thresholds.ems_alert_curtailment_kwh
+        if not (heavy_shed or heavy_curtail):
+            return None, False
+        severity = SeverityLevel.WARNING if heavy_shed else SeverityLevel.INFO
+        bess_step0 = {
+            name: float(values[0]) for name, values in dispatch_plan.bess_setpoints_kw.items()
+            if values
+        }
+        bess_text = (
+            ", ".join(f"{name}={value:.1f} kW" for name, value in sorted(bess_step0.items()))
+            if bess_step0
+            else "none"
+        )
+        key_metrics = {
+            "max_flexible_load_shed_kw": f"{max_shed:.1f}",
+            "step0_flexible_load_shed_kw": f"{step0_shed:.1f}",
+            "expected_curtailment_kwh": f"{curtail:.2f}",
+            "expected_peak_reduction_pct": f"{dispatch_plan.expected_peak_reduction_pct:.2f}",
+            "bess_setpoints_step0_kw": bess_text,
+            "horizon_steps": str(dispatch_plan.horizon_steps),
+            "transformer_headroom_respected": str(
+                dispatch_plan.transformer_headroom_respected
+            ).lower(),
+        }
+        reason = (
+            f"flexible load shed up to {max_shed:.1f} kW exceeds "
+            f"{thresholds.ems_alert_shed_kw:.1f} kW threshold"
+            if heavy_shed
+            else f"expected PV curtailment {curtail:.1f} kWh reaches "
+            f"{thresholds.ems_alert_curtailment_kwh:.1f} kWh threshold"
+        )
+        return (
+            self._build_alert(
+                frame=frame,
+                source_module=SourceModule.RENEWABLE_EMS,
+                severity=severity,
+                asset_id="renewable_ems",
+                summary=(
+                    f"Module 3 EMS operational advisory: {reason}; peak reduction "
+                    f"{dispatch_plan.expected_peak_reduction_pct:.1f}%, BESS step-0 "
+                    f"setpoints: {bess_text}"
+                ),
+                headline=f"EMS advisory - {max_shed:.0f} kW shed, peak -"
+                f"{dispatch_plan.expected_peak_reduction_pct:.0f}%",
+                key_metrics=key_metrics,
+                root_cause_summary=(
+                    f"Renewable EMS plan for step {frame.sim_step}: {reason}; flexible "
+                    f"shed step0 {step0_shed:.1f} kW, expected curtailment {curtail:.1f} kWh, "
+                    f"expected peak reduction {dispatch_plan.expected_peak_reduction_pct:.1f}%."
+                ),
+                inspection_checklist=[
+                    "Confirm flexible load shed is bounded and within operator limits",
+                    f"Verify BESS step-0 setpoints: {bess_text}",
+                    "Monitor feeder transformer loading until the event clears",
+                ],
+                hud_banner="EMS load relief advisory",
+                glass_steps=[
+                    (f"EMS shed {max_shed:.0f} kW - verify load relief", "Bounded shed active"),
+                    (f"BESS step-0: {bess_text}", None),
+                    (
+                        f"Peak reduction {dispatch_plan.expected_peak_reduction_pct:.1f}%",
+                        None,
+                    ),
+                ],
+                initial_sync_status=initial_sync_status,
+            ),
+            True,
+        )
+
+    # --------------------------- module 5 - NTL ----------------------------- #
+    def _ntl_alert(
+        self,
+        frame: TelemetryFrame,
+        ntl_audit: NtlAuditEvent,
+        *,
+        initial_sync_status: SyncStatus,
+        violations: list[SafetyViolationRecord],
+    ) -> tuple[EcrioAlertEnvelope | None, bool]:
+        safety = self._config.safety
+        blocked = False
+        if safety.forbid_ntl_auto_disconnect:
+            if getattr(ntl_audit, "auto_disconnect", None) is not False:
+                violations.append(
+                    SafetyViolationRecord(
+                        source_module=SourceModule.ENERGY_LOSS,
+                        rule_name="ntl_auto_disconnect_forbidden",
+                        detail=(
+                            "NtlAuditEvent had auto_disconnect other than False; "
+                            "alert emission blocked"
+                        ),
+                        action_taken="BLOCKED",
+                    )
+                )
+                blocked = True
+            for account in ntl_audit.suspicious_accounts:
+                if getattr(account, "auto_disconnect", False) is True:
+                    violations.append(
+                        SafetyViolationRecord(
+                            source_module=SourceModule.ENERGY_LOSS,
+                            rule_name="ntl_account_auto_disconnect_forbidden",
+                            detail=(
+                                f"Suspicious account {account.meter_id} carried "
+                                "auto_disconnect=True; alert emission blocked"
+                            ),
+                            action_taken="BLOCKED",
+                        )
+                    )
+                    blocked = True
+        if blocked:
+            return None, False
+
+        suspected = [
+            account
+            for account in ntl_audit.suspicious_accounts
+            if account.classification is LossClassification.SUSPECTED_NTL
+        ]
+        if not suspected or len(suspected) < self._config.thresholds.ntl_min_suspicious_accounts:
+            return None, False
+        suspected_ids = [account.meter_id for account in suspected]
+        ids_text = ", ".join(suspected_ids)
+        audit_actions = "; ".join(
+            f"{account.meter_id}: {account.recommended_audit_action}"
+            for account in suspected
+        )
+        key_metrics = {
+            "energy_supplied_kwh": f"{ntl_audit.energy_supplied_kwh:.2f}",
+            "energy_metered_kwh": f"{ntl_audit.energy_metered_kwh:.2f}",
+            "technical_loss_kwh": f"{ntl_audit.technical_loss_kwh:.2f}",
+            "unexplained_residual_kwh": f"{ntl_audit.unexplained_residual_kwh:.2f}",
+            "unexplained_loss_pct": f"{ntl_audit.unexplained_loss_pct:.3f}",
+            "suspected_ntl_accounts": ids_text,
+            "suspected_ntl_count": str(len(suspected)),
+            "auto_disconnect": "false",
+            "field_verification_audit_only": "true",
+        }
+        return (
+            self._build_alert(
+                frame=frame,
+                source_module=SourceModule.ENERGY_LOSS,
+                severity=SeverityLevel.HIGH,
+                asset_id="feeder_meters",
+                summary=(
+                    f"Module 5 NTL audit: E_sup {ntl_audit.energy_supplied_kwh:.1f} kWh, "
+                    f"E_metered {ntl_audit.energy_metered_kwh:.1f} kWh, E_tech "
+                    f"{ntl_audit.technical_loss_kwh:.1f} kWh, residual "
+                    f"{ntl_audit.unexplained_residual_kwh:.1f} kWh "
+                    f"({ntl_audit.unexplained_loss_pct:.2f}%); suspected NTL accounts: "
+                    f"{ids_text}; auto_disconnect=False — field verification audit only"
+                ),
+                headline=f"NTL field audit - {len(suspected)} suspected account(s)",
+                key_metrics=key_metrics,
+                root_cause_summary=(
+                    f"Feeder energy balance shows {ntl_audit.unexplained_residual_kwh:.1f} kWh "
+                    f"unexplained ({ntl_audit.unexplained_loss_pct:.2f}% of supplied "
+                    f"{ntl_audit.energy_supplied_kwh:.1f} kWh). Suspected NTL accounts: "
+                    f"{ids_text}. auto_disconnect=False — dispatch field verification audit."
+                ),
+                inspection_checklist=[
+                    f"Field audit suspected meters: {audit_actions}",
+                    "Inspect meter seals, CT/VT wiring and bypass path at each account",
+                    "Keep auto_disconnect=False — no remote consumer disconnection",
+                ],
+                hud_banner="NTL field verification audit",
+                glass_steps=[
+                    (f"Field audit meters: {ids_text}", "Do not disconnect remotely"),
+                    ("Check meter seals, CT/VT wiring, bypass path", None),
+                    ("auto_disconnect=False — field audit only", None),
+                ],
+                initial_sync_status=initial_sync_status,
+            ),
+            True,
+        )
+
+    # ------------------------------ dedup gate ------------------------------ #
+    def _should_emit(
+        self,
+        feeder_id: str,
+        source_module: SourceModule,
+        asset_id: str,
+        sim_step: int,
+        severity: SeverityLevel,
+    ) -> bool:
+        key = (feeder_id, source_module, asset_id)
+        previous = self._dedup.get(key)
+        dedup = self._config.deduplication
+        if previous is None:
+            self._dedup[key] = (sim_step, severity)
+            return True
+        last_step, last_severity = previous
+        escalated = SEVERITY_RANK[severity] > SEVERITY_RANK[last_severity]
+        if escalated and dedup.escalate_immediately:
+            self._dedup[key] = (sim_step, severity)
+            return True
+        within_cooldown = 0 <= sim_step - last_step <= dedup.cooldown_steps
+        if not escalated and within_cooldown:
+            return False
+        self._dedup[key] = (sim_step, severity)
+        return True
+
+    # -------------------------------- public -------------------------------- #
+    def evaluate(
+        self,
+        frame: TelemetryFrame,
+        state_estimate: StateEstimateResult | None = None,
+        transformer_risks: Sequence[TransformerRiskEvent] = (),
+        flisr_plan: FlisrPlanEvent | None = None,
+        dispatch_plan: DispatchPlanEvent | None = None,
+        ntl_audit: NtlAuditEvent | None = None,
+        initial_sync_status: SyncStatus = SyncStatus.LOCAL_QUEUED,
+    ) -> FusedDecisionSnapshot:
+        """Fuse one step of module outputs into a deduplicated decision snapshot."""
+        weights = self._config.risk_weights
+        violations: list[SafetyViolationRecord] = []
+        conflicts: list[str] = []
+        candidates: list[EcrioAlertEnvelope] = []
+        score = 0.0
+        pending_approvals = 0
+        ems_permitted = True
+        highest_rank = SEVERITY_RANK[SeverityLevel.INFO]
+
+        # Module 2 - FLISR has highest priority and can suspend EMS arbitrage.
+        if flisr_plan is not None:
+            flisr_alerts, suspend_ems = self._evaluate_flisr(
+                frame, flisr_plan, initial_sync_status=initial_sync_status, violations=violations
+            )
+            candidates.extend(flisr_alerts)
+            if flisr_plan.fault_detected:
+                score += weights.flisr_fault_critical
+                highest_rank = max(highest_rank, SEVERITY_RANK[SeverityLevel.CRITICAL])
+                approval_flag = bool(
+                    flisr_plan.model_dump().get("requires_operator_approval", False)
+                )
+                if approval_flag:
+                    pending_approvals += 1
+                if suspend_ems:
+                    ems_permitted = False
+                    section = flisr_plan.suspected_section or "feeder"
+                    conflicts.append(
+                        f"Active fault detected on {section}: suspended Module 3 "
+                        "economic BESS arbitrage pending operator FLISR restoration"
+                    )
+
+        # Module 1 - transformer thermal intelligence.
+        transformer_weights: list[float] = []
+        for event in transformer_risks:
+            if event.risk_level is RiskLevel.NORMAL:
+                continue
+            alert = self._transformer_alert(
+                frame, event, initial_sync_status=initial_sync_status
+            )
+            candidates.append(alert)
+            highest_rank = max(highest_rank, SEVERITY_RANK[alert.severity])
+            if event.risk_level is RiskLevel.CRITICAL:
+                transformer_weights.append(weights.transformer_critical)
+            elif event.risk_level is RiskLevel.HIGH:
+                transformer_weights.append(weights.transformer_high)
+            elif event.risk_level is RiskLevel.ELEVATED:
+                transformer_weights.append(weights.transformer_elevated)
+        if transformer_weights:
+            score += max(transformer_weights)
+
+        # Module 4 - state estimation bad-data integrity.
+        if state_estimate is not None:
+            se_alert = self._state_estimation_alert(
+                frame, state_estimate, initial_sync_status=initial_sync_status
+            )
+            if se_alert is not None:
+                candidates.append(se_alert)
+                score += weights.state_estimation_bad_data
+                highest_rank = max(highest_rank, SEVERITY_RANK[se_alert.severity])
+
+        # Module 3 - renewable EMS advisory (suspended during active FLISR fault).
+        if ems_permitted and dispatch_plan is not None:
+            ems_alert, ems_triggered = self._ems_alert(
+                frame, dispatch_plan, initial_sync_status=initial_sync_status
+            )
+            if ems_alert is not None and ems_triggered:
+                candidates.append(ems_alert)
+                score += weights.ems_heavy_load_shed
+                highest_rank = max(highest_rank, SEVERITY_RANK[ems_alert.severity])
+
+        # Module 5 - NTL field verification audit.
+        if ntl_audit is not None:
+            ntl_alert, ntl_triggered = self._ntl_alert(
+                frame, ntl_audit, initial_sync_status=initial_sync_status, violations=violations
+            )
+            if ntl_alert is not None and ntl_triggered:
+                candidates.append(ntl_alert)
+                score += weights.ntl_feeder_alert
+                highest_rank = max(highest_rank, SEVERITY_RANK[ntl_alert.severity])
+
+        # Deterministic ordering: severity descending, module priority ascending.
+        candidates.sort(
+            key=lambda alert: (
+                -SEVERITY_RANK[alert.severity],
+                MODULE_PRIORITY.get(alert.source_module, 99),
+            )
+        )
+        emitted: list[EcrioAlertEnvelope] = []
+        suppressed = 0
+        for alert in candidates:
+            if self._should_emit(
+                alert.feeder_id,
+                alert.source_module,
+                alert.asset_id,
+                frame.sim_step,
+                alert.severity,
+            ):
+                emitted.append(alert)
+            else:
+                suppressed += 1
+
+        dominant: SourceModule | None = candidates[0].source_module if candidates else None
+        highest = SeverityLevel.INFO
+        for severity, rank in SEVERITY_RANK.items():
+            if rank == highest_rank:
+                highest = severity
+                break
+        return FusedDecisionSnapshot(
+            timestamp_utc=frame.timestamp_utc,
+            sim_step=frame.sim_step,
+            feeder_id=frame.feeder_id,
+            composite_risk_score=float(min(100.0, max(0.0, score))),
+            highest_severity=highest,
+            dominant_module=dominant,
+            alerts=tuple(emitted),
+            suppressed_duplicate_count=suppressed,
+            conflict_resolutions=tuple(conflicts),
+            safety_violations=tuple(violations),
+            safety_checks_passed=not violations,
+            ems_dispatch_permitted=ems_permitted,
+            operator_approvals_pending=pending_approvals,
+        )

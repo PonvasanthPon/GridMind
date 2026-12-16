@@ -1,0 +1,32 @@
+# Part C Stage 1 - Cross-module decision fusion engine and offline resilience defaults.
+
+deduplication:
+  cooldown_steps: 4                  # suppress identical (module, asset, severity) repeats for 4 steps
+  escalate_immediately: true         # always emit immediately if severity strictly increases
+
+risk_weights:
+  flisr_fault_critical: 45.0
+  transformer_critical: 35.0
+  transformer_high: 25.0
+  transformer_elevated: 12.0
+  state_estimation_bad_data: 10.0
+  ems_heavy_load_shed: 8.0
+  ntl_feeder_alert: 15.0
+
+thresholds:
+  ems_alert_shed_kw: 100.0           # emit advisory when EMS flexible load shed exceeds 100 kW
+  ems_alert_curtailment_kwh: 25.0    # emit advisory when EMS PV curtailment reaches 25 kWh
+  se_bad_data_alert_count: 1         # emit alert when Module 4 flags >= 1 bad-data measurement
+  ntl_min_suspicious_accounts: 1     # emit NTL audit alert when >= 1 SUSPECTED_NTL account
+
+safety:
+  require_flisr_operator_approval: true
+  require_flisr_radiality_verified: true
+  require_flisr_powerflow_verified: true
+  forbid_ntl_auto_disconnect: true
+  suspend_ems_on_active_fault: true
+
+offline_sync:
+  max_retry_attempts: 5
+  default_batch_size: 50
+  sqlite_busy_timeout_ms: 5000
