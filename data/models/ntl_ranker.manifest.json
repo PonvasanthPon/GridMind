@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0.0",
+  "plugin_id": "ntl_ranker",
+  "version": "1.0.0",
+  "module_owner": "energy_loss",
+  "description": "Consumer non-technical-loss theft classifier (8 scale-invariant load-profile anomaly features)",
+  "model_filename": "ntl_ranker.onnx",
+  "sha256": "5d95f242491d0dfff61aaf475c6661734c1bae1e77f0abd1289ebd016d668ffb",
+  "inputs": [
+    {
+      "name": "features",
+      "dtype": "float32",
+      "shape": [
+        null,
+        8
+      ],
+      "feature_names": [
+        "expected_ratio",
+        "min_window_ratio",
+        "max_step_drop",
+        "under_report_fraction",
+        "zero_read_fraction",
+        "feeder_corr",
+        "ratio_std",
+        "deficit_kwh_norm"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "label",
+      "dtype": "int64",
+      "shape": [
+        null
+      ],
+      "feature_names": null
+    },
+    {
+      "name": "probabilities",
+      "dtype": "float32",
+      "shape": [
+        null,
+        2
+      ],
+      "feature_names": null
+    }
+  ],
+  "created_utc": "2026-12-16T06:49:29.900109Z",
+  "metadata": {
+    "training_seed": 20260302,
+    "training_accounts": 1200,
+    "window_steps": 96,
+    "step_minutes": 15.0,
+    "holdout_precision": 1.0,
+    "holdout_recall": 1.0,
+    "holdout_f1": 1.0,
+    "holdout_roc_auc": 1.0,
+    "n_train": 900,
+    "n_test": 300,
+    "model": "StandardScaler+RandomForestClassifier(80, depth 8)"
+  }
+}

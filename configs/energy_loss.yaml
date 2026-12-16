@@ -1,0 +1,41 @@
+# Module 5 - Energy Loss Intelligence & NTL detection.
+#
+# window_steps: rolling/tumbling reconciliation window (96 x 15 min = 24 h)
+# min_window_steps: minimum frames buffered before an audit can be emitted
+
+seed: 20260302
+window_steps: 96
+step_minutes: 15
+min_window_steps: 24
+
+energy_balance:
+  ntl_alert_threshold_pct: 3.0        # feeder residual > 3 % of E_sup triggers investigation
+  technical_loss_fallback_pct: 3.5    # used ONLY when live OpenDSS loss telemetry is absent
+  meter_aggregation_tolerance_pct: 0.5
+
+feature_extraction:
+  baseline_prefix_steps: 16           # early window baseline when account base kW is unknown
+  zero_read_threshold_kwh: 0.005      # near-zero meter reading threshold
+  peer_min_group_size: 3
+  rolling_window: 4                   # steps in the min rolling ratio window
+  under_report_ratio: 0.85            # step ratio below this counts as under-reporting
+  min_expected_kwh: 1.0e-6
+
+ranker:
+  plugin_name: "ntl_ranker"
+  model_path: "data/models/ntl_ranker.onnx"
+  manifest_path: "data/models/ntl_ranker.manifest.json"
+  n_features: 8
+  training_accounts: 1200
+  test_fraction: 0.25
+  theft_probability_threshold: 0.55
+  drift_slope_max_drop_ratio: 0.08    # separates gradual <=5 % drift from sudden bypass
+  max_reported_accounts: 15
+
+classification:
+  # Physical safety-net rules applied after the ONNX theft probability.
+  drift_min_deficit_ratio: 0.008      # 0.8 % steady shortfall starts drift detection
+  drift_max_deficit_ratio: 0.10       # larger shortfalls are not calibration drift
+  hard_deficit_ratio: 0.12            # persistent deficit above 12 % is always NTL-suspect
+  glitch_zero_read_fraction: 0.03     # >= 3 % zero-read active steps -> telemetry glitch
+  glitch_ratio_std: 0.08
