@@ -318,6 +318,16 @@ class OfflineEdgeStore:
                 pending_queue_depth INTEGER NOT NULL,
                 reason TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS escalations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                escalation_id TEXT NOT NULL UNIQUE,
+                alert_id TEXT NOT NULL,
+                timestamp_utc TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_escalations_alert_id ON escalations(alert_id);
             """
         )
 
@@ -749,6 +759,61 @@ class OfflineEdgeStore:
             )
             for row in rows
         ]
+
+    # ----------------------- MCPTT escalation transcripts ------------------- #
+    def save_escalation(
+        self,
+        escalation_id: str,
+        alert_id: str,
+        timestamp_utc: datetime,
+        payload_json: str,
+    ) -> bool:
+        """Persist one MCPTT escalation transcript idempotently."""
+        self._require_open()
+        cursor = self._conn.execute(
+            """
+            INSERT OR IGNORE INTO escalations
+                (escalation_id, alert_id, timestamp_utc, payload_json, created_at_utc)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                escalation_id,
+                alert_id,
+                timestamp_utc.isoformat(),
+                payload_json,
+                utc_now().isoformat(),
+            ),
+        )
+        return bool(cursor.rowcount == 1)
+
+    def list_escalation_payloads(
+        self, alert_id: str | None = None, limit: int = 100
+    ) -> list[str]:
+        """Return persisted escalation transcript JSON payloads in FIFO order."""
+        self._require_open()
+        if limit <= 0:
+            return []
+        if alert_id is None:
+            rows = self._conn.execute(
+                "SELECT payload_json FROM escalations ORDER BY rowid ASC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT payload_json FROM escalations
+                WHERE alert_id = ?
+                ORDER BY rowid ASC
+                LIMIT ?
+                """,
+                (alert_id, int(limit)),
+            ).fetchall()
+        return [str(row["payload_json"]) for row in rows]
+
+    def escalation_count(self) -> int:
+        self._require_open()
+        row = self._conn.execute("SELECT COUNT(*) FROM escalations").fetchone()
+        return int(row[0]) if row is not None else 0
 
     def _require_open(self) -> None:
         if self._closed:

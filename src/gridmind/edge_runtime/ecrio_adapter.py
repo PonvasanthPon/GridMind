@@ -1,0 +1,1059 @@
+"""Part C Stage 2 - generic Ecrio-compatible API adapter service.
+
+HONESTY ATTRIBUTION: this module implements a **generic open-API compatibility
+adapter** modeled on Ecrio's publicly documented ``iota-e`` (edge AI edge model
+plug-ins), ``iota-dm`` (mobile AI SDK cards), ``iota-dg`` (smart-glasses HUD
+overlays) and 3GPP MCPTT / IMS / RCS escalation transcript patterns.
+``proprietary_sdk_used`` is strictly ``False``: no proprietary Ecrio SDK
+binaries or closed-source libraries are executed anywhere in GRIDMIND.
+
+:class:`EcrioAdapterService` wraps the local ONNX Runtime plugin host, the
+SQLite WAL edge store, the offline resilience manager and the unified 5-module
+:class:`~gridmind.edge_runtime.pipeline.GridMindEdgePipeline`.  Scenario runs
+are serialized with a thread lock because OpenDSS maintains a process-wide
+circuit singleton.
+"""
+
+import statistics
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Literal
+
+import numpy as np
+import yaml
+from pydantic import Field, field_validator
+
+from gridmind.edge_runtime.decision_engine import (
+    GRIDMIND_NAMESPACE_UUID,
+    DecisionEngineConfig,
+    DecisionFusionEngine,
+    load_decision_engine_config,
+)
+from gridmind.edge_runtime.offline_store import (
+    CloudSyncSink,
+    ConnectivityAuditEntry,
+    ConnectivityMode,
+    OfflineEdgeStore,
+    OfflineResilienceManager,
+    SimulatedCloudSink,
+    SyncDrainReport,
+)
+from gridmind.edge_runtime.onnx_plugin_host import (
+    ModelManifest,
+    OnnxPluginHost,
+    PluginNotFoundError,
+    PluginSchemaError,
+    TensorSpec,
+)
+from gridmind.edge_runtime.pipeline import EdgeStepOutput, GridMindEdgePipeline
+from gridmind.modules.energy_loss import NtlCoordinator, load_energy_loss_config
+from gridmind.modules.fault_flisr import FlisrCoordinator, load_flisr_config
+from gridmind.modules.renewable_ems import (
+    RenewableEmsCoordinator,
+    load_renewable_ems_config,
+)
+from gridmind.modules.state_estimation import (
+    ThreePhaseNetworkModel,
+    ThreePhaseWLSEstimator,
+    load_state_estimation_config,
+)
+from gridmind.modules.transformer_intel import (
+    TransformerIntelligenceMonitor,
+    load_transformer_intel_config,
+)
+from gridmind.schemas import (
+    EcrioAlertEnvelope,
+    GlassOverlayStep,
+    GridMindModel,
+    MobileAlertCard,
+    SeverityLevel,
+    SourceModule,
+    SyncStatus,
+    TelemetryFrame,
+    UtcDatetime,
+    utc_now,
+)
+from gridmind.simulation import load_c5791_config
+from gridmind.simulation.scenario_runner import ScenarioRunner, load_scenario_config
+from gridmind.telemetry import (
+    InMemoryTelemetryBroker,
+    TelemetryPublisher,
+    TelemetrySubscriber,
+)
+
+Array = np.ndarray[Any, Any]
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_LOCK_TYPE = Literal["MCPTT_PTT", "IMS_SIP", "RCS_FALLBACK"]
+_DELIVERY_STATUS = Literal["DELIVERED", "BUFFERED_OFFLINE"]
+_SAFETY_LOCK_FLISR = "OPERATOR APPROVAL REQUIRED \u2014 DO NOT AUTO-EXECUTE"
+_SAFETY_LOCK_NTL = "AUDIT ONLY \u2014 AUTO-DISCONNECT DISABLED"
+_SAFETY_LOCK_FIELD = "VERIFY FIELD CONDITIONS"
+_HONEST_DISCLAIMER = (
+    "Generic open-API compatibility adapter modeled on Ecrio documented "
+    "interfaces; no proprietary Ecrio SDK binaries are executed."
+)
+
+
+class AdapterStateError(ValueError):
+    """Invalid API / operator state transition (mapped to HTTP 400)."""
+
+
+class AdapterValidationError(ValueError):
+    """Invalid adapter request parameters (mapped to HTTP 400)."""
+
+
+# --------------------------------------------------------------------------- #
+# Configuration
+# --------------------------------------------------------------------------- #
+class DefaultPluginConfig(GridMindModel):
+    """One committed ONNX plug-in shipped with the edge gateway."""
+
+    name: str
+    model_path: str
+    manifest_path: str
+
+
+class McpttConfig(GridMindModel):
+    """MCPTT / IMS / RCS escalation routing defaults."""
+
+    control_room_talkgroup: str = "tg-control-room-primary"
+    field_crew_talkgroup: str = "tg-field-ops-dispatch"
+    simulated_delivery_latency_ms: float = Field(default=18.5, ge=0.0)
+    escalate_severities: tuple[SeverityLevel, ...] = (
+        SeverityLevel.CRITICAL,
+        SeverityLevel.HIGH,
+        SeverityLevel.WARNING,
+    )
+
+
+class ScenariosConfig(GridMindModel):
+    """Canonical scenario YAML paths exposed by the replay endpoint."""
+
+    scenario_a: str
+    scenario_b: str
+    scenario_c: str
+
+
+class EcrioAdapterConfig(GridMindModel):
+    """Top-level Stage 2 configuration (``configs/ecrio_adapter.yaml``)."""
+
+    gateway_id: str = "gridmind-edge-01"
+    site_name: str = "IEEE-Distribution-Substation-Sim"
+    adapter_version: str = "0.1.0"
+    compatibility_mode: Literal["GENERIC_OPEN_API_EMULATION"] = (
+        "GENERIC_OPEN_API_EMULATION"
+    )
+    proprietary_sdk_used: Literal[False] = False
+    default_db_path: str = "data/runtime/gridmind_edge.sqlite"
+    default_plugins: tuple[DefaultPluginConfig, ...] = Field(min_length=1)
+    mcptt: McpttConfig = Field(default_factory=McpttConfig)
+    scenarios: ScenariosConfig
+
+
+def load_ecrio_adapter_config(config_path: str | Path) -> EcrioAdapterConfig:
+    """Load and validate ``configs/ecrio_adapter.yaml``."""
+    path = Path(config_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Ecrio adapter configuration not found: {path}")
+    with path.open("r", encoding="utf-8") as handle:
+        raw = yaml.safe_load(handle)
+    if not isinstance(raw, dict):
+        raise ValueError(f"Ecrio adapter configuration must be a mapping: {path}")
+    return EcrioAdapterConfig.model_validate(raw)
+
+
+# --------------------------------------------------------------------------- #
+# Adapter data models (frozen Pydantic v2)
+# --------------------------------------------------------------------------- #
+class EcrioCompatibilityProfile(GridMindModel):
+    """Honest, machine-readable compatibility profile of this gateway."""
+
+    mode: Literal["GENERIC_OPEN_API_EMULATION"] = "GENERIC_OPEN_API_EMULATION"
+    proprietary_sdk_used: Literal[False] = False
+    mapped_interfaces: tuple[str, ...] = (
+        "iota-e-onnx-plugins",
+        "iota-dm-mobile-cards",
+        "iota-dg-glass-overlays",
+        "mcptt-escalation-transcripts",
+        "management-console-heartbeat",
+    )
+    disclaimer: str = _HONEST_DISCLAIMER
+
+
+class EdgeGatewayHeartbeat(GridMindModel):
+    """Management-console gateway health snapshot."""
+
+    gateway_id: str
+    site_name: str
+    adapter_version: str
+    status: Literal["HEALTHY", "DEGRADED"]
+    connectivity_mode: ConnectivityMode
+    loaded_plugins_count: int = Field(ge=0)
+    plugin_names: tuple[str, ...]
+    onnx_total_inferences: int = Field(ge=0)
+    onnx_total_errors: int = Field(ge=0)
+    pending_outbox_count: int = Field(ge=0)
+    dead_letter_count: int = Field(ge=0)
+    total_alerts: int = Field(ge=0)
+    total_escalations: int = Field(ge=0)
+    sqlite_journal_mode: str
+    uptime_seconds: float = Field(ge=0.0)
+    timestamp_utc: UtcDatetime
+    compatibility_profile: EcrioCompatibilityProfile
+
+
+class PluginTensorSpecView(GridMindModel):
+    """JSON-friendly view of one ONNX input/output tensor spec."""
+
+    name: str
+    dtype: str
+    shape: tuple[int | None, ...]
+    feature_names: tuple[str, ...] | None = None
+
+
+class PluginRegistryEntry(GridMindModel):
+    """iota-e plug-in registry entry with verified checksum and telemetry."""
+
+    plugin_name: str
+    model_version: str
+    sha256_checksum: str
+    checksum_verified: bool
+    execution_providers: tuple[str, ...]
+    inputs: tuple[PluginTensorSpecView, ...]
+    outputs: tuple[PluginTensorSpecView, ...]
+    inference_count: int = Field(ge=0)
+    error_count: int = Field(ge=0)
+    p50_latency_ms: float = Field(ge=0.0)
+    p95_latency_ms: float = Field(ge=0.0)
+    max_latency_ms: float = Field(ge=0.0)
+
+
+class PluginInferenceRequest(GridMindModel):
+    """Live ONNX inference request: tensor name -> 2D float batch."""
+
+    inputs: dict[str, list[list[float]]]
+
+    @field_validator("inputs")
+    @classmethod
+    def _check_inputs(cls, value: dict[str, list[list[float]]]) -> dict[str, list[list[float]]]:
+        if not value:
+            raise ValueError("inputs must contain at least one named tensor batch")
+        return value
+
+
+class PluginInferenceResponse(GridMindModel):
+    """Live ONNX inference response with measured runtime latency."""
+
+    plugin_name: str
+    model_version: str
+    checksum_verified: bool
+    latency_ms: float = Field(ge=0.0)
+    outputs: dict[str, list[list[float]]]
+    timestamp_utc: UtcDatetime
+
+
+class EcrioMobilePayload(GridMindModel):
+    """``iota-dm``-compatible mobile AI SDK view of an alert card."""
+
+    interface_profile: Literal["iota-dm-compatible"] = "iota-dm-compatible"
+    proprietary_sdk_used: Literal[False] = False
+    alert_id: str
+    timestamp_utc: UtcDatetime
+    source_module: SourceModule
+    severity: SeverityLevel
+    asset_id: str
+    sync_status: SyncStatus
+    summary: str
+    mobile_card: MobileAlertCard
+    mcptt_talkgroup: str
+    acknowledge_url: str
+    resolve_url: str
+
+
+class EcrioGlassPayload(GridMindModel):
+    """``iota-dg``-compatible smart-glasses HUD view of alert steps."""
+
+    interface_profile: Literal["iota-dg-compatible"] = "iota-dg-compatible"
+    proprietary_sdk_used: Literal[False] = False
+    alert_id: str
+    asset_id: str
+    severity: SeverityLevel
+    hud_banner: str = Field(max_length=80)
+    safety_lock_notice: str
+    glass_steps: tuple[GlassOverlayStep, ...]
+
+
+class McpttEscalationTranscript(GridMindModel):
+    """One structured MCPTT / IMS / RCS escalation or acknowledgment transcript."""
+
+    escalation_id: str
+    alert_id: str
+    timestamp_utc: UtcDatetime
+    talkgroup_id: str
+    channel_type: _LOCK_TYPE
+    severity: SeverityLevel
+    asset_id: str
+    sender_role: Literal["GRIDMIND_EDGE_AI", "CONTROL_ROOM", "FIELD_CREW"]
+    recipient_roles: tuple[str, ...]
+    message_text: str
+    requires_operator_approval: bool
+    auto_disconnect: Literal[False] = False
+    delivery_latency_ms: float = Field(ge=0.0)
+    delivery_status: _DELIVERY_STATUS
+
+
+class ConnectivityStatusResponse(GridMindModel):
+    """Gateway connectivity, outbox and transition-audit view."""
+
+    connectivity_mode: ConnectivityMode
+    pending_outbox_count: int = Field(ge=0)
+    synced_outbox_count: int = Field(ge=0)
+    dead_letter_count: int = Field(ge=0)
+    total_alerts: int = Field(ge=0)
+    sync_report: SyncDrainReport | None = None
+    audit_trail: tuple[ConnectivityAuditEntry, ...]
+
+
+class ScenarioRunRequest(GridMindModel):
+    """Replay one canonical scenario through the live edge pipeline."""
+
+    scenario_id: Literal["scenario_a", "scenario_b", "scenario_c"]
+    disconnect_step: int | None = Field(default=None, ge=0)
+    reconnect_step: int | None = Field(default=None, ge=0)
+    run_ntl_audit_at_end: bool = True
+
+
+class ScenarioExecutionSummary(GridMindModel):
+    """Aggregate result of one live scenario replay."""
+
+    scenario_id: str
+    feeder_id: str
+    steps_executed: int = Field(ge=0)
+    alerts_generated: int = Field(ge=0)
+    escalations_generated: int = Field(ge=0)
+    max_composite_risk_score: float = Field(ge=0.0, le=100.0)
+    disconnect_step: int | None = None
+    reconnect_step: int | None = None
+    offline_alerts_buffered: int = Field(ge=0)
+    reconnect_sync_report: SyncDrainReport | None = None
+    duplicate_deliveries: int = Field(ge=0)
+    final_connectivity_mode: ConnectivityMode
+    mean_step_latency_ms: float = Field(ge=0.0)
+
+
+# --------------------------------------------------------------------------- #
+# Builder helpers
+# --------------------------------------------------------------------------- #
+def _clip_text(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 1)].rstrip() + "\u2026"
+
+
+def _tensor_view(spec: TensorSpec) -> PluginTensorSpecView:
+    return PluginTensorSpecView(
+        name=spec.name,
+        dtype=str(spec.dtype),
+        shape=tuple(spec.shape),
+        feature_names=tuple(spec.feature_names) if spec.feature_names is not None else None,
+    )
+
+
+def _requires_operator_approval(alert: EcrioAlertEnvelope) -> bool:
+    if alert.source_module is SourceModule.FAULT_FLISR:
+        return True
+    parts = [
+        alert.summary,
+        alert.mobile_card.root_cause_summary,
+        alert.mobile_card.headline,
+        *alert.mobile_card.inspection_checklist,
+        *(step.short_instruction for step in alert.glass_steps.steps),
+    ]
+    return "OPERATOR APPROVAL REQUIRED" in " ".join(parts).upper()
+
+
+class EcrioAdapterService:
+    """Generic Ecrio-compatible adapter over the GRIDMIND edge runtime."""
+
+    def __init__(
+        self,
+        config: EcrioAdapterConfig | None = None,
+        *,
+        db_path: str | Path | None = None,
+        plugin_host: OnnxPluginHost | None = None,
+        cloud_sink: CloudSyncSink | None = None,
+        store: OfflineEdgeStore | None = None,
+        resilience: OfflineResilienceManager | None = None,
+        decision_config: DecisionEngineConfig | None = None,
+        project_root: Path | None = None,
+    ) -> None:
+        self._project_root = (
+            project_root if project_root is not None else _PROJECT_ROOT
+        ).resolve()
+        self._config = (
+            config
+            if config is not None
+            else load_ecrio_adapter_config(self._project_root / "configs" / "ecrio_adapter.yaml")
+        )
+        self._decision_config = (
+            decision_config
+            if decision_config is not None
+            else load_decision_engine_config(
+                self._project_root / "configs" / "decision_engine.yaml"
+            )
+        )
+        self._host = (
+            plugin_host
+            if plugin_host is not None
+            else OnnxPluginHost(require_checksum=True)
+        )
+        self._ensure_default_plugins()
+
+        if resilience is not None:
+            self._resilience = resilience
+            self._store = store if store is not None else resilience.store
+            self._cloud_sink: CloudSyncSink = (
+                cloud_sink if cloud_sink is not None else resilience.cloud_sink
+            )
+        else:
+            if store is not None:
+                self._store = store
+            else:
+                resolved_db = self._resolve_db_path(db_path)
+                self._store = OfflineEdgeStore(
+                    resolved_db,
+                    busy_timeout_ms=self._decision_config.offline_sync.sqlite_busy_timeout_ms,
+                )
+            self._cloud_sink = cloud_sink if cloud_sink is not None else SimulatedCloudSink()
+            self._resilience = OfflineResilienceManager(
+                self._store, self._cloud_sink, self._decision_config.offline_sync
+            )
+        self._started_monotonic = time.monotonic()
+        self._scenario_lock = threading.Lock()
+        self._closed = False
+
+    @classmethod
+    def from_config(
+        cls,
+        config_path: str | Path | None = None,
+        *,
+        db_path: str | Path | None = None,
+        plugin_host: OnnxPluginHost | None = None,
+        cloud_sink: CloudSyncSink | None = None,
+        decision_config: DecisionEngineConfig | None = None,
+        project_root: Path | None = None,
+    ) -> "EcrioAdapterService":
+        """Build an adapter service from a config YAML path."""
+        root = (project_root if project_root is not None else _PROJECT_ROOT).resolve()
+        path = (
+            Path(config_path)
+            if config_path is not None
+            else root / "configs" / "ecrio_adapter.yaml"
+        )
+        if not path.is_absolute():
+            path = root / path
+        config = load_ecrio_adapter_config(path)
+        return cls(
+            config,
+            db_path=db_path,
+            plugin_host=plugin_host,
+            cloud_sink=cloud_sink,
+            decision_config=decision_config,
+            project_root=root,
+        )
+
+    def _resolve_db_path(self, db_path: str | Path | None) -> Path:
+        raw = Path(db_path if db_path is not None else self._config.default_db_path)
+        return raw if raw.is_absolute() else self._project_root / raw
+
+    def _ensure_default_plugins(self) -> None:
+        existing = {manifest.plugin_id for manifest in self._host.list_plugins()}
+        for spec in self._config.default_plugins:
+            if spec.name in existing:
+                continue
+            manifest_path = self._project_root / spec.manifest_path
+            model_path = self._project_root / spec.model_path
+            if not model_path.is_file():
+                raise FileNotFoundError(f"ONNX model not found: {model_path}")
+            if not manifest_path.is_file():
+                raise FileNotFoundError(f"plugin manifest not found: {manifest_path}")
+            manifest = self._host.load_plugin(manifest_path)
+            if manifest.plugin_id != spec.name:
+                raise ValueError(
+                    f"manifest plugin_id '{manifest.plugin_id}' does not match "
+                    f"configured plugin '{spec.name}'"
+                )
+
+    # ------------------------------ properties ------------------------------ #
+    @property
+    def config(self) -> EcrioAdapterConfig:
+        return self._config
+
+    @property
+    def host(self) -> OnnxPluginHost:
+        return self._host
+
+    @property
+    def plugin_host(self) -> OnnxPluginHost:
+        return self._host
+
+    @property
+    def store(self) -> OfflineEdgeStore:
+        return self._store
+
+    @property
+    def resilience(self) -> OfflineResilienceManager:
+        return self._resilience
+
+    @property
+    def cloud_sink(self) -> CloudSyncSink:
+        return self._cloud_sink
+
+    @property
+    def project_root(self) -> Path:
+        return self._project_root
+
+    @property
+    def compatibility_profile(self) -> EcrioCompatibilityProfile:
+        return EcrioCompatibilityProfile()
+
+    # ------------------------------- heartbeat ------------------------------ #
+    def heartbeat(self) -> EdgeGatewayHeartbeat:
+        stats = self._store.get_store_stats()
+        manifests = self._host.list_plugins()
+        metrics = list(self._host.get_all_metrics().values())
+        total_inferences = sum(item.total_inferences for item in metrics)
+        total_errors = sum(item.error_count for item in metrics)
+        status: Literal["HEALTHY", "DEGRADED"] = (
+            "HEALTHY" if manifests and total_errors == 0 else "DEGRADED"
+        )
+        return EdgeGatewayHeartbeat(
+            gateway_id=self._config.gateway_id,
+            site_name=self._config.site_name,
+            adapter_version=self._config.adapter_version,
+            status=status,
+            connectivity_mode=self._resilience.mode,
+            loaded_plugins_count=len(manifests),
+            plugin_names=tuple(manifest.plugin_id for manifest in manifests),
+            onnx_total_inferences=total_inferences,
+            onnx_total_errors=total_errors,
+            pending_outbox_count=stats.pending_outbox,
+            dead_letter_count=stats.dead_letter_outbox,
+            total_alerts=stats.total_alerts,
+            total_escalations=self._store.escalation_count(),
+            sqlite_journal_mode=stats.journal_mode,
+            uptime_seconds=max(0.0, time.monotonic() - self._started_monotonic),
+            timestamp_utc=utc_now(),
+            compatibility_profile=self.compatibility_profile,
+        )
+
+    # ------------------------------- plugins -------------------------------- #
+    def _plugin_entry(self, manifest: ModelManifest) -> PluginRegistryEntry:
+        metrics = self._host.get_metrics(manifest.plugin_id)
+        return PluginRegistryEntry(
+            plugin_name=manifest.plugin_id,
+            model_version=manifest.version,
+            sha256_checksum=manifest.sha256 or "",
+            checksum_verified=manifest.sha256 is not None,
+            execution_providers=tuple(self._host.providers),
+            inputs=tuple(_tensor_view(spec) for spec in manifest.inputs),
+            outputs=tuple(_tensor_view(spec) for spec in manifest.outputs),
+            inference_count=metrics.total_inferences,
+            error_count=metrics.error_count,
+            p50_latency_ms=float(metrics.p50_latency_ms)
+            if metrics.p50_latency_ms is not None
+            else 0.0,
+            p95_latency_ms=float(metrics.p95_latency_ms)
+            if metrics.p95_latency_ms is not None
+            else 0.0,
+            max_latency_ms=float(metrics.max_latency_ms)
+            if metrics.max_latency_ms is not None
+            else 0.0,
+        )
+
+    def list_plugins(self) -> list[PluginRegistryEntry]:
+        return [self._plugin_entry(manifest) for manifest in self._host.list_plugins()]
+
+    def get_plugin(self, plugin_name: str) -> PluginRegistryEntry:
+        for manifest in self._host.list_plugins():
+            if manifest.plugin_id == plugin_name:
+                return self._plugin_entry(manifest)
+        raise PluginNotFoundError(f"ONNX plugin '{plugin_name}' is not loaded")
+
+    def run_plugin_inference(
+        self,
+        plugin_name: str,
+        inputs: dict[str, list[list[float]]] | PluginInferenceRequest,
+    ) -> PluginInferenceResponse:
+        """Run live ONNX inference through the verified plug-in host."""
+        if self._closed:
+            raise RuntimeError("EcrioAdapterService is closed")
+        raw_inputs = inputs.inputs if isinstance(inputs, PluginInferenceRequest) else inputs
+        if not raw_inputs:
+            raise PluginSchemaError("inputs must contain at least one named tensor batch")
+        arrays: dict[str, Array] = {}
+        for tensor_name, rows in raw_inputs.items():
+            try:
+                array = np.asarray(rows, dtype=np.float32)
+            except (TypeError, ValueError) as exc:
+                raise PluginSchemaError(
+                    f"input '{tensor_name}' must be a rectangular 2D float batch: {exc}"
+                ) from exc
+            if array.ndim != 2 or array.shape[0] <= 0:
+                raise PluginSchemaError(
+                    f"input '{tensor_name}' must be a non-empty 2D batch, got shape {array.shape}"
+                )
+            arrays[tensor_name] = array
+        result = self._host.infer(plugin_name, arrays)
+        manifest = next(
+            (item for item in self._host.list_plugins() if item.plugin_id == plugin_name),
+            None,
+        )
+        if manifest is None:
+            raise PluginNotFoundError(f"ONNX plugin '{plugin_name}' is not loaded")
+        outputs: dict[str, list[list[float]]] = {}
+        for output_name, raw_value in result.outputs.items():
+            arr = np.asarray(raw_value, dtype=np.float64)
+            if arr.ndim == 1:
+                rows64 = [[float(value)] for value in arr]
+            elif arr.ndim == 2:
+                rows64 = [[float(value) for value in row] for row in arr]
+            else:
+                reshaped = arr.reshape((arr.shape[0], -1))
+                rows64 = [[float(value) for value in row] for row in reshaped]
+            outputs[output_name] = rows64
+        return PluginInferenceResponse(
+            plugin_name=manifest.plugin_id,
+            model_version=manifest.version,
+            checksum_verified=manifest.sha256 is not None,
+            latency_ms=max(0.0, float(result.latency_ms)),
+            outputs=outputs,
+            timestamp_utc=utc_now(),
+        )
+
+    # ------------------------ mobile / glass payloads ----------------------- #
+    def _talkgroup_for_severity(self, severity: SeverityLevel) -> str:
+        if severity is SeverityLevel.CRITICAL:
+            return self._config.mcptt.control_room_talkgroup
+        return self._config.mcptt.field_crew_talkgroup
+
+    def _require_alert(self, alert_id: str) -> EcrioAlertEnvelope:
+        alert = self._store.get_alert(alert_id)
+        if alert is None:
+            raise KeyError(f"alert '{alert_id}' not found")
+        return alert
+
+    def _resolve_alert(self, alert_or_id: str | EcrioAlertEnvelope) -> EcrioAlertEnvelope:
+        if isinstance(alert_or_id, EcrioAlertEnvelope):
+            return alert_or_id
+        return self._require_alert(alert_or_id)
+
+    def build_mobile_payload(self, alert: EcrioAlertEnvelope) -> EcrioMobilePayload:
+        return EcrioMobilePayload(
+            alert_id=alert.alert_id,
+            timestamp_utc=alert.timestamp_utc,
+            source_module=alert.source_module,
+            severity=alert.severity,
+            asset_id=alert.asset_id,
+            sync_status=alert.sync_status,
+            summary=alert.summary,
+            mobile_card=alert.mobile_card,
+            mcptt_talkgroup=self._talkgroup_for_severity(alert.severity),
+            acknowledge_url=f"/api/v1/alerts/{alert.alert_id}/acknowledge",
+            resolve_url=f"/api/v1/alerts/{alert.alert_id}/resolve",
+        )
+
+    def mobile_payload(
+        self, alert_or_id: str | EcrioAlertEnvelope
+    ) -> EcrioMobilePayload:
+        return self.build_mobile_payload(self._resolve_alert(alert_or_id))
+
+    def build_glass_payload(self, alert: EcrioAlertEnvelope) -> EcrioGlassPayload:
+        if alert.source_module is SourceModule.FAULT_FLISR:
+            safety_lock = _SAFETY_LOCK_FLISR
+        elif alert.source_module is SourceModule.ENERGY_LOSS:
+            safety_lock = _SAFETY_LOCK_NTL
+        else:
+            safety_lock = _SAFETY_LOCK_FIELD
+        banner = alert.glass_steps.hud_banner or alert.mobile_card.headline
+        return EcrioGlassPayload(
+            alert_id=alert.alert_id,
+            asset_id=alert.asset_id,
+            severity=alert.severity,
+            hud_banner=_clip_text(banner, 80),
+            safety_lock_notice=safety_lock,
+            glass_steps=tuple(alert.glass_steps.steps),
+        )
+
+    def glass_payload(
+        self, alert_or_id: str | EcrioAlertEnvelope
+    ) -> EcrioGlassPayload:
+        return self.build_glass_payload(self._resolve_alert(alert_or_id))
+
+    # ----------------------------- alert queries ---------------------------- #
+    def get_alert(self, alert_id: str) -> EcrioAlertEnvelope | None:
+        return self._store.get_alert(alert_id)
+
+    def list_alerts(
+        self,
+        feeder_id: str | None = None,
+        sync_status: SyncStatus | None = None,
+        severity: SeverityLevel | None = None,
+        limit: int = 100,
+    ) -> list[EcrioAlertEnvelope]:
+        return self._store.list_alerts(
+            feeder_id=feeder_id,
+            sync_status=sync_status,
+            severity=severity,
+            limit=limit,
+        )
+
+    def acknowledge_alert(
+        self, alert_id: str, operator_id: str, notes: str = ""
+    ) -> EcrioAlertEnvelope:
+        current = self._require_alert(alert_id)
+        if current.sync_status is SyncStatus.RESOLVED:
+            raise AdapterStateError(
+                f"alert '{alert_id}' is already RESOLVED and cannot be acknowledged"
+            )
+        updated = self._store.acknowledge_alert(alert_id, operator_id, notes)
+        transcript = self._build_acknowledgment_transcript(updated, operator_id, notes)
+        self._persist_escalation(transcript)
+        return updated
+
+    def resolve_alert(
+        self, alert_id: str, operator_id: str, notes: str = ""
+    ) -> EcrioAlertEnvelope:
+        current = self._require_alert(alert_id)
+        if current.sync_status is SyncStatus.RESOLVED:
+            raise AdapterStateError(f"alert '{alert_id}' is already RESOLVED")
+        return self._store.resolve_alert(alert_id, operator_id, notes)
+
+    # --------------------------- MCPTT escalations -------------------------- #
+    def _delivery_status(self) -> _DELIVERY_STATUS:
+        if self._resilience.mode is ConnectivityMode.OFFLINE:
+            return "BUFFERED_OFFLINE"
+        return "DELIVERED"
+
+    def _escalation_id(
+        self,
+        alert_id: str,
+        sender_role: str,
+        channel_type: str,
+        message_text: str,
+    ) -> str:
+        key = f"mcptt|{alert_id}|{sender_role}|{channel_type}|{message_text}"
+        return str(uuid.uuid5(GRIDMIND_NAMESPACE_UUID, key))
+
+    def _route_for_severity(
+        self, severity: SeverityLevel
+    ) -> tuple[_LOCK_TYPE, str, tuple[str, ...]]:
+        if severity is SeverityLevel.CRITICAL:
+            return (
+                "MCPTT_PTT",
+                self._config.mcptt.control_room_talkgroup,
+                ("CONTROL_ROOM", "FIELD_CREW"),
+            )
+        if severity is SeverityLevel.HIGH:
+            return (
+                "IMS_SIP",
+                self._config.mcptt.field_crew_talkgroup,
+                ("CONTROL_ROOM", "FIELD_CREW"),
+            )
+        return (
+            "RCS_FALLBACK",
+            self._config.mcptt.field_crew_talkgroup,
+            ("FIELD_CREW",),
+        )
+
+    def _persist_escalation(self, transcript: McpttEscalationTranscript) -> bool:
+        return self._store.save_escalation(
+            transcript.escalation_id,
+            transcript.alert_id,
+            transcript.timestamp_utc,
+            transcript.model_dump_json(),
+        )
+
+    def escalate_alert(
+        self, alert: EcrioAlertEnvelope
+    ) -> McpttEscalationTranscript | None:
+        """Generate & persist an MCPTT escalation transcript for an alert."""
+        if alert.severity not in self._config.mcptt.escalate_severities:
+            return None
+        channel_type, talkgroup_id, recipient_roles = self._route_for_severity(
+            alert.severity
+        )
+        requires_approval = _requires_operator_approval(alert)
+        message_text = (
+            f"{alert.severity.value} {alert.source_module.value} alert on "
+            f"{alert.asset_id}: {alert.summary}"
+        )
+        transcript = McpttEscalationTranscript(
+            escalation_id=self._escalation_id(
+                alert.alert_id, "GRIDMIND_EDGE_AI", channel_type, message_text
+            ),
+            alert_id=alert.alert_id,
+            timestamp_utc=alert.timestamp_utc,
+            talkgroup_id=talkgroup_id,
+            channel_type=channel_type,
+            severity=alert.severity,
+            asset_id=alert.asset_id,
+            sender_role="GRIDMIND_EDGE_AI",
+            recipient_roles=recipient_roles,
+            message_text=message_text,
+            requires_operator_approval=requires_approval,
+            auto_disconnect=False,
+            delivery_latency_ms=self._config.mcptt.simulated_delivery_latency_ms,
+            delivery_status=self._delivery_status(),
+        )
+        self._persist_escalation(transcript)
+        return transcript
+
+    def _build_acknowledgment_transcript(
+        self, alert: EcrioAlertEnvelope, operator_id: str, notes: str
+    ) -> McpttEscalationTranscript:
+        channel_type: _LOCK_TYPE = "IMS_SIP"
+        talkgroup_id = self._config.mcptt.field_crew_talkgroup
+        detail = notes if notes else "acknowledged; field crew dispatched"
+        message_text = (
+            f"Control room ({operator_id}) acknowledged {alert.alert_id} on "
+            f"{alert.asset_id}: {detail}"
+        )
+        timestamp = alert.acknowledged_at_utc or utc_now()
+        return McpttEscalationTranscript(
+            escalation_id=self._escalation_id(
+                alert.alert_id, "CONTROL_ROOM", channel_type, message_text
+            ),
+            alert_id=alert.alert_id,
+            timestamp_utc=timestamp,
+            talkgroup_id=talkgroup_id,
+            channel_type=channel_type,
+            severity=alert.severity,
+            asset_id=alert.asset_id,
+            sender_role="CONTROL_ROOM",
+            recipient_roles=("FIELD_CREW",),
+            message_text=message_text,
+            requires_operator_approval=_requires_operator_approval(alert),
+            auto_disconnect=False,
+            delivery_latency_ms=self._config.mcptt.simulated_delivery_latency_ms,
+            delivery_status=self._delivery_status(),
+        )
+
+    def list_escalations(
+        self, alert_id: str | None = None, limit: int = 100
+    ) -> list[McpttEscalationTranscript]:
+        payloads = self._store.list_escalation_payloads(alert_id=alert_id, limit=limit)
+        return [
+            McpttEscalationTranscript.model_validate_json(payload) for payload in payloads
+        ]
+
+    # ---------------------------- connectivity ------------------------------ #
+    def get_connectivity_status(
+        self, sync_report: SyncDrainReport | None = None
+    ) -> ConnectivityStatusResponse:
+        stats = self._store.get_store_stats()
+        return ConnectivityStatusResponse(
+            connectivity_mode=self._resilience.mode,
+            pending_outbox_count=stats.pending_outbox,
+            synced_outbox_count=stats.synced_outbox,
+            dead_letter_count=stats.dead_letter_outbox,
+            total_alerts=stats.total_alerts,
+            sync_report=sync_report,
+            audit_trail=tuple(self._store.list_connectivity_audit()),
+        )
+
+    def set_connectivity(
+        self, mode: ConnectivityMode, reason: str = "operator_request"
+    ) -> ConnectivityStatusResponse:
+        if mode is ConnectivityMode.SYNCING:
+            raise AdapterStateError(
+                "SYNCING is an internal transient state and cannot be set manually"
+            )
+        if mode is ConnectivityMode.OFFLINE:
+            if isinstance(self._cloud_sink, SimulatedCloudSink):
+                self._cloud_sink.is_reachable = False
+            self._resilience.set_offline(reason)
+            return self.get_connectivity_status()
+        if isinstance(self._cloud_sink, SimulatedCloudSink):
+            self._cloud_sink.is_reachable = True
+        if self._resilience.mode is ConnectivityMode.OFFLINE:
+            report = self._resilience.reconnect_and_sync(reason)
+        else:
+            report = self._resilience.sync_pending()
+        return self.get_connectivity_status(sync_report=report)
+
+    def sync_pending(self) -> SyncDrainReport:
+        return self._resilience.sync_pending()
+
+    # ----------------------------- scenario run ----------------------------- #
+    def _scenario_path(self, scenario_id: str) -> Path:
+        mapping = {
+            "scenario_a": self._config.scenarios.scenario_a,
+            "scenario_b": self._config.scenarios.scenario_b,
+            "scenario_c": self._config.scenarios.scenario_c,
+        }
+        raw = mapping.get(scenario_id)
+        if raw is None:
+            raise AdapterValidationError(f"unknown scenario_id '{scenario_id}'")
+        path = Path(raw)
+        return path if path.is_absolute() else self._project_root / path
+
+    def _build_pipeline(self, runner: ScenarioRunner) -> GridMindEdgePipeline:
+        root = self._project_root
+        host = self._host
+        flisr_config_raw = load_flisr_config(root / "configs" / "flisr.yaml")
+        feeder_buses = {bus.lower() for bus in runner.engine.bus_names}
+        valid_ties = [
+            tie
+            for tie in flisr_config_raw.tie_switches
+            if tie.bus1.lower() in feeder_buses and tie.bus2.lower() in feeder_buses
+        ]
+        flisr_config = flisr_config_raw.model_copy(update={"tie_switches": valid_ties})
+        flisr = FlisrCoordinator(runner.engine, flisr_config)
+        est_config = load_state_estimation_config(root / "configs" / "state_estimation.yaml")
+        estimator = ThreePhaseWLSEstimator(
+            ThreePhaseNetworkModel(runner.engine, flisr.base_snapshot), est_config
+        )
+        thermal_config = load_c5791_config(root / "configs" / "transformer_c5791.yaml")
+        intel_config = load_transformer_intel_config(
+            root / "configs" / "transformer_intel.yaml"
+        )
+        monitor = TransformerIntelligenceMonitor(
+            host, thermal_config, intel_config, project_root=root
+        )
+        ems_config = load_renewable_ems_config(root / "configs" / "renewable_ems.yaml")
+        ems = RenewableEmsCoordinator.from_base_snapshot(
+            ems_config,
+            root / runner.config.feeder_config_path,
+            host,
+            flisr.base_snapshot,
+            project_root=root,
+        )
+        loss_config = load_energy_loss_config(root / "configs" / "energy_loss.yaml")
+        account_base_kw = {
+            name: float(kw)
+            for name, (_bus, kw) in runner.engine.get_load_kw_by_name().items()
+        }
+        ntl = NtlCoordinator(
+            loss_config, host, account_base_kw=account_base_kw, project_root=root
+        )
+        fusion = DecisionFusionEngine(self._decision_config)
+        return GridMindEdgePipeline(
+            runner=runner,
+            config=self._decision_config,
+            plugin_host=host,
+            estimator=estimator,
+            transformer_monitor=monitor,
+            flisr_coordinator=flisr,
+            ems_coordinator=ems,
+            ntl_coordinator=ntl,
+            fusion_engine=fusion,
+            store=self._store,
+            resilience=self._resilience,
+            ntl_window_steps=loss_config.window_steps,
+        )
+
+    def _duplicate_delivery_count(self) -> int:
+        return int(getattr(self._cloud_sink, "duplicate_delivery_count", 0))
+
+    def run_scenario(self, request: ScenarioRunRequest) -> ScenarioExecutionSummary:
+        """Replay a canonical scenario through the live 5-module pipeline."""
+        if (
+            request.disconnect_step is not None
+            and request.reconnect_step is not None
+            and request.reconnect_step <= request.disconnect_step
+        ):
+            raise AdapterValidationError(
+                f"reconnect_step ({request.reconnect_step}) must be greater than "
+                f"disconnect_step ({request.disconnect_step})"
+            )
+        scenario_path = self._scenario_path(request.scenario_id)
+        if not scenario_path.is_file():
+            raise AdapterValidationError(f"scenario configuration not found: {scenario_path}")
+        with self._scenario_lock:
+            return self._execute_scenario(request, scenario_path)
+
+    def _execute_scenario(
+        self, request: ScenarioRunRequest, scenario_path: Path
+    ) -> ScenarioExecutionSummary:
+        scenario_config = load_scenario_config(scenario_path)
+        broker = InMemoryTelemetryBroker()
+        broker.connect()
+        publisher = TelemetryPublisher(broker, topic_prefix="gridmind")
+        subscriber = TelemetrySubscriber(broker, topic_prefix="gridmind")
+        runner = ScenarioRunner(
+            scenario_config, project_root=self._project_root, publisher=publisher
+        )
+        pipeline = self._build_pipeline(runner)
+        outputs: list[EdgeStepOutput] = []
+        offline_alerts_buffered = 0
+        escalations_generated = 0
+        reconnect_report: SyncDrainReport | None = None
+        last_step = scenario_config.num_steps - 1
+
+        def on_frame(frame: TelemetryFrame) -> None:
+            nonlocal offline_alerts_buffered, escalations_generated, reconnect_report
+            if request.disconnect_step is not None and frame.sim_step == request.disconnect_step:
+                if isinstance(self._cloud_sink, SimulatedCloudSink):
+                    self._cloud_sink.is_reachable = False
+                self._resilience.set_offline("scenario_disconnect")
+            if request.reconnect_step is not None and frame.sim_step == request.reconnect_step:
+                if isinstance(self._cloud_sink, SimulatedCloudSink):
+                    self._cloud_sink.is_reachable = True
+                if self._resilience.mode is ConnectivityMode.OFFLINE:
+                    reconnect_report = self._resilience.reconnect_and_sync(
+                        "scenario_reconnect"
+                    )
+                else:
+                    reconnect_report = self._resilience.sync_pending()
+            output = pipeline.process_frame(
+                frame,
+                run_ntl_audit=(
+                    request.run_ntl_audit_at_end and frame.sim_step == last_step
+                ),
+            )
+            outputs.append(output)
+            if self._resilience.mode is ConnectivityMode.OFFLINE:
+                offline_alerts_buffered += len(output.decision.alerts)
+            for alert in output.decision.alerts:
+                transcript = self.escalate_alert(alert)
+                if transcript is not None:
+                    escalations_generated += 1
+
+        subscriber.subscribe(on_frame)
+        runner.run()
+        if not outputs:
+            raise AdapterValidationError("scenario produced no telemetry frames")
+        total_alerts = sum(len(output.decision.alerts) for output in outputs)
+        max_risk = max(output.decision.composite_risk_score for output in outputs)
+        latencies = [output.pipeline_latency_ms for output in outputs]
+        return ScenarioExecutionSummary(
+            scenario_id=request.scenario_id,
+            feeder_id=outputs[0].frame.feeder_id,
+            steps_executed=len(outputs),
+            alerts_generated=total_alerts,
+            escalations_generated=escalations_generated,
+            max_composite_risk_score=float(max_risk),
+            disconnect_step=request.disconnect_step,
+            reconnect_step=request.reconnect_step,
+            offline_alerts_buffered=offline_alerts_buffered,
+            reconnect_sync_report=reconnect_report,
+            duplicate_deliveries=self._duplicate_delivery_count(),
+            final_connectivity_mode=self._resilience.mode,
+            mean_step_latency_ms=float(statistics.mean(latencies)),
+        )
+
+    # ------------------------------- lifecycle ------------------------------ #
+    def close(self) -> None:
+        if not self._closed:
+            self._store.close()
+            self._closed = True
+
+    def __enter__(self) -> "EcrioAdapterService":
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        del exc_type, exc, tb
+        self.close()

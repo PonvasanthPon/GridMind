@@ -1,0 +1,37 @@
+# Part C Stage 2 - Generic Ecrio iota-e / iota-dm / iota-dg / MCPTT compatibility adapter.
+#
+# HONESTY: GRIDMIND exposes a generic open-API compatibility adapter modeled on
+# Ecrio's publicly documented interfaces. No proprietary Ecrio SDK binaries or
+# closed-source libraries are executed (proprietary_sdk_used: false).
+
+gateway_id: "gridmind-edge-01"
+site_name: "IEEE-Distribution-Substation-Sim"
+adapter_version: "0.1.0"
+compatibility_mode: "GENERIC_OPEN_API_EMULATION"
+proprietary_sdk_used: false
+
+default_db_path: "data/runtime/gridmind_edge.sqlite"
+default_plugins:
+  - name: "transformer_risk"
+    model_path: "data/models/transformer_risk.onnx"
+    manifest_path: "data/models/transformer_risk.manifest.json"
+  - name: "pv_load_forecast"
+    model_path: "data/models/pv_load_forecast.onnx"
+    manifest_path: "data/models/pv_load_forecast.manifest.json"
+  - name: "ntl_ranker"
+    model_path: "data/models/ntl_ranker.onnx"
+    manifest_path: "data/models/ntl_ranker.manifest.json"
+
+mcptt:
+  control_room_talkgroup: "tg-control-room-primary"
+  field_crew_talkgroup: "tg-field-ops-dispatch"
+  simulated_delivery_latency_ms: 18.5
+  escalate_severities:
+    - "CRITICAL"
+    - "HIGH"
+    - "WARNING"
+
+scenarios:
+  scenario_a: "configs/scenarios/scenario_a_overload.yaml"
+  scenario_b: "configs/scenarios/scenario_b_flisr.yaml"
+  scenario_c: "configs/scenarios/scenario_c_solar_ntl.yaml"
