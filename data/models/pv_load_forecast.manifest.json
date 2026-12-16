@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0.0",
+  "plugin_id": "pv_load_forecast",
+  "version": "1.0.0",
+  "module_owner": "renewable_ems",
+  "description": "4-hour PV generation and feeder load forecaster (polynomial ridge regression, 12 features -> 32 targets)",
+  "model_filename": "pv_load_forecast.onnx",
+  "sha256": "644cd55d4794e8cdbec38701468cde11d7ac51c172033df05f3ca5a76709b9ed",
+  "inputs": [
+    {
+      "name": "features",
+      "dtype": "float32",
+      "shape": [
+        null,
+        12
+      ],
+      "feature_names": [
+        "sin_tod",
+        "cos_tod",
+        "pv_lag_0",
+        "pv_lag_1",
+        "pv_lag_2",
+        "pv_lag_4",
+        "load_lag_0",
+        "load_lag_1",
+        "load_lag_2",
+        "load_lag_4",
+        "ambient_temp_norm",
+        "clear_sky_proxy"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "variable",
+      "dtype": "float32",
+      "shape": [
+        null,
+        32
+      ],
+      "feature_names": null
+    }
+  ],
+  "created_utc": "2026-12-16T06:34:26.400270Z",
+  "metadata": {
+    "training_seed": 20260301,
+    "training_days": 90,
+    "step_minutes": 15.0,
+    "horizon_steps": 16,
+    "pv_mae_norm": 0.011667169560840367,
+    "pv_rmse_norm": 0.016580563304583348,
+    "load_mae_norm": 0.02322173126154253,
+    "load_rmse_norm": 0.030946931202739617,
+    "n_train": 6896,
+    "n_test": 1724,
+    "model": "PolynomialFeatures(2)+StandardScaler+Ridge(alpha=1.0)"
+  }
+}

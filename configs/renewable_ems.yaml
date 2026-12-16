@@ -1,0 +1,62 @@
+# Module 3 - Renewable Energy & Microgrid EMS (ONNX forecaster + HiGHS MILP optimizer).
+#
+# step_minutes: simulation/control step (15 min = 0.25 h)
+# horizon_steps: 4-hour rolling horizon (16 x 15 min)
+
+seed: 20260301
+step_minutes: 15
+horizon_steps: 16
+
+forecaster:
+  plugin_name: pv_load_forecast
+  model_path: data/models/pv_load_forecast.onnx
+  manifest_path: data/models/pv_load_forecast.manifest.json
+  training_days: 90
+  test_fraction: 0.20
+  n_features: 12
+  history_lags: [0, 1, 2, 4]
+
+bess:
+  soc_min_pct: 15.0
+  soc_max_pct: 90.0
+  charge_efficiency: 0.94
+  discharge_efficiency: 0.94
+  default_initial_soc_pct: 50.0
+  degradation_cost_per_kwh: 0.02
+
+tariff:
+  # Time-of-use energy price in $/kWh by hour-of-day (UTC)
+  off_peak_price: 0.08
+  mid_peak_price: 0.14
+  on_peak_price: 0.28
+  on_peak_hours: [16, 17, 18, 19, 20, 21]
+  off_peak_hours: [0, 1, 2, 3, 4, 5, 22, 23]
+  export_penalty_per_kwh: 0.03
+  peak_demand_charge_per_kw: 0.45
+
+penalties:
+  pv_curtailment_per_kwh: 0.25
+  flexible_load_shed_per_kwh: 0.40
+  transformer_overload_per_kwh: 5.00
+  voltage_high_export_penalty_per_kwh: 0.60
+  voltage_low_import_penalty_per_kwh: 0.35
+
+constraints:
+  max_flexible_load_shed_fraction: 0.15
+  assumed_power_factor: 0.95
+  voltage_high_margin_pu: 1.035
+  voltage_low_margin_pu: 0.960
+  max_reverse_export_kw_normal: 500.0
+  max_reverse_export_kw_high_voltage: 50.0
+  solver_time_limit_s: 2.0
+
+  # Module 1 thermal headroom coupling
+  risk_gamma_elevated: 0.90
+  risk_gamma_high: 0.80
+  risk_gamma_critical: 0.70
+  zero_headroom_load_cap_fraction: 0.85
+
+  # Horizon window affected by voltage-margin pricing / export tightening
+  near_term_steps: 4
+  flexible_load_id: feeder_flexible_load
+  peak_tolerance_kw: 0.0001
