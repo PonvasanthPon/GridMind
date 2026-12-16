@@ -1,0 +1,32 @@
+# GRIDMIND Part D Stage 1 - reproducible Baseline vs. GRIDMIND benchmark configuration.
+
+seed: 20260401
+output_dir: "reports"
+
+state_estimation:
+  observability_fraction: 0.30
+  voltage_noise_std_pu: 0.01
+  bias_injection_pu: 0.10
+  ieee13_bias_bus: "632"
+  ieee123_bias_bus: "106"
+
+scenario_a:
+  config_path: "configs/scenarios/scenario_a_overload.yaml"
+  baseline_alarm_hotspot_c: 120.0
+  wan_disconnect_step: 40
+  wan_reconnect_step: 80
+
+scenario_b:
+  config_path: "configs/scenarios/scenario_b_flisr.yaml"
+
+scenario_c:
+  config_path: "configs/scenarios/scenario_c_solar_ntl.yaml"
+
+baseline_bess:
+  # Fair conventional fixed time-of-use schedule (no M1 headroom / M4 voltage coupling)
+  charge_hours: [1, 2, 3, 4]
+  discharge_hours: [18, 19, 20]
+  charge_fraction_of_rated: 0.35
+  discharge_fraction_of_rated: 0.35
+  soc_min_pct: 15.0
+  soc_max_pct: 90.0
