@@ -9,6 +9,12 @@ from gridmind.modules.renewable_ems.config import (
     TariffConfig,
     load_renewable_ems_config,
 )
+from gridmind.modules.renewable_ems.coordinator import (
+    ClosedLoopSummary,
+    EmsStepDiagnostics,
+    RenewableEmsCoordinator,
+    simulate_7day_closed_loop,
+)
 from gridmind.modules.renewable_ems.forecaster import (
     CANONICAL_LAGS,
     FEATURE_NAMES,
@@ -24,12 +30,28 @@ from gridmind.modules.renewable_ems.forecaster import (
     generate_training_profiles,
     train_and_export_forecaster,
 )
+from gridmind.modules.renewable_ems.optimizer import (
+    BessUnitSpec,
+    EmsOptimizationError,
+    EmsOptimizationInput,
+    EmsOptimizationSolution,
+    RollingHorizonOptimizer,
+    TransformerThermalLimit,
+    thermal_import_limit_kw,
+    voltage_regime_for,
+)
 
 __all__ = [
     "CANONICAL_LAGS",
     "FEATURE_NAMES",
     "BessConfig",
+    "BessUnitSpec",
+    "ClosedLoopSummary",
     "ConstraintsConfig",
+    "EmsOptimizationError",
+    "EmsOptimizationInput",
+    "EmsOptimizationSolution",
+    "EmsStepDiagnostics",
     "ForecastHorizonResult",
     "ForecasterConfig",
     "ForecasterDataset",
@@ -37,13 +59,19 @@ __all__ = [
     "PenaltyConfig",
     "PvLoadForecaster",
     "RenewableEmsConfig",
+    "RenewableEmsCoordinator",
+    "RollingHorizonOptimizer",
     "TariffConfig",
     "TrainingProfiles",
+    "TransformerThermalLimit",
     "build_forecaster_pipeline",
     "build_training_dataset",
     "clear_sky_at_step",
     "feature_names_for_lags",
     "generate_training_profiles",
     "load_renewable_ems_config",
+    "simulate_7day_closed_loop",
+    "thermal_import_limit_kw",
     "train_and_export_forecaster",
+    "voltage_regime_for",
 ]
