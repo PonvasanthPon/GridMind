@@ -1,0 +1,344 @@
+"""Part C Stage 2 - FastAPI Edge AI Gateway for the Ecrio-compatible adapter.
+
+Exposes the generic Ecrio-compatible adapter (``iota-e`` ONNX plugins,
+``iota-dm`` mobile cards, ``iota-dg`` glass overlays, MCPTT/IMS/RCS escalation
+transcripts and SQLite WAL offline sync) over a versioned REST API with
+OpenAPI 3.1 documentation at ``/docs`` and ``/openapi.json``.
+
+HONESTY ATTRIBUTION: this gateway is a generic open-API compatibility adapter
+modeled on Ecrio's publicly documented interfaces; ``proprietary_sdk_used`` is
+strictly ``False`` and no proprietary Ecrio SDK binaries are executed.
+
+Importing this module has ZERO filesystem side effects; use :func:`create_app`
+(or :func:`get_app`) so SQLite databases are only created inside the app
+lifespan / first request.
+"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import Field
+
+from gridmind.edge_runtime.ecrio_adapter import (
+    AdapterStateError,
+    AdapterValidationError,
+    ConnectivityStatusResponse,
+    EcrioAdapterService,
+    EcrioGlassPayload,
+    EcrioMobilePayload,
+    EdgeGatewayHeartbeat,
+    McpttEscalationTranscript,
+    PluginInferenceRequest,
+    PluginInferenceResponse,
+    PluginRegistryEntry,
+    ScenarioExecutionSummary,
+    ScenarioRunRequest,
+)
+from gridmind.edge_runtime.offline_store import ConnectivityMode, SyncDrainReport
+from gridmind.edge_runtime.onnx_plugin_host import (
+    PluginLoadError,
+    PluginNotFoundError,
+    PluginSchemaError,
+)
+from gridmind.schemas import EcrioAlertEnvelope, GridMindModel, SeverityLevel, SyncStatus
+
+_TITLE = "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)"
+_VERSION = "0.1.0"
+_DESCRIPTION = (
+    "GRIDMIND Edge AI Gateway - a generic, open-API compatibility adapter modeled on "
+    "Ecrio's publicly documented iota-e (ONNX edge model plug-ins), iota-dm (mobile AI "
+    "cards), iota-dg (smart-glasses HUD overlays) and 3GPP MCPTT / IMS / RCS escalation "
+    "integration patterns. proprietary_sdk_used is False: no proprietary Ecrio SDK "
+    "binaries or closed-source libraries are executed. The gateway unifies all five "
+    "coupled distribution-grid modules: Module 1 transformer intelligence, Module 2 "
+    "fault detection / FLISR, Module 3 renewable EMS forecasting and MILP optimization, "
+    "Module 4 three-phase WLS state estimation, and Module 5 energy-loss / NTL "
+    "detection. ONNX Runtime plug-ins are loaded through the SHA-256 verified "
+    "OnnxPluginHost lifecycle with latency telemetry, while alerts and fused decisions "
+    "are durably persisted through a SQLite WAL store-and-forward offline resilience "
+    "outbox with human-in-the-loop safety guardrails."
+)
+
+
+class AlertActionRequest(GridMindModel):
+    """Operator acknowledgment / resolution request body."""
+
+    operator_id: str = Field(min_length=1)
+    notes: str = ""
+
+
+class ConnectivityToggleRequest(GridMindModel):
+    """Manual gateway connectivity mode request body."""
+
+    mode: ConnectivityMode
+    reason: str = "operator_request"
+
+
+class ErrorDetailResponse(GridMindModel):
+    """Uniform JSON error payload."""
+
+    detail: str
+
+
+class _AdapterHolder:
+    def __init__(self, adapter: EcrioAdapterService | None, *, owns: bool) -> None:
+        self.adapter = adapter
+        self.owns = owns
+
+
+def create_app(
+    adapter: EcrioAdapterService | None = None,
+    *,
+    db_path: Path | str | None = None,
+    owns_adapter: bool = False,
+) -> FastAPI:
+    """Create the FastAPI Edge AI Gateway application.
+
+    ``adapter`` may be injected by tests; caller-owned adapters are not closed
+    on shutdown unless ``owns_adapter=True``.  When omitted, a fresh
+    :class:`EcrioAdapterService` is created inside the lifespan (or lazily on
+    the first request) using ``db_path``.
+    """
+    holder = _AdapterHolder(adapter, owns=(adapter is None or owns_adapter))
+
+    def ensure_adapter() -> EcrioAdapterService:
+        if holder.adapter is None:
+            holder.adapter = EcrioAdapterService.from_config(db_path=db_path)
+            holder.owns = True
+        return holder.adapter
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        ensure_adapter()
+        try:
+            yield
+        finally:
+            if holder.owns and holder.adapter is not None:
+                holder.adapter.close()
+                holder.adapter = None
+
+    app = FastAPI(
+        title=_TITLE,
+        version=_VERSION,
+        description=_DESCRIPTION,
+        lifespan=lifespan,
+        openapi_tags=[
+            {
+                "name": "Health & Management",
+                "description": "Gateway heartbeat and runtime health.",
+            },
+            {
+                "name": "ONNX Plugins (iota-e)",
+                "description": "Verified ONNX registry and live inference.",
+            },
+            {
+                "name": "Alerts & Field Workflows",
+                "description": "Ecrio alert cards, glass overlays and operator actions.",
+            },
+            {
+                "name": "Connectivity & Offline Sync",
+                "description": "Online/offline controls and FIFO outbox drain.",
+            },
+            {
+                "name": "MCPTT Escalations",
+                "description": "MCPTT / IMS / RCS escalation transcripts.",
+            },
+            {
+                "name": "Scenario Replay",
+                "description": "Live 5-module scenario replay through the edge pipeline.",
+            },
+        ],
+    )
+
+    @app.exception_handler(PluginNotFoundError)
+    async def _plugin_not_found(_request: Request, exc: PluginNotFoundError) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(PluginSchemaError)
+    async def _plugin_schema(_request: Request, exc: PluginSchemaError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+    @app.exception_handler(PluginLoadError)
+    async def _plugin_load(_request: Request, exc: PluginLoadError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+    @app.exception_handler(KeyError)
+    async def _key_not_found(_request: Request, exc: KeyError) -> JSONResponse:
+        detail = str(exc.args[0]) if exc.args else str(exc)
+        return JSONResponse(status_code=404, content={"detail": detail})
+
+    @app.exception_handler(AdapterStateError)
+    async def _state_error(_request: Request, exc: AdapterStateError) -> JSONResponse:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(AdapterValidationError)
+    async def _validation_error(
+        _request: Request, exc: AdapterValidationError
+    ) -> JSONResponse:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(RequestValidationError)
+    async def _request_validation(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+    @app.get("/health", response_model=EdgeGatewayHeartbeat, tags=["Health & Management"])
+    def health() -> EdgeGatewayHeartbeat:
+        return ensure_adapter().heartbeat()
+
+    @app.get(
+        "/api/v1/plugins",
+        response_model=list[PluginRegistryEntry],
+        tags=["ONNX Plugins (iota-e)"],
+    )
+    def list_plugins() -> list[PluginRegistryEntry]:
+        return ensure_adapter().list_plugins()
+
+    @app.get(
+        "/api/v1/plugins/{plugin_name}",
+        response_model=PluginRegistryEntry,
+        tags=["ONNX Plugins (iota-e)"],
+        responses={404: {"model": ErrorDetailResponse}},
+    )
+    def get_plugin(plugin_name: str) -> PluginRegistryEntry:
+        return ensure_adapter().get_plugin(plugin_name)
+
+    @app.post(
+        "/api/v1/infer/{plugin_name}",
+        response_model=PluginInferenceResponse,
+        tags=["ONNX Plugins (iota-e)"],
+        responses={404: {"model": ErrorDetailResponse}, 422: {"model": ErrorDetailResponse}},
+    )
+    def infer(plugin_name: str, request: PluginInferenceRequest) -> PluginInferenceResponse:
+        return ensure_adapter().run_plugin_inference(plugin_name, request.inputs)
+
+    @app.get(
+        "/api/v1/alerts",
+        response_model=list[EcrioAlertEnvelope],
+        tags=["Alerts & Field Workflows"],
+    )
+    def list_alerts(
+        feeder_id: str | None = None,
+        sync_status: SyncStatus | None = None,
+        severity: SeverityLevel | None = None,
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> list[EcrioAlertEnvelope]:
+        return ensure_adapter().list_alerts(
+            feeder_id=feeder_id,
+            sync_status=sync_status,
+            severity=severity,
+            limit=limit,
+        )
+
+    @app.get(
+        "/api/v1/alerts/{alert_id}",
+        response_model=EcrioAlertEnvelope,
+        tags=["Alerts & Field Workflows"],
+        responses={404: {"model": ErrorDetailResponse}},
+    )
+    def get_alert(alert_id: str) -> EcrioAlertEnvelope:
+        alert = ensure_adapter().get_alert(alert_id)
+        if alert is None:
+            raise KeyError(f"alert '{alert_id}' not found")
+        return alert
+
+    @app.get(
+        "/api/v1/alerts/{alert_id}/mobile-card",
+        response_model=EcrioMobilePayload,
+        tags=["Alerts & Field Workflows"],
+        responses={404: {"model": ErrorDetailResponse}},
+    )
+    def get_mobile_card(alert_id: str) -> EcrioMobilePayload:
+        return ensure_adapter().mobile_payload(alert_id)
+
+    @app.get(
+        "/api/v1/alerts/{alert_id}/glass-overlay",
+        response_model=EcrioGlassPayload,
+        tags=["Alerts & Field Workflows"],
+        responses={404: {"model": ErrorDetailResponse}},
+    )
+    def get_glass_overlay(alert_id: str) -> EcrioGlassPayload:
+        return ensure_adapter().glass_payload(alert_id)
+
+    @app.post(
+        "/api/v1/alerts/{alert_id}/acknowledge",
+        response_model=EcrioAlertEnvelope,
+        tags=["Alerts & Field Workflows"],
+        responses={400: {"model": ErrorDetailResponse}, 404: {"model": ErrorDetailResponse}},
+    )
+    def acknowledge_alert(
+        alert_id: str, request: AlertActionRequest
+    ) -> EcrioAlertEnvelope:
+        return ensure_adapter().acknowledge_alert(
+            alert_id, request.operator_id, request.notes
+        )
+
+    @app.post(
+        "/api/v1/alerts/{alert_id}/resolve",
+        response_model=EcrioAlertEnvelope,
+        tags=["Alerts & Field Workflows"],
+        responses={400: {"model": ErrorDetailResponse}, 404: {"model": ErrorDetailResponse}},
+    )
+    def resolve_alert(alert_id: str, request: AlertActionRequest) -> EcrioAlertEnvelope:
+        return ensure_adapter().resolve_alert(
+            alert_id, request.operator_id, request.notes
+        )
+
+    @app.get(
+        "/api/v1/connectivity",
+        response_model=ConnectivityStatusResponse,
+        tags=["Connectivity & Offline Sync"],
+    )
+    def get_connectivity() -> ConnectivityStatusResponse:
+        return ensure_adapter().get_connectivity_status()
+
+    @app.post(
+        "/api/v1/connectivity",
+        response_model=ConnectivityStatusResponse,
+        tags=["Connectivity & Offline Sync"],
+        responses={400: {"model": ErrorDetailResponse}},
+    )
+    def set_connectivity(
+        request: ConnectivityToggleRequest,
+    ) -> ConnectivityStatusResponse:
+        return ensure_adapter().set_connectivity(request.mode, request.reason)
+
+    @app.post(
+        "/api/v1/connectivity/sync",
+        response_model=SyncDrainReport,
+        tags=["Connectivity & Offline Sync"],
+    )
+    def sync_pending() -> SyncDrainReport:
+        return ensure_adapter().sync_pending()
+
+    @app.get(
+        "/api/v1/escalations",
+        response_model=list[McpttEscalationTranscript],
+        tags=["MCPTT Escalations"],
+    )
+    def list_escalations(
+        alert_id: str | None = None,
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> list[McpttEscalationTranscript]:
+        return ensure_adapter().list_escalations(alert_id=alert_id, limit=limit)
+
+    @app.post(
+        "/api/v1/scenarios/run",
+        response_model=ScenarioExecutionSummary,
+        tags=["Scenario Replay"],
+        responses={400: {"model": ErrorDetailResponse}},
+    )
+    def run_scenario(request: ScenarioRunRequest) -> ScenarioExecutionSummary:
+        return ensure_adapter().run_scenario(request)
+
+    return app
+
+
+def get_app() -> FastAPI:
+    """Zero-argument app factory for ``uvicorn --factory`` deployments."""
+    return create_app()

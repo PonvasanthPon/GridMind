@@ -55,6 +55,13 @@ from gridmind.edge_runtime.onnx_plugin_host import (
 )
 
 if TYPE_CHECKING:
+    from gridmind.edge_runtime.api import (
+        AlertActionRequest,
+        ConnectivityToggleRequest,
+        ErrorDetailResponse,
+        create_app,
+        get_app,
+    )
     from gridmind.edge_runtime.ecrio_adapter import (
         AdapterStateError,
         AdapterValidationError,
@@ -83,10 +90,12 @@ __all__ = [
     "GRIDMIND_NAMESPACE_UUID",
     "AdapterStateError",
     "AdapterValidationError",
+    "AlertActionRequest",
     "CloudSyncSink",
     "ConnectivityAuditEntry",
     "ConnectivityMode",
     "ConnectivityStatusResponse",
+    "ConnectivityToggleRequest",
     "DecisionEngineConfig",
     "DecisionFusionEngine",
     "DeduplicationConfig",
@@ -100,6 +109,7 @@ __all__ = [
     "EdgeRuntimeConfig",
     "EdgeStepOutput",
     "EdgeStoreStats",
+    "ErrorDetailResponse",
     "FusedDecisionSnapshot",
     "GridMindEdgePipeline",
     "McpttConfig",
@@ -131,8 +141,10 @@ __all__ = [
     "SyncDrainReport",
     "TensorSpec",
     "ThresholdsConfig",
+    "create_app",
     "deterministic_alert_id",
     "export_sklearn_to_onnx_plugin",
+    "get_app",
     "load_decision_engine_config",
     "load_ecrio_adapter_config",
     "load_edge_runtime_config",
@@ -141,7 +153,9 @@ __all__ = [
 _LAZY_EXPORTS: dict[str, str] = {
     "AdapterStateError": "ecrio_adapter",
     "AdapterValidationError": "ecrio_adapter",
+    "AlertActionRequest": "api",
     "ConnectivityStatusResponse": "ecrio_adapter",
+    "ConnectivityToggleRequest": "api",
     "DefaultPluginConfig": "ecrio_adapter",
     "EcrioAdapterConfig": "ecrio_adapter",
     "EcrioAdapterService": "ecrio_adapter",
@@ -150,6 +164,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "EcrioMobilePayload": "ecrio_adapter",
     "EdgeGatewayHeartbeat": "ecrio_adapter",
     "EdgeStepOutput": "pipeline",
+    "ErrorDetailResponse": "api",
     "GridMindEdgePipeline": "pipeline",
     "McpttConfig": "ecrio_adapter",
     "McpttEscalationTranscript": "ecrio_adapter",
@@ -160,6 +175,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ScenarioExecutionSummary": "ecrio_adapter",
     "ScenarioRunRequest": "ecrio_adapter",
     "ScenariosConfig": "ecrio_adapter",
+    "create_app": "api",
+    "get_app": "api",
     "load_ecrio_adapter_config": "ecrio_adapter",
 }
 
