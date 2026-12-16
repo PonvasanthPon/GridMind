@@ -35,3 +35,9 @@ __all__ = [
     "StateEstimationBenchmarkResult",
     "load_benchmark_config",
 ]
+
+from gridmind.benchmarks.evaluate import run_benchmark_suite
+
+__all__ = [name for name in __all__ if name != "run_benchmark_suite"] + [
+    "run_benchmark_suite"
+]

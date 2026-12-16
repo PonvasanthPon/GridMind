@@ -1,0 +1,199 @@
+{
+  "generated_at_utc": "2026-12-16T09:44:59.488203Z",
+  "git_commit_sha": "767e09b",
+  "python_version": "3.12.16",
+  "seed": 20260401,
+  "proprietary_sdk_used": false,
+  "state_estimation": [
+    {
+      "feeder_id": "ieee13",
+      "node_count": 41,
+      "observability_pct": 31.25,
+      "noise_std_pu": 0.01,
+      "baseline_rmse_pu": 0.023468995388999447,
+      "gridmind_rmse_pu": 0.00832448603170748,
+      "rmse_improvement_pct": 64.52985782421095,
+      "baseline_bias_detected": false,
+      "gridmind_bias_detected": true,
+      "gridmind_post_rejection_rmse_pu": 0.008305572653307284,
+      "gridmind_median_solve_ms": 0.498812001751503
+    },
+    {
+      "feeder_id": "ieee123",
+      "node_count": 278,
+      "observability_pct": 30.303030303030305,
+      "noise_std_pu": 0.01,
+      "baseline_rmse_pu": 0.023499019220268837,
+      "gridmind_rmse_pu": 0.009300773253383075,
+      "rmse_improvement_pct": 60.420589616094325,
+      "baseline_bias_detected": false,
+      "gridmind_bias_detected": true,
+      "gridmind_post_rejection_rmse_pu": 0.009325281949041416,
+      "gridmind_median_solve_ms": 1.202620998810744
+    }
+  ],
+  "scenario_a": {
+    "feeder_id": "ieee13",
+    "steps": 96,
+    "baseline_first_alarm_step": 56,
+    "gridmind_first_warning_step": 52,
+    "early_warning_lead_steps": 4,
+    "early_warning_lead_minutes": 60,
+    "peak_hotspot_c": 158.34336572108026,
+    "zero_headroom_steps": 23,
+    "baseline_peak_import_kw": 5225.731165246691,
+    "gridmind_peak_import_kw": 5124.286949473188,
+    "peak_import_reduction_pct": 1.9412444415080061,
+    "baseline_peak_transformer_kva": 6065.772314882085,
+    "gridmind_peak_transformer_kva": 5966.361655872287,
+    "gridmind_flexible_load_shed_kwh": 5334.468445818954,
+    "gridmind_bess_discharge_kwh": 544.2432412640333,
+    "onnx_p50_latency_ms": 0.0150385,
+    "onnx_p95_latency_ms": 0.08655169999999991
+  },
+  "scenario_b": {
+    "feeder_id": "ieee123",
+    "steps": 24,
+    "fault_events_evaluated": 2,
+    "zone02_unserved_kw": 1975.0,
+    "zone02_baseline_restored_kw": 0.0,
+    "zone02_gridmind_restored_kw": 1425.0,
+    "zone02_restoration_pct": 72.15189873417721,
+    "zone02_switching_steps": [
+      "OPEN Sw2",
+      "OPEN Sw4",
+      "OPEN Sw6",
+      "CLOSE gridmind_tie_135_160"
+    ],
+    "zone04_unserved_kw": 1425.0,
+    "zone04_baseline_restored_kw": 0.0,
+    "zone04_gridmind_restored_kw": 320.0,
+    "zone04_restoration_pct": 22.45614035087719,
+    "zone04_switching_steps": [
+      "OPEN Sw4",
+      "OPEN Sw5",
+      "CLOSE gridmind_tie_151_300"
+    ],
+    "total_unserved_kw": 3400.0,
+    "total_restored_kw": 1745.0,
+    "overall_restoration_pct": 51.3235294117647,
+    "radiality_pass_rate_pct": 100.0,
+    "powerflow_pass_rate_pct": 100.0,
+    "false_positives_healthy_steps": 0,
+    "false_positives_scenario_a_c": 0,
+    "all_plans_require_operator_approval": true,
+    "median_planning_ms": 6.241096498342813
+  },
+  "scenario_c": {
+    "baseline_peak_import_kw": 2357.0075553348393,
+    "gridmind_peak_import_kw": 2242.4818364922617,
+    "peak_import_reduction_pct": 4.858945767202173,
+    "baseline_peak_transformer_kva": 2397.5548510428107,
+    "gridmind_peak_transformer_kva": 2291.199851181886,
+    "peak_transformer_reduction_pct": 4.435977755197792,
+    "baseline_midday_max_v_pu": 1.044548968746947,
+    "gridmind_midday_max_v_pu": 1.0435329878249258,
+    "gridmind_pv_curtailment_kwh": 0.0,
+    "gridmind_soc_violations": 0,
+    "gridmind_inverter_violations": 0,
+    "ems_median_milp_ms": 24.081483998088515,
+    "forecaster_p50_ms": 0.0918585,
+    "forecaster_p95_ms": 0.219184,
+    "energy_supplied_kwh": 53484.944308799946,
+    "energy_metered_kwh": 49928.77491396142,
+    "technical_loss_kwh": 723.5491238805395,
+    "unexplained_residual_kwh": 2832.6202709579898,
+    "ntl_ratio_pct": 5.296107731932208,
+    "baseline_theft_accounts_identified": 0,
+    "gridmind_theft_accounts_identified": 3,
+    "gridmind_identified_ids": [
+      "s48",
+      "s49b",
+      "s47"
+    ],
+    "drift_account_separated_as_drift": true,
+    "clean_control_false_theft_flags": 0,
+    "all_records_auto_disconnect_false": true,
+    "ntl_onnx_p50_ms": 0.202202
+  },
+  "offline_resilience": {
+    "disconnect_step": 40,
+    "reconnect_step": 80,
+    "offline_steps_count": 40,
+    "baseline_alerts_dropped_offline": 35,
+    "baseline_alerts_recovered": 0,
+    "gridmind_alerts_buffered_offline": 35,
+    "gridmind_alerts_synced_on_reconnect": 35,
+    "gridmind_alerts_dropped": 0,
+    "gridmind_duplicate_deliveries": 0,
+    "pipeline_ieee13_median_ms": 14.94745200034231,
+    "pipeline_ieee123_median_ms": 34.012310999969486,
+    "onnx_plugins_loaded": 3,
+    "onnx_total_errors": 0
+  },
+  "summary_table_rows": [
+    {
+      "module": "Module 4 - Grid Visibility (ieee13)",
+      "metric": "Voltage RMSE (p.u., sparse 30% sensing)",
+      "baseline": "0.02347",
+      "gridmind": "0.00832",
+      "improvement": "64.5% lower RMSE"
+    },
+    {
+      "module": "Module 4 - Grid Visibility (ieee123)",
+      "metric": "Voltage RMSE (p.u., sparse 30% sensing)",
+      "baseline": "0.02350",
+      "gridmind": "0.00930",
+      "improvement": "60.4% lower RMSE"
+    },
+    {
+      "module": "Module 4 - Bad-Data Detection",
+      "metric": "+0.10 p.u. sensor bias detection",
+      "baseline": "NOT DETECTED (no estimator)",
+      "gridmind": "FLAGGED & REJECTED BY LNR (2/2)",
+      "improvement": "0/2 baseline vs 2/2 GRIDMIND"
+    },
+    {
+      "module": "Module 1 - Transformer Intelligence",
+      "metric": "Scenario A thermal early-warning lead",
+      "baseline": "0 min (static 56 alarm)",
+      "gridmind": "60 min lead",
+      "improvement": "warning at step 52"
+    },
+    {
+      "module": "Module 1+3 - Scenario A Coupling",
+      "metric": "Peak substation import / transformer loading",
+      "baseline": "5225.7 kW / 6065.8 kVA",
+      "gridmind": "5124.3 kW / 5966.4 kVA",
+      "improvement": "1.94% import reduction"
+    },
+    {
+      "module": "Module 2 - Self-Healing FLISR",
+      "metric": "Restored load across 2 fault events",
+      "baseline": "0.0 kW restored (manual)",
+      "gridmind": "1745.0 kW (51.3%)",
+      "improvement": "+1745.0 kW restored; radiality/PF 100%/100%"
+    },
+    {
+      "module": "Module 3 - Renewable EMS",
+      "metric": "Scenario C peak import / transformer loading",
+      "baseline": "2357.0 kW / 2397.6 kVA",
+      "gridmind": "2242.5 kW / 2291.2 kVA",
+      "improvement": "4.86% import reduction"
+    },
+    {
+      "module": "Module 5 - Energy Loss & NTL",
+      "metric": "Suspected theft accounts identified / drift separation",
+      "baseline": "0 identified",
+      "gridmind": "3 identified (s48, s49b, s47)",
+      "improvement": "s50c drift separated=True; clean control false flags=0"
+    },
+    {
+      "module": "Edge Resilience - Offline Store-and-Forward",
+      "metric": "Alerts during WAN outage",
+      "baseline": "35 dropped, 0 recovered",
+      "gridmind": "35 buffered, 35 synced",
+      "improvement": "0 drops, 0 duplicates"
+    }
+  ]
+}
