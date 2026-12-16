@@ -1,0 +1,98 @@
+{
+  "additionalProperties": false,
+  "description": "Contract 2 - Module 4 (3-phase WLS state estimation) -> all modules.",
+  "properties": {
+    "bad_data_flags": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Bad Data Flags",
+      "type": "array"
+    },
+    "converged": {
+      "title": "Converged",
+      "type": "boolean"
+    },
+    "estimated_angles_deg": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "type": "number"
+        },
+        "type": "object"
+      },
+      "title": "Estimated Angles Deg",
+      "type": "object"
+    },
+    "estimated_voltages_pu": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "type": "number"
+        },
+        "type": "object"
+      },
+      "title": "Estimated Voltages Pu",
+      "type": "object"
+    },
+    "feeder_id": {
+      "title": "Feeder Id",
+      "type": "string"
+    },
+    "max_normalized_residual": {
+      "minimum": 0.0,
+      "title": "Max Normalized Residual",
+      "type": "number"
+    },
+    "observability_pct": {
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Observability Pct",
+      "type": "number"
+    },
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sim_step": {
+      "minimum": 0,
+      "title": "Sim Step",
+      "type": "integer"
+    },
+    "solve_time_ms": {
+      "minimum": 0.0,
+      "title": "Solve Time Ms",
+      "type": "number"
+    },
+    "timestamp_utc": {
+      "format": "date-time",
+      "title": "Timestamp Utc",
+      "type": "string"
+    },
+    "voltage_rmse_pu": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Voltage Rmse Pu"
+    }
+  },
+  "required": [
+    "timestamp_utc",
+    "sim_step",
+    "feeder_id",
+    "converged",
+    "estimated_voltages_pu",
+    "estimated_angles_deg",
+    "max_normalized_residual",
+    "observability_pct",
+    "solve_time_ms"
+  ],
+  "title": "StateEstimateResult",
+  "type": "object"
+}

@@ -1,0 +1,97 @@
+{
+  "additionalProperties": false,
+  "description": "Contract 5 - Module 3 (renewable EMS) -> decision -> OpenDSS.\n\nBESS setpoints use the project-wide sign convention: positive kW discharges\ninto the feeder, negative kW charges from the feeder.",
+  "properties": {
+    "bess_setpoints_kw": {
+      "additionalProperties": {
+        "items": {
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "title": "Bess Setpoints Kw",
+      "type": "object"
+    },
+    "expected_curtailment_kwh": {
+      "minimum": 0.0,
+      "title": "Expected Curtailment Kwh",
+      "type": "number"
+    },
+    "expected_peak_reduction_pct": {
+      "title": "Expected Peak Reduction Pct",
+      "type": "number"
+    },
+    "feeder_id": {
+      "title": "Feeder Id",
+      "type": "string"
+    },
+    "flexible_load_shed_kw": {
+      "additionalProperties": {
+        "items": {
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "title": "Flexible Load Shed Kw",
+      "type": "object"
+    },
+    "horizon_steps": {
+      "minimum": 1,
+      "title": "Horizon Steps",
+      "type": "integer"
+    },
+    "predicted_load_kw": {
+      "items": {
+        "type": "number"
+      },
+      "title": "Predicted Load Kw",
+      "type": "array"
+    },
+    "predicted_pv_kw": {
+      "items": {
+        "type": "number"
+      },
+      "title": "Predicted Pv Kw",
+      "type": "array"
+    },
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sim_step": {
+      "minimum": 0,
+      "title": "Sim Step",
+      "type": "integer"
+    },
+    "solve_time_ms": {
+      "minimum": 0.0,
+      "title": "Solve Time Ms",
+      "type": "number"
+    },
+    "timestamp_utc": {
+      "format": "date-time",
+      "title": "Timestamp Utc",
+      "type": "string"
+    },
+    "transformer_headroom_respected": {
+      "default": true,
+      "title": "Transformer Headroom Respected",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "timestamp_utc",
+    "sim_step",
+    "feeder_id",
+    "horizon_steps",
+    "bess_setpoints_kw",
+    "predicted_pv_kw",
+    "predicted_load_kw",
+    "expected_curtailment_kwh",
+    "expected_peak_reduction_pct",
+    "solve_time_ms"
+  ],
+  "title": "DispatchPlanEvent",
+  "type": "object"
+}

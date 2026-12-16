@@ -1,0 +1,161 @@
+{
+  "execution_provider": "CPUExecutionProvider",
+  "models": [
+    {
+      "checksum_verified": true,
+      "description": "Physics-residual transformer thermal risk classifier (C57.91 shadow residual, overload, cooling degradation, unbalance)",
+      "inputs": [
+        {
+          "dtype": "float32",
+          "feature_names": [
+            "load_factor_k",
+            "top_oil_temp_c",
+            "hot_spot_temp_c",
+            "thermal_residual_c",
+            "oil_residual_c",
+            "rate_of_rise_c_per_min",
+            "phase_unbalance_pct",
+            "log1p_aging_faa"
+          ],
+          "name": "features",
+          "shape": [
+            null,
+            8
+          ]
+        }
+      ],
+      "manifest_path": "data/models/transformer_risk.manifest.json",
+      "measured_p50_ms": 0.0150385,
+      "measured_p95_ms": 0.08655169999999991,
+      "model_path": "data/models/transformer_risk.onnx",
+      "module_owner": "transformer_intel",
+      "name": "transformer_risk",
+      "outputs": [
+        {
+          "dtype": "int64",
+          "feature_names": null,
+          "name": "label",
+          "shape": [
+            null
+          ]
+        },
+        {
+          "dtype": "float32",
+          "feature_names": null,
+          "name": "probabilities",
+          "shape": [
+            null,
+            2
+          ]
+        }
+      ],
+      "plugin_id": "transformer_risk",
+      "sha256": "62508bd889b826db15aae26cf09e3ba74b859007f071412af9290d646afdbd6f",
+      "size_bytes": 110481,
+      "version": "1.0.0"
+    },
+    {
+      "checksum_verified": true,
+      "description": "4-hour PV generation and feeder load forecaster (polynomial ridge regression, 12 features -> 32 targets)",
+      "inputs": [
+        {
+          "dtype": "float32",
+          "feature_names": [
+            "sin_tod",
+            "cos_tod",
+            "pv_lag_0",
+            "pv_lag_1",
+            "pv_lag_2",
+            "pv_lag_4",
+            "load_lag_0",
+            "load_lag_1",
+            "load_lag_2",
+            "load_lag_4",
+            "ambient_temp_norm",
+            "clear_sky_proxy"
+          ],
+          "name": "features",
+          "shape": [
+            null,
+            12
+          ]
+        }
+      ],
+      "manifest_path": "data/models/pv_load_forecast.manifest.json",
+      "measured_p50_ms": 0.0918585,
+      "measured_p95_ms": 0.219184,
+      "model_path": "data/models/pv_load_forecast.onnx",
+      "module_owner": "renewable_ems",
+      "name": "pv_load_forecast",
+      "outputs": [
+        {
+          "dtype": "float32",
+          "feature_names": null,
+          "name": "variable",
+          "shape": [
+            null,
+            32
+          ]
+        }
+      ],
+      "plugin_id": "pv_load_forecast",
+      "sha256": "bd140e9e5f30d1963861cf441f2c66988c2884ded05d0dfd02cd386cbaaa69f4",
+      "size_bytes": 20579,
+      "version": "1.0.0"
+    },
+    {
+      "checksum_verified": true,
+      "description": "Consumer non-technical-loss theft classifier (8 scale-invariant load-profile anomaly features)",
+      "inputs": [
+        {
+          "dtype": "float32",
+          "feature_names": [
+            "expected_ratio",
+            "min_window_ratio",
+            "max_step_drop",
+            "under_report_fraction",
+            "zero_read_fraction",
+            "feeder_corr",
+            "ratio_std",
+            "deficit_kwh_norm"
+          ],
+          "name": "features",
+          "shape": [
+            null,
+            8
+          ]
+        }
+      ],
+      "manifest_path": "data/models/ntl_ranker.manifest.json",
+      "measured_p50_ms": 0.202202,
+      "measured_p95_ms": null,
+      "model_path": "data/models/ntl_ranker.onnx",
+      "module_owner": "energy_loss",
+      "name": "ntl_ranker",
+      "outputs": [
+        {
+          "dtype": "int64",
+          "feature_names": null,
+          "name": "label",
+          "shape": [
+            null
+          ]
+        },
+        {
+          "dtype": "float32",
+          "feature_names": null,
+          "name": "probabilities",
+          "shape": [
+            null,
+            2
+          ]
+        }
+      ],
+      "plugin_id": "ntl_ranker",
+      "sha256": "5d95f242491d0dfff61aaf475c6661734c1bae1e77f0abd1289ebd016d668ffb",
+      "size_bytes": 23172,
+      "version": "1.0.0"
+    }
+  ],
+  "proprietary_sdk_used": false
+}

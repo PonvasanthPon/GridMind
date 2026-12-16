@@ -1,0 +1,105 @@
+{
+  "$defs": {
+    "RiskLevel": {
+      "description": "Asset risk classification used by Module 1.",
+      "enum": [
+        "NORMAL",
+        "ELEVATED",
+        "HIGH",
+        "CRITICAL"
+      ],
+      "title": "RiskLevel",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Contract 3 - Module 1 (transformer intelligence) -> decision + Module 3.",
+  "properties": {
+    "aging_factor_faa": {
+      "minimum": 0.0,
+      "title": "Aging Factor Faa",
+      "type": "number"
+    },
+    "anomaly_score": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Anomaly Score",
+      "type": "number"
+    },
+    "asset_id": {
+      "title": "Asset Id",
+      "type": "string"
+    },
+    "hot_spot_c": {
+      "title": "Hot Spot C",
+      "type": "number"
+    },
+    "inference_latency_ms": {
+      "minimum": 0.0,
+      "title": "Inference Latency Ms",
+      "type": "number"
+    },
+    "inspection_action": {
+      "title": "Inspection Action",
+      "type": "string"
+    },
+    "load_factor_k": {
+      "minimum": 0.0,
+      "title": "Load Factor K",
+      "type": "number"
+    },
+    "rate_of_rise_c_per_min": {
+      "title": "Rate Of Rise C Per Min",
+      "type": "number"
+    },
+    "recommended_headroom_kva": {
+      "minimum": 0.0,
+      "title": "Recommended Headroom Kva",
+      "type": "number"
+    },
+    "risk_level": {
+      "$ref": "#/$defs/RiskLevel"
+    },
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sim_step": {
+      "minimum": 0,
+      "title": "Sim Step",
+      "type": "integer"
+    },
+    "thermal_residual_c": {
+      "title": "Thermal Residual C",
+      "type": "number"
+    },
+    "timestamp_utc": {
+      "format": "date-time",
+      "title": "Timestamp Utc",
+      "type": "string"
+    },
+    "top_oil_c": {
+      "title": "Top Oil C",
+      "type": "number"
+    }
+  },
+  "required": [
+    "timestamp_utc",
+    "sim_step",
+    "asset_id",
+    "load_factor_k",
+    "top_oil_c",
+    "hot_spot_c",
+    "thermal_residual_c",
+    "rate_of_rise_c_per_min",
+    "aging_factor_faa",
+    "anomaly_score",
+    "risk_level",
+    "recommended_headroom_kva",
+    "inspection_action",
+    "inference_latency_ms"
+  ],
+  "title": "TransformerRiskEvent",
+  "type": "object"
+}

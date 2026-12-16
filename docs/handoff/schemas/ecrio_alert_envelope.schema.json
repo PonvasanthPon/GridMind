@@ -1,0 +1,253 @@
+{
+  "$defs": {
+    "GlassOverlayStep": {
+      "additionalProperties": false,
+      "description": "One HUD-safe instruction step for ``iota-dg`` smart glasses.",
+      "properties": {
+        "safety_warning": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Safety Warning"
+        },
+        "short_instruction": {
+          "maxLength": 80,
+          "title": "Short Instruction",
+          "type": "string"
+        },
+        "step_number": {
+          "minimum": 1,
+          "title": "Step Number",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "step_number",
+        "short_instruction"
+      ],
+      "title": "GlassOverlayStep",
+      "type": "object"
+    },
+    "GlassOverlaySteps": {
+      "additionalProperties": false,
+      "description": "``iota-dg`` smart-glasses overlay sequence.",
+      "properties": {
+        "asset_id": {
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "hud_banner": {
+          "maxLength": 60,
+          "title": "Hud Banner",
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/GlassOverlayStep"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "asset_id",
+        "hud_banner",
+        "steps"
+      ],
+      "title": "GlassOverlaySteps",
+      "type": "object"
+    },
+    "MobileAlertCard": {
+      "additionalProperties": false,
+      "description": "``iota-dm`` mobile alert card.",
+      "properties": {
+        "asset_id": {
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "headline": {
+          "title": "Headline",
+          "type": "string"
+        },
+        "inspection_checklist": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Inspection Checklist",
+          "type": "array"
+        },
+        "key_metrics": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Key Metrics",
+          "type": "object"
+        },
+        "requires_acknowledgment": {
+          "default": true,
+          "title": "Requires Acknowledgment",
+          "type": "boolean"
+        },
+        "root_cause_summary": {
+          "title": "Root Cause Summary",
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/$defs/SeverityLevel"
+        }
+      },
+      "required": [
+        "headline",
+        "asset_id",
+        "severity",
+        "key_metrics",
+        "root_cause_summary",
+        "inspection_checklist"
+      ],
+      "title": "MobileAlertCard",
+      "type": "object"
+    },
+    "SeverityLevel": {
+      "description": "Operator-facing alert severity.",
+      "enum": [
+        "INFO",
+        "WARNING",
+        "HIGH",
+        "CRITICAL"
+      ],
+      "title": "SeverityLevel",
+      "type": "string"
+    },
+    "SourceModule": {
+      "description": "GRIDMIND module that produced a contract payload.",
+      "enum": [
+        "simulation",
+        "transformer_intel",
+        "fault_flisr",
+        "renewable_ems",
+        "state_estimation",
+        "energy_loss",
+        "decision_engine"
+      ],
+      "title": "SourceModule",
+      "type": "string"
+    },
+    "SyncStatus": {
+      "description": "Offline-first delivery state of an alert.",
+      "enum": [
+        "LOCAL_QUEUED",
+        "SYNCED",
+        "ACKNOWLEDGED",
+        "RESOLVED"
+      ],
+      "title": "SyncStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Versioned alert envelope fanned out to mobile and HUD channels.",
+  "properties": {
+    "acknowledged_at_utc": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Acknowledged At Utc"
+    },
+    "alert_id": {
+      "title": "Alert Id",
+      "type": "string"
+    },
+    "asset_id": {
+      "title": "Asset Id",
+      "type": "string"
+    },
+    "feeder_id": {
+      "title": "Feeder Id",
+      "type": "string"
+    },
+    "glass_steps": {
+      "$ref": "#/$defs/GlassOverlaySteps"
+    },
+    "mobile_card": {
+      "$ref": "#/$defs/MobileAlertCard"
+    },
+    "operator_notes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Operator Notes"
+    },
+    "resolved_at_utc": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved At Utc"
+    },
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "severity": {
+      "$ref": "#/$defs/SeverityLevel"
+    },
+    "source_module": {
+      "$ref": "#/$defs/SourceModule"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "sync_status": {
+      "$ref": "#/$defs/SyncStatus",
+      "default": "LOCAL_QUEUED"
+    },
+    "timestamp_utc": {
+      "format": "date-time",
+      "title": "Timestamp Utc",
+      "type": "string"
+    }
+  },
+  "required": [
+    "alert_id",
+    "timestamp_utc",
+    "feeder_id",
+    "source_module",
+    "severity",
+    "asset_id",
+    "summary",
+    "mobile_card",
+    "glass_steps"
+  ],
+  "title": "EcrioAlertEnvelope",
+  "type": "object"
+}

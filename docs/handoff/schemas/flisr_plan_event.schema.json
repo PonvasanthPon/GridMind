@@ -1,0 +1,149 @@
+{
+  "$defs": {
+    "FaultType": {
+      "description": "Fault classification shared by Module 2 and the simulation layer.",
+      "enum": [
+        "NONE",
+        "SLG",
+        "LL",
+        "THREE_PHASE"
+      ],
+      "title": "FaultType",
+      "type": "string"
+    },
+    "SwitchingStep": {
+      "additionalProperties": false,
+      "description": "One operator-approved switching action inside a FLISR plan.",
+      "properties": {
+        "action": {
+          "enum": [
+            "OPEN",
+            "CLOSE"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "order": {
+          "minimum": 1,
+          "title": "Order",
+          "type": "integer"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "switch_name": {
+          "title": "Switch Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "order",
+        "switch_name",
+        "action",
+        "rationale"
+      ],
+      "title": "SwitchingStep",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Contract 4 - Module 2 (fault / FLISR) -> decision engine.\n\nHARD SAFETY INVARIANT: ``requires_operator_approval`` is typed as\n``Literal[True]`` so that autonomous switching can never be expressed in a\nvalidated contract - Pydantic rejects ``False`` with a ``ValidationError``.",
+  "properties": {
+    "affected_buses": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Affected Buses",
+      "type": "array"
+    },
+    "fault_detected": {
+      "title": "Fault Detected",
+      "type": "boolean"
+    },
+    "fault_type": {
+      "$ref": "#/$defs/FaultType"
+    },
+    "feeder_id": {
+      "title": "Feeder Id",
+      "type": "string"
+    },
+    "powerflow_verified": {
+      "default": false,
+      "title": "Powerflow Verified",
+      "type": "boolean"
+    },
+    "radiality_verified": {
+      "default": false,
+      "title": "Radiality Verified",
+      "type": "boolean"
+    },
+    "requires_operator_approval": {
+      "const": true,
+      "default": true,
+      "title": "Requires Operator Approval",
+      "type": "boolean"
+    },
+    "restored_kw": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Restored Kw",
+      "type": "number"
+    },
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sim_step": {
+      "minimum": 0,
+      "title": "Sim Step",
+      "type": "integer"
+    },
+    "solve_time_ms": {
+      "minimum": 0.0,
+      "title": "Solve Time Ms",
+      "type": "number"
+    },
+    "suspected_section": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Suspected Section"
+    },
+    "switching_sequence": {
+      "items": {
+        "$ref": "#/$defs/SwitchingStep"
+      },
+      "title": "Switching Sequence",
+      "type": "array"
+    },
+    "timestamp_utc": {
+      "format": "date-time",
+      "title": "Timestamp Utc",
+      "type": "string"
+    },
+    "unserved_kw": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Unserved Kw",
+      "type": "number"
+    }
+  },
+  "required": [
+    "timestamp_utc",
+    "sim_step",
+    "feeder_id",
+    "fault_detected",
+    "fault_type",
+    "solve_time_ms"
+  ],
+  "title": "FlisrPlanEvent",
+  "type": "object"
+}

@@ -1,0 +1,345 @@
+{
+  "$defs": {
+    "BusVoltageMeasurement": {
+      "additionalProperties": false,
+      "description": "Per-bus three-phase voltage observation (possibly masked).",
+      "properties": {
+        "bus_id": {
+          "title": "Bus Id",
+          "type": "string"
+        },
+        "measurement_delay_ms": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Measurement Delay Ms",
+          "type": "number"
+        },
+        "observed": {
+          "default": true,
+          "title": "Observed",
+          "type": "boolean"
+        },
+        "phase_angles_deg": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phase Angles Deg"
+        },
+        "phase_voltages_pu": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Phase Voltages Pu",
+          "type": "object"
+        },
+        "quality": {
+          "$ref": "#/$defs/SensorQualityFlag",
+          "default": "OK"
+        }
+      },
+      "required": [
+        "bus_id"
+      ],
+      "title": "BusVoltageMeasurement",
+      "type": "object"
+    },
+    "SensorQualityFlag": {
+      "description": "Quality annotation attached to every virtual sensor reading.",
+      "enum": [
+        "OK",
+        "NOISY",
+        "DRIFTED",
+        "DELAYED",
+        "MISSING",
+        "BAD_DATA"
+      ],
+      "title": "SensorQualityFlag",
+      "type": "string"
+    },
+    "SmartMeterReading": {
+      "additionalProperties": false,
+      "description": "AMI energy reading for one metered load.\n\n``true_interval_kwh`` is the un-corrupted ground truth.  It is populated only\nby benchmark/evaluation harnesses and is optional during live inference.",
+      "properties": {
+        "bus_id": {
+          "title": "Bus Id",
+          "type": "string"
+        },
+        "interval_kwh": {
+          "minimum": 0.0,
+          "title": "Interval Kwh",
+          "type": "number"
+        },
+        "meter_id": {
+          "title": "Meter Id",
+          "type": "string"
+        },
+        "observed": {
+          "default": true,
+          "title": "Observed",
+          "type": "boolean"
+        },
+        "quality": {
+          "$ref": "#/$defs/SensorQualityFlag",
+          "default": "OK"
+        },
+        "true_interval_kwh": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "True Interval Kwh"
+        }
+      },
+      "required": [
+        "meter_id",
+        "bus_id",
+        "interval_kwh"
+      ],
+      "title": "SmartMeterReading",
+      "type": "object"
+    },
+    "TransformerSensorReading": {
+      "additionalProperties": false,
+      "description": "Electrical + thermal observation for one transformer asset.",
+      "properties": {
+        "aging_factor_faa": {
+          "minimum": 0.0,
+          "title": "Aging Factor Faa",
+          "type": "number"
+        },
+        "ambient_temp_c": {
+          "title": "Ambient Temp C",
+          "type": "number"
+        },
+        "asset_id": {
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "hot_spot_temp_c": {
+          "title": "Hot Spot Temp C",
+          "type": "number"
+        },
+        "load_factor_k": {
+          "minimum": 0.0,
+          "title": "Load Factor K",
+          "type": "number"
+        },
+        "load_kva": {
+          "minimum": 0.0,
+          "title": "Load Kva",
+          "type": "number"
+        },
+        "phase_currents_a": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Phase Currents A",
+          "type": "array"
+        },
+        "phase_unbalance_pct": {
+          "minimum": 0.0,
+          "title": "Phase Unbalance Pct",
+          "type": "number"
+        },
+        "quality": {
+          "$ref": "#/$defs/SensorQualityFlag",
+          "default": "OK"
+        },
+        "rated_kva": {
+          "exclusiveMinimum": 0.0,
+          "title": "Rated Kva",
+          "type": "number"
+        },
+        "top_oil_temp_c": {
+          "title": "Top Oil Temp C",
+          "type": "number"
+        }
+      },
+      "required": [
+        "asset_id",
+        "load_kva",
+        "rated_kva",
+        "load_factor_k",
+        "phase_currents_a",
+        "phase_unbalance_pct",
+        "ambient_temp_c",
+        "top_oil_temp_c",
+        "hot_spot_temp_c",
+        "aging_factor_faa"
+      ],
+      "title": "TransformerSensorReading",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Versioned envelope carrying every sensor reading for one simulation step.",
+  "properties": {
+    "ambient_temp_c": {
+      "title": "Ambient Temp C",
+      "type": "number"
+    },
+    "bess_power_kw": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Bess Power Kw",
+      "type": "object"
+    },
+    "bess_soc_pct": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Bess Soc Pct",
+      "type": "object"
+    },
+    "branch_currents_a": {
+      "additionalProperties": {
+        "items": {
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "title": "Branch Currents A",
+      "type": "object"
+    },
+    "bus_measurements": {
+      "additionalProperties": {
+        "$ref": "#/$defs/BusVoltageMeasurement"
+      },
+      "title": "Bus Measurements",
+      "type": "object"
+    },
+    "dt_seconds": {
+      "exclusiveMinimum": 0.0,
+      "title": "Dt Seconds",
+      "type": "number"
+    },
+    "feeder_id": {
+      "title": "Feeder Id",
+      "type": "string"
+    },
+    "frame_id": {
+      "title": "Frame Id",
+      "type": "string"
+    },
+    "metadata": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          }
+        ]
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "pv_outputs_kw": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Pv Outputs Kw",
+      "type": "object"
+    },
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sensor_observability_pct": {
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Sensor Observability Pct",
+      "type": "number"
+    },
+    "sim_step": {
+      "minimum": 0,
+      "title": "Sim Step",
+      "type": "integer"
+    },
+    "smart_meters": {
+      "additionalProperties": {
+        "$ref": "#/$defs/SmartMeterReading"
+      },
+      "title": "Smart Meters",
+      "type": "object"
+    },
+    "substation_p_kw": {
+      "title": "Substation P Kw",
+      "type": "number"
+    },
+    "substation_q_kvar": {
+      "title": "Substation Q Kvar",
+      "type": "number"
+    },
+    "switch_states": {
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "title": "Switch States",
+      "type": "object"
+    },
+    "technical_losses_kw": {
+      "minimum": 0.0,
+      "title": "Technical Losses Kw",
+      "type": "number"
+    },
+    "timestamp_utc": {
+      "format": "date-time",
+      "title": "Timestamp Utc",
+      "type": "string"
+    },
+    "transformers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/TransformerSensorReading"
+      },
+      "title": "Transformers",
+      "type": "object"
+    }
+  },
+  "required": [
+    "frame_id",
+    "timestamp_utc",
+    "sim_step",
+    "dt_seconds",
+    "feeder_id",
+    "substation_p_kw",
+    "substation_q_kvar",
+    "technical_losses_kw",
+    "bus_measurements",
+    "branch_currents_a",
+    "transformers",
+    "smart_meters",
+    "pv_outputs_kw",
+    "bess_soc_pct",
+    "bess_power_kw",
+    "switch_states",
+    "ambient_temp_c",
+    "sensor_observability_pct"
+  ],
+  "title": "TelemetryFrame",
+  "type": "object"
+}

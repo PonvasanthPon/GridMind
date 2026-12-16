@@ -1,0 +1,128 @@
+{
+  "$defs": {
+    "LossClassification": {
+      "description": "Module 5 per-account loss classification.",
+      "enum": [
+        "NORMAL",
+        "METER_DRIFT",
+        "TECHNICAL_LOSS_VARIANCE",
+        "SUSPECTED_NTL"
+      ],
+      "title": "LossClassification",
+      "type": "string"
+    },
+    "SuspiciousAccountRecord": {
+      "additionalProperties": false,
+      "description": "One meter flagged by the non-technical-loss ranker.",
+      "properties": {
+        "anomaly_score": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Anomaly Score",
+          "type": "number"
+        },
+        "bus_id": {
+          "title": "Bus Id",
+          "type": "string"
+        },
+        "classification": {
+          "$ref": "#/$defs/LossClassification"
+        },
+        "estimated_missing_kwh": {
+          "minimum": 0.0,
+          "title": "Estimated Missing Kwh",
+          "type": "number"
+        },
+        "meter_id": {
+          "title": "Meter Id",
+          "type": "string"
+        },
+        "recommended_audit_action": {
+          "title": "Recommended Audit Action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "meter_id",
+        "bus_id",
+        "anomaly_score",
+        "classification",
+        "estimated_missing_kwh",
+        "recommended_audit_action"
+      ],
+      "title": "SuspiciousAccountRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Contract 6 - Module 5 (non-technical loss detection) -> decision engine.\n\nHARD SAFETY INVARIANT: ``auto_disconnect`` is typed as ``Literal[False]`` so\nthat automatic consumer disconnection can never be expressed in a validated\ncontract - Pydantic rejects ``True`` with a ``ValidationError``.",
+  "properties": {
+    "auto_disconnect": {
+      "const": false,
+      "default": false,
+      "title": "Auto Disconnect",
+      "type": "boolean"
+    },
+    "energy_metered_kwh": {
+      "minimum": 0.0,
+      "title": "Energy Metered Kwh",
+      "type": "number"
+    },
+    "energy_supplied_kwh": {
+      "minimum": 0.0,
+      "title": "Energy Supplied Kwh",
+      "type": "number"
+    },
+    "feeder_id": {
+      "title": "Feeder Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "suspicious_accounts": {
+      "items": {
+        "$ref": "#/$defs/SuspiciousAccountRecord"
+      },
+      "title": "Suspicious Accounts",
+      "type": "array"
+    },
+    "technical_loss_kwh": {
+      "minimum": 0.0,
+      "title": "Technical Loss Kwh",
+      "type": "number"
+    },
+    "unexplained_loss_pct": {
+      "title": "Unexplained Loss Pct",
+      "type": "number"
+    },
+    "unexplained_residual_kwh": {
+      "title": "Unexplained Residual Kwh",
+      "type": "number"
+    },
+    "window_end_utc": {
+      "format": "date-time",
+      "title": "Window End Utc",
+      "type": "string"
+    },
+    "window_start_utc": {
+      "format": "date-time",
+      "title": "Window Start Utc",
+      "type": "string"
+    }
+  },
+  "required": [
+    "window_start_utc",
+    "window_end_utc",
+    "feeder_id",
+    "energy_supplied_kwh",
+    "energy_metered_kwh",
+    "technical_loss_kwh",
+    "unexplained_residual_kwh",
+    "unexplained_loss_pct"
+  ],
+  "title": "NtlAuditEvent",
+  "type": "object"
+}
