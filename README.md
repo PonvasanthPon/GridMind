@@ -201,3 +201,7 @@ The seven exported contracts under `docs/handoff/schemas/` are `telemetry_frame.
 | `scripts/` | `run_local_stack.py` native launcher, `export_handoff_assets.py` contract exporter, `verify_env.py` environment check |
 | `configs/`, `data/models/`, `data/feeders/` | Versioned YAML configuration, SHA-256 verified ONNX plugins + manifests, immutable IEEE feeders |
 | `tests/` | Unit, integration, packaging, dashboard AppTest, benchmark invariant and handoff contract suites |
+
+## License
+
+Copyright (c) 2026 Ponvasanth. All Rights Reserved. See [LICENSE](LICENSE).

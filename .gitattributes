@@ -1,0 +1,9 @@
+# Normalize line endings
+* text=auto
+
+# Exclude generated artifacts, documentation, and vendored IEEE test feeders
+# from GitHub Linguist language statistics
+reports/** linguist-generated=true
+docs/** linguist-documentation=true
+data/** linguist-vendored=true
+typings/** linguist-generated=true
