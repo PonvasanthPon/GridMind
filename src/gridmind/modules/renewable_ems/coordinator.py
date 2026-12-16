@@ -18,7 +18,7 @@ horizons and to compare the EMS against an uncontrolled baseline.
 
 import statistics
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -201,6 +201,46 @@ class RenewableEmsCoordinator:
             )
         return tuple(units)
 
+    def _guard_step0_soc(
+        self,
+        frame: TelemetryFrame,
+        solution: EmsOptimizationSolution,
+    ) -> EmsOptimizationSolution:
+        """Clamp step-0 charging so telemetry SoC cannot exceed ``soc_max_pct``.
+
+        The MILP accounts charging with ``charge_efficiency`` while live plant
+        telemetry may track SoC on a lossless basis; capping the step-0 charge
+        with the lossless gain as an upper bound keeps the BESS inside its SoC
+        band under either accounting convention.
+        """
+        dt_h = self._config.step_hours
+        soc_max = self._config.bess.soc_max_pct
+        units = {unit.name: unit for unit in self._feeder_config.bess_units}
+        charge = dict(solution.charge_kw)
+        setpoints = dict(solution.bess_setpoints_kw)
+        changed = False
+        for name, unit in units.items():
+            if name not in charge or name not in setpoints:
+                continue
+            step0_charge = charge[name][0]
+            if step0_charge <= 0.0:
+                continue
+            soc = float(
+                frame.bess_soc_pct.get(name, self._config.bess.default_initial_soc_pct)
+            )
+            max_charge_kw = max(
+                0.0, (soc_max - soc) * float(unit.energy_kwh) / (100.0 * dt_h)
+            )
+            if step0_charge <= max_charge_kw:
+                continue
+            discharge0 = solution.discharge_kw[name][0]
+            charge[name] = (max_charge_kw, *charge[name][1:])
+            setpoints[name] = (discharge0 - max_charge_kw, *setpoints[name][1:])
+            changed = True
+        if not changed:
+            return solution
+        return replace(solution, charge_kw=charge, bess_setpoints_kw=setpoints)
+
     # --------------------------------- process ------------------------------ #
     def process(
         self,
@@ -223,7 +263,7 @@ class RenewableEmsCoordinator:
             voltage_max_pu=voltage_max,
             voltage_min_pu=voltage_min,
         )
-        solution = self._optimizer.solve(optimization_input)
+        solution = self._guard_step0_soc(frame, self._optimizer.solve(optimization_input))
         self._last_solution = solution
         self._last_diagnostics = EmsStepDiagnostics(
             milp_solve_ms=solution.solve_time_ms,

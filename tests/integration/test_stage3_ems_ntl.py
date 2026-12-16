@@ -238,7 +238,8 @@ def test_scenario_c_module3_runs_all_steps_within_bess_bounds(
 
     for frame in ems.frames:
         for soc in frame.bess_soc_pct.values():
-            assert EMS_CONFIG.bess.soc_min_pct - 1e-6 <= soc <= 100.0
+            assert EMS_CONFIG.bess.soc_min_pct - 1e-6 <= soc
+            assert soc <= EMS_CONFIG.bess.soc_max_pct + 1e-6
         for name, power in frame.bess_power_kw.items():
             assert abs(power) <= bess_limits[name] + 1e-6
     assert min(min(f.bess_soc_pct.values()) for f in ems.frames) >= (
