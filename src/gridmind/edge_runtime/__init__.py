@@ -3,6 +3,9 @@
 A reusable, thread-safe ONNX Runtime plugin host modelled on Ecrio's ``iota-e``
 AI Model Plug-in architecture: manifest-driven lifecycle, SHA-256 integrity,
 strict tensor contracts and per-plugin latency telemetry.
+
+Part C Stage 1 adds the cross-module decision fusion engine, safety guardrails
+and the SQLite WAL offline persistence/outbox store.
 """
 
 from gridmind.edge_runtime.decision_engine import (
@@ -18,6 +21,18 @@ from gridmind.edge_runtime.decision_engine import (
     ThresholdsConfig,
     deterministic_alert_id,
     load_decision_engine_config,
+)
+from gridmind.edge_runtime.offline_store import (
+    CloudSyncSink,
+    ConnectivityAuditEntry,
+    ConnectivityMode,
+    EdgeStoreStats,
+    OfflineEdgeStore,
+    OfflineResilienceManager,
+    OutboxRecord,
+    SimulatedCloudSink,
+    StepPersistenceResult,
+    SyncDrainReport,
 )
 from gridmind.edge_runtime.onnx_plugin_host import (
     EdgeRuntimeConfig,
@@ -36,14 +51,21 @@ from gridmind.edge_runtime.onnx_plugin_host import (
 
 __all__ = [
     "GRIDMIND_NAMESPACE_UUID",
+    "CloudSyncSink",
+    "ConnectivityAuditEntry",
+    "ConnectivityMode",
     "DecisionEngineConfig",
     "DecisionFusionEngine",
     "DeduplicationConfig",
     "EdgeRuntimeConfig",
+    "EdgeStoreStats",
     "FusedDecisionSnapshot",
     "ModelManifest",
+    "OfflineEdgeStore",
+    "OfflineResilienceManager",
     "OfflineSyncConfig",
     "OnnxPluginHost",
+    "OutboxRecord",
     "PluginError",
     "PluginInferenceResult",
     "PluginLoadError",
@@ -53,6 +75,9 @@ __all__ = [
     "RiskWeightsConfig",
     "SafetyConfig",
     "SafetyViolationRecord",
+    "SimulatedCloudSink",
+    "StepPersistenceResult",
+    "SyncDrainReport",
     "TensorSpec",
     "ThresholdsConfig",
     "deterministic_alert_id",
