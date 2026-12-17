@@ -9,7 +9,7 @@ for zero-socket integration tests), while embedded mode calls the in-process
 
 from __future__ import annotations
 
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -36,12 +36,21 @@ from gridmind.edge_runtime.ecrio_adapter import (
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode, SyncDrainReport
 from gridmind.schemas import (
+    DigitalTwinTopologySnapshot,
     EcrioAlertEnvelope,
     EnergyAccountingResponse,
     FlisrIncidentRecord,
     FlisrIncidentStatus,
+    InjectionType,
+    InteractiveSimulationStateResponse,
     NtlCaseListResponse,
+    ReportFormat,
+    ReportScope,
+    ScenarioInjectionRequest,
+    ScenarioInjectionResponse,
     SeverityLevel,
+    SimulationControlAction,
+    SimulationControlRequest,
     SyncStatus,
     TransformerFleetSummary,
     UnifiedDecisionLogResponse,
@@ -338,6 +347,117 @@ class DashboardClient:
             raise DashboardClientError(
                 f"invalid ScenarioTracePayload from gateway: {exc}"
             ) from exc
+
+    # --------------------- interactive product API ------------------------- #
+    def get_digital_twin_topology(self) -> DigitalTwinTopologySnapshot:
+        if self._adapter is not None:
+            return self._adapter.get_digital_twin_topology()
+        return self._request_model(
+            "GET", "/api/v1/twin/topology", DigitalTwinTopologySnapshot
+        )
+
+    def get_twin_topology(self) -> DigitalTwinTopologySnapshot:
+        return self.get_digital_twin_topology()
+
+    def get_simulation_state(self) -> InteractiveSimulationStateResponse:
+        if self._adapter is not None:
+            return self._adapter.get_interactive_simulation_state()
+        return self._request_model(
+            "GET",
+            "/api/v1/simulation/state",
+            InteractiveSimulationStateResponse,
+        )
+
+    def control_simulation(
+        self,
+        action: SimulationControlAction,
+        *,
+        steps: int = 1,
+        speed_multiplier: float | None = None,
+        feeder_id: str | None = None,
+        scenario_id: str | None = None,
+    ) -> InteractiveSimulationStateResponse:
+        if self._adapter is not None:
+            request = SimulationControlRequest.model_validate(
+                {
+                    "action": action,
+                    "steps": steps,
+                    "speed_multiplier": speed_multiplier,
+                    "feeder_id": feeder_id,
+                    "scenario_id": scenario_id,
+                }
+            )
+            return self._adapter.control_interactive_simulation(request)
+        body: dict[str, object] = {"action": action, "steps": steps}
+        if speed_multiplier is not None:
+            body["speed_multiplier"] = speed_multiplier
+        if feeder_id is not None:
+            body["feeder_id"] = feeder_id
+        if scenario_id is not None:
+            body["scenario_id"] = scenario_id
+        return self._request_model(
+            "POST",
+            "/api/v1/simulation/control",
+            InteractiveSimulationStateResponse,
+            json_body=body,
+        )
+
+    def inject_scenario_disturbance(
+        self,
+        injection_type: InjectionType | None = None,
+        *,
+        request: ScenarioInjectionRequest | None = None,
+        target_asset: str | None = None,
+        severity: float = 1.0,
+        notes: str = "",
+        fault_type: Literal["SLG", "LL", "THREE_PHASE"] = "SLG",
+        renewable_mode: Literal["CLOUD_DROP", "SURGE"] = "CLOUD_DROP",
+    ) -> ScenarioInjectionResponse:
+        if request is None:
+            if injection_type is None:
+                raise DashboardClientError(
+                    "inject_scenario_disturbance requires injection_type or request"
+                )
+            validation_payload: dict[str, object] = {
+                "injection_type": injection_type,
+                "target_asset": target_asset,
+                "severity": severity,
+                "notes": notes,
+                "fault_type": fault_type,
+                "renewable_mode": renewable_mode,
+            }
+            try:
+                validated = ScenarioInjectionRequest.model_validate(
+                    validation_payload
+                )
+            except ValidationError as exc:
+                raise DashboardClientError(
+                    f"invalid scenario injection request: {exc}"
+                ) from exc
+        else:
+            validated = request
+        if self._adapter is not None:
+            return self._adapter.inject_scenario_disturbance(validated)
+        body = validated.model_dump(mode="json")
+        return self._request_model(
+            "POST",
+            "/api/v1/simulation/inject",
+            ScenarioInjectionResponse,
+            json_body=body,
+        )
+
+    def export_report(self, scope: ReportScope, fmt: ReportFormat) -> bytes:
+        if self._adapter is not None:
+            result = self._adapter.export_report(scope, fmt)
+            return result.content
+        response = self._http_request(
+            "GET", f"/api/v1/reports/export/{scope}/{fmt}"
+        )
+        self._raise_for_status(response)
+        return response.content
+
+    def download_report(self, scope: ReportScope, fmt: ReportFormat) -> bytes:
+        return self.export_report(scope, fmt)
 
     # ------------------------ unified platform API -------------------------- #
     def get_unified_overview(self) -> UnifiedPlatformHealthSnapshot:

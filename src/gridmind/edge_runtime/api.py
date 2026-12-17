@@ -21,7 +21,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from gridmind.edge_runtime.ecrio_adapter import (
@@ -55,15 +55,22 @@ from gridmind.edge_runtime.onnx_plugin_host import (
     PluginSchemaError,
 )
 from gridmind.schemas import (
+    DigitalTwinTopologySnapshot,
     EcrioAlertEnvelope,
     EnergyAccountingResponse,
     FlisrIncidentRecord,
     FlisrIncidentStatus,
     GridMindModel,
+    InteractiveSimulationStateResponse,
     NtlCaseCloseRequest,
     NtlCaseDispatchRequest,
     NtlCaseListResponse,
+    ReportFormat,
+    ReportScope,
+    ScenarioInjectionRequest,
+    ScenarioInjectionResponse,
     SeverityLevel,
+    SimulationControlRequest,
     SyncStatus,
     TransformerFleetSummary,
     UnifiedDecisionLogResponse,
@@ -210,6 +217,14 @@ def create_app(
                 "description": (
                     "Composite five-module platform health score, cross-module "
                     "feedback loop status and auditable decision-trace log."
+                ),
+            },
+            {
+                "name": "Interactive Product & Reporting",
+                "description": (
+                    "Visual digital twin topology, interactive playback controls, "
+                    "eight bounded scenario disturbance injectors, and downloadable "
+                    "CSV/JSON/PDF/PNG engineering reports."
                 ),
             },
             {
@@ -621,6 +636,63 @@ def create_app(
             loop_code=loop_code,
             source_module=source_module,
             limit=limit,
+        )
+
+    @app.get(
+        "/api/v1/twin/topology",
+        response_model=DigitalTwinTopologySnapshot,
+        tags=["Interactive Product & Reporting"],
+    )
+    def get_twin_topology() -> DigitalTwinTopologySnapshot:
+        return ensure_adapter().get_digital_twin_topology()
+
+    @app.get(
+        "/api/v1/simulation/state",
+        response_model=InteractiveSimulationStateResponse,
+        tags=["Interactive Product & Reporting"],
+    )
+    def get_simulation_state() -> InteractiveSimulationStateResponse:
+        return ensure_adapter().get_interactive_simulation_state()
+
+    @app.post(
+        "/api/v1/simulation/control",
+        response_model=InteractiveSimulationStateResponse,
+        tags=["Interactive Product & Reporting"],
+        responses={
+            400: {"model": ErrorDetailResponse},
+            422: {"model": ErrorDetailResponse},
+        },
+    )
+    def control_simulation(
+        request: SimulationControlRequest,
+    ) -> InteractiveSimulationStateResponse:
+        return ensure_adapter().control_interactive_simulation(request)
+
+    @app.post(
+        "/api/v1/simulation/inject",
+        response_model=ScenarioInjectionResponse,
+        tags=["Interactive Product & Reporting"],
+        responses={
+            400: {"model": ErrorDetailResponse},
+            422: {"model": ErrorDetailResponse},
+        },
+    )
+    def inject_simulation(
+        request: ScenarioInjectionRequest,
+    ) -> ScenarioInjectionResponse:
+        return ensure_adapter().inject_scenario_disturbance(request)
+
+    @app.get(
+        "/api/v1/reports/export/{scope}/{fmt}",
+        tags=["Interactive Product & Reporting"],
+        responses={422: {"model": ErrorDetailResponse}},
+    )
+    def export_report(scope: ReportScope, fmt: ReportFormat) -> Response:
+        result = ensure_adapter().export_report(scope, fmt)
+        return Response(
+            content=result.content,
+            media_type=result.media_type,
+            headers={"Content-Disposition": result.content_disposition},
         )
 
     @app.post(

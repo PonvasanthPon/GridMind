@@ -9,10 +9,12 @@ honest generic Ecrio-compatible attribution, safety locks and field workflows.
 from __future__ import annotations
 
 import os
+from typing import Literal, cast
 
 import streamlit as st
 
 from gridmind.dashboard.charts import (
+    build_digital_twin_topology_figure,
     build_ems_dispatch_figure,
     build_feeder_topology_figure,
     build_grid_bus_voltage_figure,
@@ -36,10 +38,18 @@ from gridmind.edge_runtime.ecrio_adapter import (
     TopologyAuditResponse,
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode
+from gridmind.reporting.exporter import REPORT_SCOPE_LABELS
 from gridmind.schemas import (
     CROSS_MODULE_LOOP_CODES,
+    INJECTION_TYPES,
+    REPORT_FORMATS,
+    REPORT_SCOPES,
+    DigitalTwinNode,
     EcrioAlertEnvelope,
     FlisrIncidentRecord,
+    InjectionType,
+    ReportFormat,
+    ReportScope,
     TransformerFleetSummary,
 )
 
@@ -52,6 +62,26 @@ SCENARIO_LABELS: dict[str, str] = {
 FLISR_APPROVAL_NOTICE = "OPERATOR APPROVAL REQUIRED \u2014 DO NOT AUTO-EXECUTE"
 NTL_AUDIT_NOTICE = "AUTO-DISCONNECT DISABLED (AUDIT ONLY)"
 SAFETY_APPROVAL_LOCK = "OPERATOR APPROVAL REQUIRED"
+PRODUCT_HOME_BANNER = (
+    "Real-Time Simulated Telemetry \u2014 100% Software-Only Digital Twin | "
+    "Decision Support Only"
+)
+INJECTION_LABELS: dict[str, str] = {
+    "TRANSFORMER_OVERLOAD": "Transformer Overload (load surge)",
+    "TRANSFORMER_DEGRADATION": "Transformer Cooling Degradation",
+    "FEEDER_FAULT": "Feeder Short-Circuit Fault (SLG / LL / 3-PH)",
+    "RENEWABLE_FLUCTUATION": "Renewable Fluctuation (PV cloud drop / surge)",
+    "BATTERY_CONSTRAINT": "Battery Constraint (SoC ceiling / inverter derate)",
+    "VOLTAGE_IMBALANCE": "Voltage Imbalance (phase-load asymmetry)",
+    "ENERGY_THEFT_DISCREPANCY": "Energy Theft / Metering Discrepancy",
+    "COMMUNICATION_INTERRUPTION": "Communication Interruption (WAN + sensor bias)",
+}
+_REPORT_MIME: dict[ReportFormat, str] = {
+    "csv": "text/csv",
+    "json": "application/json",
+    "pdf": "application/pdf",
+    "png": "image/png",
+}
 
 
 @st.cache_resource
@@ -94,6 +124,549 @@ def _summary_text(summary: dict[str, object], key: str, default: str = "n/a") ->
     if value is None:
         return default
     return str(value)
+
+
+def _cached_report_bytes(
+    client: DashboardClient,
+    scope: ReportScope,
+    fmt: ReportFormat,
+    token: str,
+) -> bytes | None:
+    if st.session_state.get("_report_cache_token") != token:
+        st.session_state["_report_cache_token"] = token
+        st.session_state["_report_cache"] = {}
+    cache = st.session_state.get("_report_cache")
+    if not isinstance(cache, dict):
+        cache = {}
+        st.session_state["_report_cache"] = cache
+    cache_key = f"{scope}|{fmt}"
+    cached = cache.get(cache_key)
+    if isinstance(cached, bytes):
+        return cached
+    try:
+        content = client.export_report(scope, fmt)
+    except Exception as exc:
+        st.error(f"Failed to generate {scope} {fmt.upper()} report: {exc}")
+        return None
+    cache[cache_key] = content
+    return content
+
+
+def _render_report_download_center(
+    client: DashboardClient,
+    *,
+    key_prefix: str,
+    token: str,
+    scope: ReportScope | None = None,
+) -> None:
+    if scope is None:
+        selected_scope: ReportScope = st.selectbox(
+            "Report Scope",
+            options=list(REPORT_SCOPES),
+            format_func=lambda item: REPORT_SCOPE_LABELS[item],
+            key=f"{key_prefix}_scope",
+        )
+    else:
+        selected_scope = scope
+        st.caption(f"Analytical report scope: {REPORT_SCOPE_LABELS[scope]}")
+    columns = st.columns(4)
+    for column, fmt in zip(columns, REPORT_FORMATS, strict=True):
+        with column:
+            content = _cached_report_bytes(client, selected_scope, fmt, token)
+            if content is not None:
+                st.download_button(
+                    label=f"Download {fmt.upper()}",
+                    data=content,
+                    file_name=f"gridmind_{selected_scope}.{fmt}",
+                    mime=_REPORT_MIME[fmt],
+                    key=f"{key_prefix}_{selected_scope}_{fmt}",
+                )
+
+
+def _render_home_command_center_tab(
+    client: DashboardClient, report_token: str
+) -> None:
+    """Standalone product Home: digital twin map, injector and report center."""
+    st.subheader("Distribution Grid Digital Twin Command Center")
+    st.warning(PRODUCT_HOME_BANNER)
+    try:
+        topology = client.get_twin_topology()
+        simulation_state = client.get_simulation_state()
+    except Exception as exc:
+        st.error(f"Failed to fetch digital twin state: {exc}")
+        return
+    accounting = None
+    try:
+        accounting = client.get_ntl_accounting()
+    except Exception:
+        accounting = None
+    summary = topology.summary
+    st.caption(
+        f"Feeder {topology.feeder_id or 'n/a'} | step {topology.step} | "
+        f"telemetry_source={topology.telemetry_source} | "
+        f"integration_mode={topology.integration_mode} | "
+        f"proprietary_sdk_used: {topology.proprietary_sdk_used}"
+    )
+
+    st.markdown("#### Executive Home KPIs")
+    row_one = st.columns(4)
+    with row_one[0]:
+        st.metric(
+            "Overall Grid Health (0-100)",
+            f"{summary.platform_health_score:.1f}",
+            simulation_state.latest_platform_status,
+        )
+    with row_one[1]:
+        st.metric(
+            "Monitored Transformers",
+            str(summary.monitored_transformers),
+            "IEEE C57.91 thermal fleet",
+        )
+    with row_one[2]:
+        st.metric(
+            "Active Anomalies",
+            str(summary.active_anomalies),
+            "M4 WLS + grid audit",
+        )
+    with row_one[3]:
+        st.metric(
+            "Current Network Loading (%)",
+            f"{summary.current_network_loading_pct:.1f}%",
+            "max branch / transformer",
+        )
+    row_two = st.columns(4)
+    with row_two[0]:
+        st.metric(
+            "Renewable Generation (kW)",
+            f"{summary.renewable_generation_kw:.1f}",
+            "PV + wind simulated telemetry",
+        )
+    bess_nodes = [
+        node for node in topology.nodes if node.asset_type == "BESS"
+    ]
+    bess_modes = sorted(
+        {
+            str(node.inspector_details.get("mode", "IDLE"))
+            for node in bess_nodes
+        }
+    )
+    with row_two[1]:
+        st.metric(
+            "Battery SoC & Status",
+            f"{summary.bess_soc_pct:.1f}%",
+            ", ".join(bess_modes) if bess_modes else "BESS fleet",
+        )
+    with row_two[2]:
+        st.metric(
+            "Active Faults",
+            str(summary.active_faults),
+            "FLISR operator-approval locked",
+        )
+    waterfall = accounting.waterfall if accounting is not None else None
+    atc_loss = waterfall.atc_loss_pct if waterfall is not None else summary.atc_loss_pct
+    ntl_pct = (
+        waterfall.suspected_ntl_pct
+        if waterfall is not None
+        else summary.suspected_ntl_pct
+    )
+    with row_two[3]:
+        st.metric(
+            "Estimated Distribution Losses (AT&C % / NTL %)",
+            f"{atc_loss:.2f}%",
+            f"NTL {ntl_pct:.2f}% · audit-only",
+        )
+
+    st.markdown("#### Interactive Visual Distribution Grid Digital Twin Map")
+    st.caption(
+        "OpenDSS three-phase network graph color-coded by live asset status "
+        "(green=NORMAL, amber=WARNING, red=CRITICAL/FAULTED). "
+        "Real-Time Simulated Telemetry (Software-Only Digital Twin)."
+    )
+    st.plotly_chart(
+        build_digital_twin_topology_figure(topology),
+        width="stretch",
+        key="digital_twin_topology_figure",
+    )
+
+    st.markdown("#### Asset Inspector")
+    node_by_id: dict[str, DigitalTwinNode] = {
+        node.node_id: node for node in topology.nodes
+    }
+    if node_by_id:
+        selected_node_id = str(
+            st.selectbox(
+                "Select Digital Twin Asset",
+                options=list(node_by_id),
+                format_func=lambda node_id: (
+                    f"{node_by_id[node_id].label or node_id} | "
+                    f"{node_by_id[node_id].asset_type} | "
+                    f"{node_by_id[node_id].status}"
+                ),
+                key="asset_inspector_select",
+            )
+        )
+        selected_node = node_by_id[selected_node_id]
+        inspector_cols = st.columns(5)
+        with inspector_cols[0]:
+            st.metric("Asset Type", selected_node.asset_type)
+        with inspector_cols[1]:
+            st.metric("Voltage (p.u.)", f"{selected_node.voltage_pu:.4f}")
+        with inspector_cols[2]:
+            st.metric("Loading (%)", f"{selected_node.loading_pct:.1f}%")
+        with inspector_cols[3]:
+            st.metric("Status", selected_node.status)
+        with inspector_cols[4]:
+            st.metric("Observability", selected_node.observability_tier)
+        st.dataframe(
+            [
+                {"field": key, "value": str(value)}
+                for key, value in sorted(selected_node.inspector_details.items())
+            ],
+            width="stretch",
+            hide_index=True,
+            key="asset_inspector_details_table",
+        )
+    else:
+        st.info("No digital twin assets available for inspection.")
+
+    st.markdown("#### Interactive Simulation & Scenario Injection Control Panel")
+    st.caption(
+        "Playback controls run the deterministic in-memory OpenDSS + ONNX + "
+        "MILP digital twin. Every disturbance is reversible on Reset."
+    )
+    panel_cols = st.columns(5)
+    with panel_cols[0]:
+        st.metric("Simulation Status", simulation_state.status)
+    with panel_cols[1]:
+        st.metric(
+            "Step Progress",
+            f"{simulation_state.current_step} / {simulation_state.total_steps}",
+        )
+    with panel_cols[2]:
+        st.metric("Playback Speed", f"{simulation_state.speed_multiplier:g}x")
+    with panel_cols[3]:
+        st.metric(
+            "Telemetry Source",
+            "SIMULATED",
+            "REAL_TIME_SIMULATED_TELEMETRY",
+        )
+    with panel_cols[4]:
+        st.metric(
+            "Active Injections",
+            str(len(simulation_state.active_injections)),
+        )
+    scenario_options = ["scenario_a", "scenario_b", "scenario_c"]
+    default_scenario = (
+        simulation_state.scenario_id
+        if simulation_state.scenario_id in scenario_options
+        else "scenario_a"
+    )
+    default_feeder = (
+        simulation_state.feeder_id
+        if simulation_state.feeder_id in ("ieee13", "ieee123")
+        else "ieee13"
+    )
+    select_cols = st.columns(4)
+    with select_cols[0]:
+        selected_scenario = str(
+            st.selectbox(
+                "Simulation Scenario",
+                options=scenario_options,
+                index=scenario_options.index(default_scenario),
+                key="home_sim_scenario",
+            )
+        )
+    with select_cols[1]:
+        feeder_options = ["ieee13", "ieee123"]
+        selected_feeder = str(
+            st.selectbox(
+                "Simulation Feeder",
+                options=feeder_options,
+                index=feeder_options.index(default_feeder),
+                key="home_sim_feeder",
+            )
+        )
+    speed_options = [1.0, 2.0, 5.0, 10.0]
+    with select_cols[2]:
+        selected_speed = float(
+            st.selectbox(
+                "Speed (1x / 2x / 5x / 10x)",
+                options=speed_options,
+                key="home_sim_speed",
+            )
+        )
+    with select_cols[3]:
+        st.caption(
+            f"Cloud link: {'ONLINE' if simulation_state.cloud_connected else 'OFFLINE'}"
+            f" | last step {simulation_state.last_step_latency_ms:.1f} ms"
+        )
+    control_cols = st.columns(6)
+    control_actions: tuple[tuple[str, str, dict[str, object]], ...] = (
+        ("Start", "START", {}),
+        ("Pause", "PAUSE", {}),
+        ("Step +1", "STEP", {"steps": 1}),
+        ("Step +4", "STEP", {"steps": 4}),
+        (
+            "Reset",
+            "RESET",
+            {"feeder_id": selected_feeder, "scenario_id": selected_scenario},
+        ),
+        ("Apply Speed", "SET_SPEED", {"speed_multiplier": selected_speed}),
+    )
+    for column, (label, action, extras) in zip(
+        control_cols, control_actions, strict=True
+    ):
+        with column:
+            button_key = f"home_sim_{label.lower().replace(' ', '_').replace('+', '')}"
+            if st.button(label, key=button_key):
+                try:
+                    if action == "RESET":
+                        client.control_simulation(
+                            "RESET",
+                            feeder_id=str(extras["feeder_id"]),
+                            scenario_id=str(extras["scenario_id"]),
+                        )
+                    elif action == "STEP":
+                        client.control_simulation(
+                            "STEP", steps=int(str(extras["steps"]))
+                        )
+                    elif action == "SET_SPEED":
+                        client.control_simulation(
+                            "SET_SPEED",
+                            speed_multiplier=float(str(extras["speed_multiplier"])),
+                        )
+                    else:
+                        client.control_simulation(
+                            "START" if action == "START" else "PAUSE"
+                        )
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Simulation control failed: {exc}")
+
+    timeline = simulation_state.recent_timeline
+    if timeline:
+        scrubber_max = max(len(timeline) - 1, 1)
+        selected_index = int(
+            st.slider(
+                "Replay Scrubber — Simulated Steps",
+                min_value=0,
+                max_value=scrubber_max,
+                value=min(len(timeline) - 1, scrubber_max),
+                step=1,
+                key="home_replay_scrubber",
+            )
+        )
+        selected_index = min(selected_index, len(timeline) - 1)
+        replay_entry = timeline[selected_index]
+        replay_cols = st.columns(6)
+        with replay_cols[0]:
+            st.metric("Replay Step", str(replay_entry.sim_step))
+        with replay_cols[1]:
+            st.metric(
+                "Substation Import (kW)",
+                f"{replay_entry.substation_import_kw:.1f}",
+            )
+        with replay_cols[2]:
+            st.metric(
+                "Renewable Gen (kW)",
+                f"{replay_entry.pv_generation_kw + replay_entry.wind_generation_kw:.1f}",
+            )
+        with replay_cols[3]:
+            st.metric(
+                "Transformer Hot-Spot (C)",
+                f"{replay_entry.transformer_hot_spot_c:.1f}",
+            )
+        with replay_cols[4]:
+            st.metric(
+                "Health Score",
+                f"{replay_entry.platform_health_score:.1f}",
+            )
+        with replay_cols[5]:
+            st.metric(
+                "Alerts / Directives",
+                f"{replay_entry.alerts_count} / {replay_entry.directives_count}",
+            )
+        st.caption(
+            f"Replay state at step {replay_entry.sim_step}: anomaly="
+            f"{replay_entry.grid_anomaly_mode} | condition="
+            f"{replay_entry.operating_condition} | active injections="
+            f"{', '.join(replay_entry.active_injections) or 'none'}"
+        )
+    else:
+        st.info(
+            "Replay scrubber: no simulated steps recorded yet — press Step +1 / "
+            "Step +4 or Inject Scenario to populate the timeline."
+        )
+
+    st.markdown("##### 8-Scenario Disturbance Injector")
+    injection_cols = st.columns(4)
+    with injection_cols[0]:
+        injection_type = cast(
+            InjectionType,
+            str(
+                st.selectbox(
+                    "Disturbance Scenario Injector",
+                    options=list(INJECTION_TYPES),
+                    format_func=lambda item: INJECTION_LABELS.get(item, item),
+                    key="home_injection_type",
+                )
+            ),
+        )
+    with injection_cols[1]:
+        injection_target = str(
+            st.text_input(
+                "Target Asset (optional)",
+                value="",
+                key="home_injection_target",
+            )
+        )
+    with injection_cols[2]:
+        injection_severity = float(
+            st.number_input(
+                "Severity (0.1 - 3.0)",
+                min_value=0.1,
+                max_value=3.0,
+                value=1.0,
+                step=0.1,
+                key="home_injection_severity",
+            )
+        )
+    with injection_cols[3]:
+        injection_notes = str(
+            st.text_input(
+                "Injection Notes",
+                value="",
+                key="home_injection_notes",
+            )
+        )
+    inject_option_cols = st.columns(2)
+    fault_choice: Literal["SLG", "LL", "THREE_PHASE"] = "SLG"
+    renewable_choice: Literal["CLOUD_DROP", "SURGE"] = "CLOUD_DROP"
+    if injection_type == "FEEDER_FAULT":
+        with inject_option_cols[0]:
+            fault_choice = cast(
+                Literal["SLG", "LL", "THREE_PHASE"],
+                str(
+                    st.selectbox(
+                        "Short-Circuit Fault Type",
+                        options=["SLG", "LL", "THREE_PHASE"],
+                        key="home_injection_fault_type",
+                    )
+                ),
+            )
+    elif injection_type == "RENEWABLE_FLUCTUATION":
+        with inject_option_cols[0]:
+            renewable_choice = cast(
+                Literal["CLOUD_DROP", "SURGE"],
+                str(
+                    st.selectbox(
+                        "Renewable Fluctuation Mode",
+                        options=["CLOUD_DROP", "SURGE"],
+                        key="home_injection_renewable_mode",
+                    )
+                ),
+            )
+    with inject_option_cols[1]:
+        if st.button(
+            "Inject Scenario",
+            key="home_inject_button",
+            type="primary",
+        ):
+            try:
+                response = client.inject_scenario_disturbance(
+                    injection_type=injection_type,
+                    target_asset=injection_target.strip() or None,
+                    severity=injection_severity,
+                    notes=injection_notes,
+                    fault_type=fault_choice,
+                    renewable_mode=renewable_choice,
+                )
+                st.session_state["last_injection_response"] = response.model_dump(
+                    mode="json"
+                )
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Scenario injection failed: {exc}")
+    last_injection = st.session_state.get("last_injection_response")
+    if isinstance(last_injection, dict):
+        modules = ", ".join(
+            str(item) for item in last_injection.get("responding_modules", [])
+        )
+        st.success(
+            f"Injection {last_injection.get('injection_type')} executed at step "
+            f"{last_injection.get('step')} — responding modules: {modules or 'none'}"
+        )
+        resp_cols = st.columns(4)
+        with resp_cols[0]:
+            st.metric(
+                "Updated Health Score",
+                f"{float(last_injection.get('updated_health_score', 0.0)):.1f}",
+            )
+        with resp_cols[1]:
+            st.metric(
+                "New Alerts",
+                str(last_injection.get("new_alert_count", 0)),
+            )
+        with resp_cols[2]:
+            st.metric(
+                "Telemetry Source",
+                str(last_injection.get("telemetry_source", "")),
+            )
+        with resp_cols[3]:
+            st.metric(
+                "Safety Locks",
+                "HITL / Audit-Only",
+                "auto_disconnect=False",
+            )
+        directive_list = last_injection.get("responding_directives", [])
+        if directive_list:
+            st.caption(
+                "Cross-module directives fired: "
+                + ", ".join(str(item) for item in directive_list)
+            )
+        details = last_injection.get("details")
+        if isinstance(details, dict) and details:
+            st.dataframe(
+                [
+                    {"field": key, "value": str(value)}
+                    for key, value in sorted(details.items())
+                ],
+                width="stretch",
+                hide_index=True,
+                key="home_injection_response_details",
+            )
+    if simulation_state.active_injections:
+        st.markdown("##### Active Disturbance Injections")
+        st.dataframe(
+            [
+                {
+                    "injection_type": item.injection_type,
+                    "target_asset": item.target_asset or "",
+                    "severity": item.severity,
+                    "started_step": item.started_step,
+                    "responding_modules": ", ".join(item.responding_modules),
+                    "reversible": item.reversible,
+                    "requires_operator_approval": item.requires_operator_approval,
+                    "auto_disconnect": item.auto_disconnect,
+                }
+                for item in simulation_state.active_injections
+            ],
+            width="stretch",
+            hide_index=True,
+            key="home_active_injections_table",
+        )
+
+    st.markdown("#### Analytical Report Download Center (Unified + M1-M5)")
+    st.caption(
+        "One-click browser downloads of live simulated engineering reports in "
+        "CSV, JSON, PDF 1.4 and PNG chart formats."
+    )
+    _render_report_download_center(
+        client,
+        key_prefix="home_report",
+        token=report_token,
+        scope=None,
+    )
 
 
 def _render_unified_overview_tab(client: DashboardClient) -> None:
@@ -301,6 +874,7 @@ def _render_topology_tab(
     trace: ScenarioTracePayload | None,
     selected_step: int,
     selected_trace: ScenarioStepTrace | None,
+    report_token: str = "",
 ) -> None:
     """Upgraded Module 4 grid monitoring, observability and audit tab."""
     try:
@@ -642,6 +1216,15 @@ def _render_topology_tab(
             )
 
 
+    _render_report_download_center(
+        client,
+        key_prefix="module_m4_report",
+        token=report_token,
+        scope="m4_state_estimation",
+    )
+
+
+
 def _format_minutes(value: float | None) -> str:
     if value is None:
         return "N/A (>120 min)"
@@ -651,13 +1234,21 @@ def _format_minutes(value: float | None) -> str:
 
 
 def _render_transformer_tab(
+    client: DashboardClient,
     trace: ScenarioTracePayload | None,
     selected_step: int,
     selected_trace: ScenarioStepTrace | None,
     fleet: TransformerFleetSummary | None = None,
+    report_token: str = "",
 ) -> None:
     if trace is None or selected_trace is None:
         st.info("Run a scenario to populate IEEE C57.91 transformer thermal traces.")
+        _render_report_download_center(
+            client,
+            key_prefix="module_m1_report",
+            token=report_token,
+            scope="m1_transformer",
+        )
         return
     st.plotly_chart(
         build_transformer_thermal_figure(trace.steps, selected_step),
@@ -725,16 +1316,32 @@ def _render_transformer_tab(
         st.info("Run a scenario to populate the ranked transformer fleet health matrix.")
 
 
+    _render_report_download_center(
+        client,
+        key_prefix="module_m1_report",
+        token=report_token,
+        scope="m1_transformer",
+    )
+
+
+
 def _render_flisr_tab(
     client: DashboardClient,
     selected_trace: ScenarioStepTrace | None,
     selected_step: int,
     incidents: list[FlisrIncidentRecord],
+    report_token: str = "",
 ) -> None:
     del selected_step
     st.warning(FLISR_APPROVAL_NOTICE)
     if selected_trace is None and not incidents:
         st.info("Run a scenario to populate Module 2 fault detection and FLISR plans.")
+        _render_report_download_center(
+            client,
+            key_prefix="module_m2_report",
+            token=report_token,
+            scope="m2_fault_flisr",
+        )
         return
     if selected_trace is not None:
         if selected_trace.flisr_fault_detected:
@@ -773,6 +1380,12 @@ def _render_flisr_tab(
     if not incidents:
         st.info("No persisted FLISR incidents available yet.")
         st.caption("Safety lock: " + FLISR_APPROVAL_NOTICE)
+        _render_report_download_center(
+            client,
+            key_prefix="module_m2_report",
+            token=report_token,
+            scope="m2_fault_flisr",
+        )
         return
 
     options = [incident.incident_id for incident in incidents]
@@ -1026,11 +1639,21 @@ def _render_flisr_tab(
     st.caption("Safety lock: " + FLISR_APPROVAL_NOTICE)
 
 
+    _render_report_download_center(
+        client,
+        key_prefix="module_m2_report",
+        token=report_token,
+        scope="m2_fault_flisr",
+    )
+
+
+
 def _render_ems_tab(
     client: DashboardClient,
     trace: ScenarioTracePayload | None,
     selected_step: int,
     selected_trace: ScenarioStepTrace | None,
+    report_token: str = "",
 ) -> None:
     """Upgraded Module 3 renewable microgrid EMS, autonomy and schedule tab."""
     try:
@@ -1278,8 +1901,19 @@ def _render_ems_tab(
         )
 
 
+    _render_report_download_center(
+        client,
+        key_prefix="module_m3_report",
+        token=report_token,
+        scope="m3_microgrid",
+    )
+
+
+
 def _render_ntl_tab(
-    client: DashboardClient, trace: ScenarioTracePayload | None
+    client: DashboardClient,
+    trace: ScenarioTracePayload | None,
+    report_token: str = "",
 ) -> None:
     """Upgraded Module 5 energy accounting, AT&C/NTL separation and cases."""
     st.error(f"{NTL_AUDIT_NOTICE} \u2014 AUTO-DISCONNECT: DISABLED (AUDIT ONLY)")
@@ -1668,6 +2302,15 @@ def _render_ntl_tab(
                 )
     st.caption("Safety lock: " + NTL_AUDIT_NOTICE)
 
+    _render_report_download_center(
+        client,
+        key_prefix="module_m5_report",
+        token=report_token,
+        scope="m5_ntl_accounting",
+    )
+
+
+
 def _render_field_console_tab(
     client: DashboardClient,
     plugins: list[PluginRegistryEntry],
@@ -1864,7 +2507,8 @@ def render_app(client: DashboardClient) -> None:
     except Exception as exc:
         st.error(f"GRIDMIND gateway unavailable: {exc}")
         return
-    st.title("GRIDMIND \u2014 Edge AI Distribution Grid Operations Console")
+    st.title("GRIDMIND \u2014 Distribution Grid Intelligence Platform")
+    st.warning(PRODUCT_HOME_BANNER)
     profile = initial_heartbeat.compatibility_profile
     st.markdown(
         f"**Gateway:** `{initial_heartbeat.gateway_id}` | "
@@ -2027,6 +2671,28 @@ def render_app(client: DashboardClient) -> None:
         st.error(f"Failed to fetch edge gateway state: {exc}")
         return
 
+    try:
+        interactive_state = client.get_simulation_state()
+        interactive_token = (
+            f"{interactive_state.feeder_id}|{interactive_state.scenario_id}|"
+            f"{interactive_state.current_step}|"
+            f"{interactive_state.latest_health_score}|"
+            f"{len(interactive_state.recent_timeline)}|"
+            f"{len(interactive_state.active_injections)}"
+        )
+    except Exception:
+        interactive_token = "no-interactive"
+    trace_token = (
+        f"{trace.scenario_id}|{len(trace.steps)}|{trace.summary.alerts_generated}"
+        if trace is not None
+        else "no-trace"
+    )
+    report_token = (
+        f"{heartbeat.total_alerts}|{heartbeat.pending_outbox_count}|"
+        f"{len(alerts)}|{len(escalations)}|{selected_step}|"
+        f"{interactive_token}|{trace_token}"
+    )
+
     if trace is not None and trace.steps:
         selected_step = max(0, min(selected_step, len(trace.steps) - 1))
         selected_trace: ScenarioStepTrace | None = trace.steps[selected_step]
@@ -2062,6 +2728,7 @@ def render_app(client: DashboardClient) -> None:
         )
 
     (
+        tab_home,
         tab_unified,
         tab_topology,
         tab_transformer,
@@ -2071,6 +2738,7 @@ def render_app(client: DashboardClient) -> None:
         tab_field,
     ) = st.tabs(
         [
+            "Home — Digital Twin Command Center",
             "Executive Overview — Unified Platform",
             "Grid Monitoring & State Estimation (M4)",
             "Transformer Health (M1)",
@@ -2080,18 +2748,30 @@ def render_app(client: DashboardClient) -> None:
             "Ecrio Field Console (iota-e/dm/dg)",
         ]
     )
+    with tab_home:
+        _render_home_command_center_tab(client, report_token)
     with tab_unified:
         _render_unified_overview_tab(client)
+        _render_report_download_center(
+            client,
+            key_prefix="unified_report",
+            token=report_token,
+            scope="unified",
+        )
     with tab_topology:
-        _render_topology_tab(client, trace, selected_step, selected_trace)
+        _render_topology_tab(client, trace, selected_step, selected_trace, report_token)
     with tab_transformer:
-        _render_transformer_tab(trace, selected_step, selected_trace, fleet)
+        _render_transformer_tab(
+            client, trace, selected_step, selected_trace, fleet, report_token
+        )
     with tab_flisr:
-        _render_flisr_tab(client, selected_trace, selected_step, flisr_incidents)
+        _render_flisr_tab(
+            client, selected_trace, selected_step, flisr_incidents, report_token
+        )
     with tab_ems:
-        _render_ems_tab(client, trace, selected_step, selected_trace)
+        _render_ems_tab(client, trace, selected_step, selected_trace, report_token)
     with tab_ntl:
-        _render_ntl_tab(client, trace)
+        _render_ntl_tab(client, trace, report_token)
     with tab_field:
         _render_field_console_tab(
             client, plugins, alerts, escalations, connectivity

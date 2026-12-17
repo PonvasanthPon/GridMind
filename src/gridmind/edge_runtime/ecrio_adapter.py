@@ -20,7 +20,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import yaml
@@ -81,6 +81,7 @@ from gridmind.schemas import (
     BusObservabilityEntry,
     CrossModuleDirective,
     CustomerImpactSummary,
+    DigitalTwinTopologySnapshot,
     DispatchPlanEvent,
     DtZoneEnergyBalance,
     EcrioAlertEnvelope,
@@ -95,6 +96,7 @@ from gridmind.schemas import (
     GridAnomalyMode,
     GridConstraintAudit,
     GridMindModel,
+    InteractiveSimulationStateResponse,
     LoadingConstraintRecord,
     MeasurementSourceCounts,
     MicrogridAdvisory,
@@ -109,8 +111,14 @@ from gridmind.schemas import (
     NtlRootCauseClass,
     PhaseImbalanceHotspot,
     ProtectionSafetyReport,
+    ReportFormat,
+    ReportScope,
     ReversePowerFlowBranch,
+    ScenarioInjectionRequest,
+    ScenarioInjectionResponse,
     SeverityLevel,
+    SimulationControlRequest,
+    SimulationTimelineEntry,
     SourceModule,
     StateEstimateResult,
     SyncStatus,
@@ -129,6 +137,7 @@ from gridmind.simulation import (
     TransformerThermalBank,
     load_c5791_config,
 )
+from gridmind.simulation.interactive_controller import InteractiveSimulationController
 from gridmind.simulation.scenario_runner import ScenarioRunner, load_scenario_config
 from gridmind.simulation.virtual_sensors import (
     SensorConfig,
@@ -140,6 +149,9 @@ from gridmind.telemetry import (
     TelemetryPublisher,
     TelemetrySubscriber,
 )
+
+if TYPE_CHECKING:
+    from gridmind.reporting.exporter import ReportExportResult
 
 Array = np.ndarray[Any, Any]
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -869,6 +881,7 @@ class EcrioAdapterService:
         self._latest_cross_module_directives: tuple[CrossModuleDirective, ...] | None = (
             None
         )
+        self._interactive_controller: InteractiveSimulationController | None = None
         self._closed = False
 
     @classmethod
@@ -1400,6 +1413,7 @@ class EcrioAdapterService:
             store=self._store,
             resilience=self._resilience,
             ntl_window_steps=loss_config.window_steps,
+            owns_store=False,
         )
 
     def _duplicate_delivery_count(self) -> int:
@@ -1577,6 +1591,7 @@ class EcrioAdapterService:
         if not scenario_path.is_file():
             raise AdapterValidationError(f"scenario configuration not found: {scenario_path}")
         with self._scenario_lock:
+            self._dispose_interactive_controller()
             return self._execute_scenario(request, scenario_path)
 
     def _execute_scenario(
@@ -2215,6 +2230,7 @@ class EcrioAdapterService:
     ) -> TopologyAuditResponse:
         """Run an isolated WLS + LNR + topology + 7th-plugin audit."""
         with self._scenario_lock:
+            self._dispose_interactive_controller()
             return self._execute_topology_audit(request)
 
     def _execute_topology_audit(
@@ -3076,9 +3092,142 @@ class EcrioAdapterService:
         self._persist_escalation(transcript)
         return updated
 
+    # -------------------- interactive product layer (v3.0.0) --------------- #
+    def _dispose_interactive_controller(self) -> None:
+        if self._interactive_controller is not None:
+            try:
+                self._interactive_controller.close()
+            finally:
+                self._interactive_controller = None
+
+    def _absorb_interactive_output(
+        self, output: EdgeStepOutput, pipeline: GridMindEdgePipeline
+    ) -> None:
+        """Project one interactive step into the adapter's live module state."""
+        frame = output.frame
+        if output.grid_audit is not None:
+            self._last_grid_estimate = output.state_estimate
+            self._last_grid_audit = output.grid_audit
+            self._last_grid_anomaly = output.grid_anomaly
+            self._last_grid_feeder_id = frame.feeder_id
+        self._last_microgrid_status = pipeline.ems_coordinator.status_snapshot()
+        self._last_microgrid_schedule = pipeline.ems_coordinator.last_schedule
+        self._last_unified_health = output.unified_health
+        fleet = pipeline.transformer_monitor.get_fleet_summary()
+        self._latest_fleet = fleet if fleet.total_assets > 0 else None
+        self._latest_cross_module_directives = None
+        if output.ntl_audit is not None and output.ntl_audit.accounting is not None:
+            self._last_ntl_accounting = output.ntl_audit.accounting
+            self._last_ntl_zones = tuple(output.ntl_audit.dt_zones)
+            self._last_ntl_feeder_id = output.ntl_audit.feeder_id
+            self._last_ntl_step = int(frame.sim_step)
+            self._last_ntl_timestamp = frame.timestamp_utc
+
+    def _ensure_interactive_controller(self) -> InteractiveSimulationController:
+        if self._closed:
+            raise RuntimeError("EcrioAdapterService is closed")
+        if self._interactive_controller is None:
+            scenario_paths = {
+                "scenario_a": self._config.scenarios.scenario_a,
+                "scenario_b": self._config.scenarios.scenario_b,
+                "scenario_c": self._config.scenarios.scenario_c,
+            }
+            feeder_paths = {
+                "ieee13": "configs/feeder_ieee13.yaml",
+                "ieee123": "configs/feeder_ieee123.yaml",
+            }
+            self._interactive_controller = InteractiveSimulationController(
+                project_root=self._project_root,
+                scenario_paths=scenario_paths,
+                feeder_paths=feeder_paths,
+                pipeline_factory=self._build_pipeline,
+                on_step=self._absorb_interactive_output,
+                default_scenario_id="scenario_a",
+                default_feeder_id="ieee13",
+            )
+        return self._interactive_controller
+
+    def get_digital_twin_topology(self) -> DigitalTwinTopologySnapshot:
+        """Return the live visual distribution-grid digital twin snapshot."""
+        with self._scenario_lock:
+            controller = self._ensure_interactive_controller()
+            return controller.topology_snapshot()
+
+    def get_interactive_simulation_state(
+        self,
+    ) -> InteractiveSimulationStateResponse:
+        """Return current interactive playback state and recent timeline."""
+        with self._scenario_lock:
+            controller = self._ensure_interactive_controller()
+            return controller.state()
+
+    def control_interactive_simulation(
+        self, request: SimulationControlRequest
+    ) -> InteractiveSimulationStateResponse:
+        """Apply START/PAUSE/STEP/RESET/SET_SPEED to the live simulator."""
+        with self._scenario_lock:
+            controller = self._ensure_interactive_controller()
+            try:
+                return controller.apply_control(request)
+            except (ValueError, KeyError) as exc:
+                raise AdapterValidationError(str(exc)) from exc
+
+    def inject_scenario_disturbance(
+        self, request: ScenarioInjectionRequest
+    ) -> ScenarioInjectionResponse:
+        """Inject one bounded disturbance and return immediate cross-module state."""
+        with self._scenario_lock:
+            controller = self._ensure_interactive_controller()
+            try:
+                return controller.inject(request)
+            except (ValueError, KeyError) as exc:
+                raise AdapterValidationError(str(exc)) from exc
+
+    def export_report(
+        self, scope: ReportScope, fmt: ReportFormat
+    ) -> "ReportExportResult":
+        """Build and export a downloadable CSV/JSON/PDF/PNG engineering report."""
+        from gridmind.reporting.exporter import (
+            ReportExportResult,
+            ReportSources,
+            build_report_payload,
+            export_report_payload,
+        )
+
+        with self._scenario_lock:
+            topology = (
+                self._interactive_controller.topology_snapshot()
+                if self._interactive_controller is not None
+                else None
+            )
+            history: tuple[SimulationTimelineEntry, ...] = (
+                tuple(self._interactive_controller.replay_history())
+                if self._interactive_controller is not None
+                else ()
+            )
+            sources = ReportSources(
+                unified=self.get_unified_overview(),
+                fleet=self.get_transformer_fleet(),
+                grid_state=self.get_grid_state(),
+                microgrid_status=self.get_microgrid_status(),
+                microgrid_schedule=self.get_microgrid_schedule(),
+                accounting=self.get_ntl_accounting(),
+                alerts=tuple(self.list_alerts(limit=200)),
+                flisr_incidents=tuple(self.list_flisr_incidents(limit=100)),
+                trace=self.get_latest_trace(),
+                topology=topology,
+                history=history,
+            )
+            payload = build_report_payload(scope, sources)
+            result = export_report_payload(payload, fmt)
+            if not isinstance(result, ReportExportResult):
+                raise RuntimeError("unexpected report export result")
+            return result
+
     # ------------------------------- lifecycle ------------------------------ #
     def close(self) -> None:
         if not self._closed:
+            self._dispose_interactive_controller()
             self._store.close()
             self._closed = True
 

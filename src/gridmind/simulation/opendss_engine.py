@@ -1147,8 +1147,13 @@ class OpenDSSEngine:
 
         conductance = 1.0 / r_ohm
         nodes = ".".join(str(phase) for phase in selected)
+        element_exists = (
+            dss.Circuit.SetActiveElement(_FAULT_ELEMENT) >= 0
+            and dss.CktElement.Name().strip().lower() == _FAULT_ELEMENT.lower()
+        )
+        verb = "Edit" if (self._fault_created or element_exists) else "New"
         dss.Text.Command(
-            f"{'Edit' if self._fault_created else 'New'} {_FAULT_ELEMENT} "
+            f"{verb} {_FAULT_ELEMENT} "
             f"Bus1={bus}.{nodes} Phases={len(selected)} R={r_ohm} "
             f"GMatrix={self._fault_gmatrix(fault_type, len(selected), conductance)}"
         )
@@ -1177,7 +1182,11 @@ class OpenDSSEngine:
     def clear_fault(self) -> None:
         """Disable the fault element and restore the pre-fault regulator taps."""
         self._require_loaded()
-        if self._fault_created:
+        element_exists = (
+            dss.Circuit.SetActiveElement(_FAULT_ELEMENT) >= 0
+            and dss.CktElement.Name().strip().lower() == _FAULT_ELEMENT.lower()
+        )
+        if self._fault_created and element_exists:
             dss.Circuit.Disable(_FAULT_ELEMENT)
         self._active_fault = None
         if self._pre_fault_taps is not None:

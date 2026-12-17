@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 import networkx as nx
 import plotly.graph_objects as go
@@ -22,6 +23,7 @@ from gridmind.edge_runtime.ecrio_adapter import (
     TopologyEdgeView,
 )
 from gridmind.schemas import (
+    DigitalTwinTopologySnapshot,
     DtZoneEnergyBalance,
     EnergyAccountingWaterfall,
     LossClassification,
@@ -1029,5 +1031,148 @@ def build_unified_cross_module_loop_figure(
         template="plotly_white",
         height=360,
         margin={"l": 10, "r": 20, "t": 50, "b": 40},
+    )
+    return figure
+
+
+_TWIN_STATUS_COLORS: dict[str, str] = {
+    "NORMAL": "#16a34a",
+    "WARNING": "#f59e0b",
+    "CRITICAL": "#dc2626",
+    "FAULTED": "#7f1d1d",
+    "OFFLINE": "#64748b",
+}
+_TWIN_ASSET_SYMBOLS: dict[str, str] = {
+    "SUBSTATION": "diamond",
+    "TRANSFORMER": "square",
+    "BUS": "circle",
+    "PV_DER": "triangle-up",
+    "WIND_DER": "triangle-right",
+    "BESS": "hexagon",
+    "CONSUMER_LOAD": "cross",
+}
+
+
+def build_digital_twin_topology_figure(
+    snapshot: DigitalTwinTopologySnapshot,
+) -> go.Figure:
+    """Interactive visual digital twin graph colored by live asset condition."""
+    positions = {node.node_id: (float(node.x), float(node.y)) for node in snapshot.nodes}
+    edge_groups: dict[str, list[Any]] = {
+        "Feeder lines / transformer links": [],
+        "Closed sectionalizing switches": [],
+        "Open tie / sectionalizing switches": [],
+        "Faulted segments": [],
+    }
+    for edge in snapshot.edges:
+        start = positions.get(edge.from_node)
+        end = positions.get(edge.to_node)
+        if start is None or end is None:
+            continue
+        if edge.is_faulted_segment:
+            group = "Faulted segments"
+        elif edge.edge_type in ("SECTIONALIZING_SWITCH", "TIE_SWITCH"):
+            group = (
+                "Closed sectionalizing switches"
+                if edge.is_closed
+                else "Open tie / sectionalizing switches"
+            )
+        else:
+            group = "Feeder lines / transformer links"
+        edge_groups[group].append(edge)
+    figure = go.Figure()
+    edge_styles: dict[str, dict[str, Any]] = {
+        "Feeder lines / transformer links": {
+            "color": "#64748b",
+            "width": 1.6,
+        },
+        "Closed sectionalizing switches": {
+            "color": "#2563eb",
+            "width": 2.4,
+        },
+        "Open tie / sectionalizing switches": {
+            "color": "#f59e0b",
+            "width": 2.6,
+            "dash": "dash",
+        },
+        "Faulted segments": {"color": "#dc2626", "width": 5.0},
+    }
+    for group_name, group_edges in edge_groups.items():
+        if not group_edges:
+            continue
+        xs: list[float | None] = []
+        ys: list[float | None] = []
+        for edge in group_edges:
+            start = positions[edge.from_node]
+            end = positions[edge.to_node]
+            xs.extend([start[0], end[0], None])
+            ys.extend([start[1], end[1], None])
+        figure.add_trace(
+            go.Scatter(
+                x=xs,
+                y=ys,
+                mode="lines",
+                name=group_name,
+                line=edge_styles[group_name],
+                hoverinfo="skip",
+            )
+        )
+    node_x = [float(node.x) for node in snapshot.nodes]
+    node_y = [float(node.y) for node in snapshot.nodes]
+    node_colors = [
+        _TWIN_STATUS_COLORS.get(str(node.status), "#64748b")
+        for node in snapshot.nodes
+    ]
+    node_symbols = [
+        _TWIN_ASSET_SYMBOLS.get(str(node.asset_type), "circle")
+        for node in snapshot.nodes
+    ]
+    node_sizes = [
+        17.0 if node.asset_type in ("SUBSTATION", "TRANSFORMER") else 11.0
+        for node in snapshot.nodes
+    ]
+    node_hover = [
+        (
+            f"<b>{node.label or node.node_id}</b><br>"
+            f"Asset: {node.asset_type}<br>"
+            f"Status: {node.status}<br>"
+            f"Voltage: {node.voltage_pu:.4f} p.u.<br>"
+            f"Loading: {node.loading_pct:.1f}%<br>"
+            f"Observability: {node.observability_tier}<br>"
+            f"Details: {str(node.inspector_details)[:220]}"
+        )
+        for node in snapshot.nodes
+    ]
+    figure.add_trace(
+        go.Scatter(
+            x=node_x,
+            y=node_y,
+            mode="markers",
+            name="Digitised grid assets",
+            text=node_hover,
+            hoverinfo="text",
+            customdata=[
+                [node.node_id, str(node.asset_type), str(node.status)]
+                for node in snapshot.nodes
+            ],
+            marker={
+                "size": node_sizes,
+                "color": node_colors,
+                "symbol": node_symbols,
+                "line": {"color": "#0f172a", "width": 1.0},
+            },
+        )
+    )
+    figure.update_layout(
+        title=(
+            "Distribution Grid Digital Twin — Live Topology & Asset Condition "
+            f"({snapshot.feeder_id or 'n/a'} · step {snapshot.step})"
+        ),
+        template="plotly_white",
+        height=620,
+        margin={"l": 20, "r": 20, "t": 55, "b": 20},
+        xaxis={"visible": False},
+        yaxis={"visible": False, "scaleanchor": "x", "scaleratio": 1},
+        legend={"orientation": "h", "y": -0.05},
     )
     return figure
