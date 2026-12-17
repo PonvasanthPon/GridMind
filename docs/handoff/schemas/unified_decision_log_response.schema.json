@@ -1,0 +1,149 @@
+{
+  "$defs": {
+    "CrossModuleDirective": {
+      "additionalProperties": false,
+      "description": "Auditable per-step closed-loop directive emitted by DecisionFusionEngine.",
+      "properties": {
+        "action_taken": {
+          "title": "Action Taken",
+          "type": "string"
+        },
+        "auto_disconnect": {
+          "const": false,
+          "default": false,
+          "title": "Auto Disconnect",
+          "type": "boolean"
+        },
+        "directive_id": {
+          "title": "Directive Id",
+          "type": "string"
+        },
+        "ecrio_channel": {
+          "enum": [
+            "iota-e",
+            "iota-dm",
+            "iota-dg",
+            "MCPTT_PTT"
+          ],
+          "title": "Ecrio Channel",
+          "type": "string"
+        },
+        "feeder_id": {
+          "default": "",
+          "title": "Feeder Id",
+          "type": "string"
+        },
+        "loop_code": {
+          "enum": [
+            "M1_TO_M3_THERMAL_RELIEF",
+            "M4_TO_M3_VOLTAGE_GUARD",
+            "M4_TO_M1_SENSOR_TRUST",
+            "M4_TO_M5_BAD_DATA_GUARD",
+            "M2_TO_M3_FAULT_HOLD",
+            "M2_TO_M1_BACKUP_HEADROOM_CHECK",
+            "M3_TO_M5_DER_ACCOUNTING_SYNC"
+          ],
+          "title": "Loop Code",
+          "type": "string"
+        },
+        "quantified_impact": {
+          "title": "Quantified Impact",
+          "type": "string"
+        },
+        "requires_human_approval": {
+          "default": false,
+          "title": "Requires Human Approval",
+          "type": "boolean"
+        },
+        "source_module": {
+          "enum": [
+            "M1",
+            "M2",
+            "M3",
+            "M4",
+            "M5"
+          ],
+          "title": "Source Module",
+          "type": "string"
+        },
+        "step": {
+          "minimum": 0,
+          "title": "Step",
+          "type": "integer"
+        },
+        "target_module": {
+          "enum": [
+            "M1",
+            "M2",
+            "M3",
+            "M4",
+            "M5"
+          ],
+          "title": "Target Module",
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "trigger_signal": {
+          "title": "Trigger Signal",
+          "type": "string"
+        }
+      },
+      "required": [
+        "directive_id",
+        "step",
+        "timestamp",
+        "loop_code",
+        "source_module",
+        "target_module",
+        "trigger_signal",
+        "action_taken",
+        "quantified_impact",
+        "ecrio_channel"
+      ],
+      "title": "CrossModuleDirective",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Typed filtered cross-module decision trace log response.",
+  "properties": {
+    "decisions": {
+      "items": {
+        "$ref": "#/$defs/CrossModuleDirective"
+      },
+      "title": "Decisions",
+      "type": "array"
+    },
+    "integration_mode": {
+      "const": "GENERIC_OPEN_API_EMULATION",
+      "default": "GENERIC_OPEN_API_EMULATION",
+      "title": "Integration Mode",
+      "type": "string"
+    },
+    "loop_counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Loop Counts",
+      "type": "object"
+    },
+    "proprietary_sdk_used": {
+      "const": false,
+      "default": false,
+      "title": "Proprietary Sdk Used",
+      "type": "boolean"
+    },
+    "total_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Count",
+      "type": "integer"
+    }
+  },
+  "title": "UnifiedDecisionLogResponse",
+  "type": "object"
+}

@@ -15,6 +15,7 @@ from gridmind.benchmarks.baseline_controller import (
     ScenarioCEmsNtlBenchmarkResult,
     StateEstimationBenchmarkConfig,
     StateEstimationBenchmarkResult,
+    UnifiedPlatformBenchmarkResult,
     load_benchmark_config,
 )
 
@@ -33,6 +34,7 @@ __all__ = [
     "ScenarioCEmsNtlBenchmarkResult",
     "StateEstimationBenchmarkConfig",
     "StateEstimationBenchmarkResult",
+    "UnifiedPlatformBenchmarkResult",
     "load_benchmark_config",
 ]
 

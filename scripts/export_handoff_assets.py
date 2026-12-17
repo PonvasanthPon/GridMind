@@ -8,7 +8,8 @@ Generates directly from live Python code and committed model artefacts:
 
 * ``openapi_ecrio_compatible.json`` - FastAPI OpenAPI 3.1 specification;
 * ``schemas/*.schema.json`` - JSON Schema (Draft 2020-12 via Pydantic v2) for
-  all seven canonical cross-module contracts;
+  all seven canonical cross-module contracts plus the three Unified Pillar
+  cross-module fusion contracts;
 * ``model_registry.json`` - live SHA-256 verified inventory of the eight
   committed ONNX plugins with manifest tensor specs and measured benchmark
   latencies.
@@ -32,6 +33,7 @@ from gridmind.edge_runtime.api import create_app
 from gridmind.edge_runtime.ecrio_adapter import load_ecrio_adapter_config
 from gridmind.edge_runtime.onnx_plugin_host import ModelManifest
 from gridmind.schemas import (
+    CrossModuleDirective,
     DispatchPlanEvent,
     EcrioAlertEnvelope,
     FlisrPlanEvent,
@@ -40,6 +42,8 @@ from gridmind.schemas import (
     StateEstimateResult,
     TelemetryFrame,
     TransformerRiskEvent,
+    UnifiedDecisionLogResponse,
+    UnifiedPlatformHealthSnapshot,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -54,9 +58,12 @@ CANONICAL_SCHEMAS: tuple[tuple[str, type[GridMindModel]], ...] = (
     ("dispatch_plan_event.schema.json", DispatchPlanEvent),
     ("ntl_audit_event.schema.json", NtlAuditEvent),
     ("ecrio_alert_envelope.schema.json", EcrioAlertEnvelope),
+    ("cross_module_directive.schema.json", CrossModuleDirective),
+    ("unified_platform_health_snapshot.schema.json", UnifiedPlatformHealthSnapshot),
+    ("unified_decision_log_response.schema.json", UnifiedDecisionLogResponse),
 )
 
-EXPECTED_OPENAPI_PATH_COUNT = 31
+EXPECTED_OPENAPI_PATH_COUNT = 33
 
 
 def _write_json(path: Path, payload: object) -> None:

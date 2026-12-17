@@ -140,7 +140,7 @@
     {\sffamily\bfseries\large\color{primary} Abstract}\\[6pt]
     Modern electrical distribution networks operate under compounding operational pressures: limited real-time visibility across feeders, unexpected degradation of distribution transformers, fault-induced service interruptions, variable renewable generation, and persistent non-technical energy losses. Conventional utility monitoring and scheduled maintenance paradigms treat these challenges in isolation, lacking both localized intelligence and real-time operational coordination with field personnel.
 
-    This document presents the technical proposal, strategic alignment analysis, and architectural specification for \textbf{GRIDMIND}---a unified, software-only, Edge AI-powered digital twin platform for intelligent power distribution and renewable energy management. Developed explicitly as a high-value industrial vertical use case aligned with \textbf{Ecrio Inc.}'s Edge AI, Industrial IoT, and Real-Time Communications ecosystem (\texttt{iota-e}, \texttt{iota-dm}, \texttt{iota-dg}, and the Device Communication SDK), GRIDMIND consolidates five interconnected distribution-grid challenges into a single coherent platform: (1) Transformer Health \& Thermal-Risk Intelligence, (2) Distribution Fault Intelligence \& Self-Healing Restoration Simulation (FLISR), (3) Renewable Microgrid Energy Management, (4) Three-Phase Distribution Grid State Estimation, and (5) Non-Technical Loss (NTL) Detection.
+    This document presents the technical proposal, strategic alignment analysis, and architectural specification for \textbf{GRIDMIND}---a unified, software-only, Edge AI-powered digital twin platform for intelligent power distribution and renewable energy management. Developed explicitly as a high-value industrial vertical use case aligned with \textbf{Ecrio Inc.}'s Edge AI, Industrial IoT, and Real-Time Communications ecosystem (\texttt{iota-e}, \texttt{iota-dm}, \texttt{iota-dg}, and the Device Communication SDK), GRIDMIND consolidates five interconnected distribution-grid challenges into a single coherent platform: (1) Transformer Health \& Thermal-Risk Intelligence, (2) Distribution Fault Intelligence \& Self-Healing Restoration Simulation (FLISR), (3) Renewable Microgrid Energy Management, (4) Three-Phase Distribution Grid State Estimation, and (5) Non-Technical Loss (NTL) Detection. In release \texttt{v2.0.0}, the Unified Pillar closes five cross-module feedback loops (M4$\rightarrow$M1/M5, M1$\rightarrow$M3, M4$\rightarrow$M3, M2$\rightarrow$M1/M3, M3$\rightarrow$M5), exposes a 33-path/34-operation OpenAPI surface, and computes a composite five-module platform health score with auditable, deterministic UUIDv5 cross-module decision traces.
 
     Rather than assembling five disconnected machine-learning scripts behind a shared interface, all five modules operate over one common simulated distribution network (modeled via OpenDSS as the single authoritative three-phase unbalanced physics engine with a custom sparse Gauss-Newton WLS state estimator), a unified virtual sensor telemetry pipeline, locally emulated ONNX Runtime Edge AI inference, an integrated decision-support engine, and an API adapter designed around Ecrio's \texttt{iota-e} architectural interfaces. Requiring zero physical electrical hardware, GRIDMIND establishes a rigorous, empirically verifiable blueprint demonstrating how Edge AI, power-system physics, and resilient real-time communications converge to elevate asset reliability, fault response, energy utilization, and commercial viability across modern distribution infrastructure.
     \vspace{6pt}
@@ -516,6 +516,35 @@ Performs periodic energy-balance reconciliation between feeder/transformer head-
 \end{equation}
 Combining energy-balance residuals with ML consumption-pattern anomaly scoring ranks suspicious feeder branches and accounts for targeted field inspection, explicitly distinguishing meter drift and technical losses from suspected non-technical losses without executing automatic consumer disconnection.
 
+\subsection{Eight SHA-256 Verified ONNX Edge Plug-ins}
+All eight models execute locally through the manifest-driven \texttt{OnnxPluginHost} with SHA-256 verification on \texttt{CPUExecutionProvider}. The registry export (\texttt{docs/handoff/model\_registry.json}) carries exact tensor contracts, sizes, digests and benchmark latencies.
+
+\begin{table}[!htbp]
+  \centering
+  \small
+  \caption{Eight SHA-256 verified ONNX edge plug-ins shipped in GRIDMIND \texttt{v2.0.0}.}
+  \label{tab:onnx_plugins}
+  \begin{tabularx}{\linewidth}{@{} L{3.2cm} L{0.8cm} L{5.1cm} R{1.6cm} R{1.7cm} @{}}
+    \toprule
+    \textbf{Plug-in} & \textbf{Owner} & \textbf{Function} & \textbf{p50 (ms)} & \textbf{p95 (ms)} \\
+    \midrule
+    \texttt{transformer\_risk} & M1 & Thermal anomaly / risk probability & 0.0272 & 0.1145 \\
+    \texttt{transformer\_fault\_mode} & M1 & 5-mode degradation diagnosis & 0.0202 & 0.0725 \\
+    \texttt{fault\_classifier} & M2 & 4-class fault type classification & 0.0654 & 0.1052 \\
+    \texttt{pv\_load\_forecast} & M3 & 4-hour PV and feeder-load forecast & 0.1535 & 0.4473 \\
+    \texttt{microgrid\_renewable\_forecast} & M3 & 16-step PV / wind / load forecast & 0.0242 & 0.0797 \\
+    \texttt{grid\_anomaly\_detector} & M4 & 5-class grid anomaly detector & 0.1351 & 0.4275 \\
+    \texttt{ntl\_ranker} & M5 & Per-account NTL anomaly probability & 0.1954 & n/a \\
+    \texttt{ntl\_root\_cause\_classifier} & M5 & 4-class energy-accounting root cause & 0.0121 & 0.0417 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Unified Pillar Closed-Loop Fusion and 33-Path API Surface}
+The Unified Pillar wires five closed-loop feedback mechanisms inside \texttt{DecisionFusionEngine} and \texttt{GridMindEdgePipeline}: (i) M4 bad-data flags guard M1 thermal decisions (\texttt{M4\_TO\_M1\_SENSOR\_TRUST}) and M5 theft escalation (\texttt{M4\_TO\_M5\_BAD\_DATA\_GUARD}); (ii) M1 thermal stress sends a typed \texttt{ThermalReliefDirective} to M3 (\texttt{M1\_TO\_M3\_THERMAL\_RELIEF}), which suppresses step-0 BESS charging during stress; (iii) M4 WLS voltage/reverse-flow stress sends a \texttt{VoltageGuardDirective} to M3 (\texttt{M4\_TO\_M3\_VOLTAGE\_GUARD}); (iv) M2 active faults place M3 in \texttt{FAULT\_HOLD} (\texttt{M2\_TO\_M3\_FAULT\_HOLD}) and verify backup/head transformer headroom (\texttt{M2\_TO\_M1\_BACKUP\_HEADROOM\_CHECK}); and (v) M3 shares PV/wind, BESS throughput and flexible-load shift with M5 (\texttt{M3\_TO\_M5\_DER\_ACCOUNTING\_SYNC}). Every directive is deterministic UUIDv5, persists idempotently in SQLite WAL, enforces \texttt{auto\_disconnect: false}, and keeps M2 directives human-approval gated.
+
+The FastAPI gateway exposes \textbf{33 OpenAPI paths / 34 operations}, including the unified tag \emph{Unified Platform Intelligence} with \texttt{GET /api/v1/unified/overview} (composite \texttt{UnifiedPlatformHealthSnapshot}: M1 fleet health weight 0.25, M2 fault/restoration readiness 0.20, M3 constraint/autonomy 0.20, M4 WLS observability/chi-square integrity 0.20, M5 energy-accounting health 0.15; status thresholds OPTIMAL/ADVISORY/DEGRADED/CRITICAL\_ATTENTION) and \texttt{GET /api/v1/unified/decisions} (filterable by \texttt{loop\_code}, \texttt{source\_module}, \texttt{limit}). The handoff bundle exports 10 JSON Schemas (7 module contracts plus cross-module directive, health snapshot and decision-log contracts), and the Streamlit console adds a 7th top-level Executive Overview tab with the cross-module loop chart and decision trace table.
+
 % ============================================================================
 % SECTION 5: CROSS-MODULE OPERATIONAL SCENARIOS
 % ============================================================================
@@ -658,11 +687,11 @@ Visual dashboards alone are insufficient for executive or senior-engineering sig
   \item \textbf{GRIDMIND Platform:} Full five-module Edge AI digital twin with cross-module state sharing, predictive thermal alerting, FLISR restoration scoring, dynamic BESS/load optimization, and NTL anomaly ranking.
 \end{itemize}
 
-All quantitative gains are established strictly through empirical simulation runs generated live by \texttt{gridmind.benchmarks.evaluate}; no performance improvement is assumed or fabricated. Table~\ref{tab:metrics} summarizes the validated metric scope, and Table~\ref{tab:results} reports the committed \texttt{v1.0.0} Baseline-vs.-GRIDMIND results from \texttt{reports/benchmark\_results.json} (seed \texttt{20260401}, Python \texttt{3.12.16}, \texttt{proprietary\_sdk\_used: false}).
+All quantitative gains are established strictly through empirical simulation runs generated live by \texttt{gridmind.benchmarks.evaluate}; no performance improvement is assumed or fabricated. Table~\ref{tab:metrics} summarizes the validated metric scope, and Table~\ref{tab:results} reports the committed \texttt{v2.0.0} Baseline-vs.-GRIDMIND results from \texttt{reports/benchmark\_results.json} (seed \texttt{20260401}, Python \texttt{3.12.16}, \texttt{proprietary\_sdk\_used: false}).
 
 \begin{table}[!htbp]
   \centering
-  \caption{Module-level quantitative evaluation metrics validated for GRIDMIND \texttt{v1.0.0}.}
+  \caption{Module-level quantitative evaluation metrics validated for GRIDMIND \texttt{v2.0.0}.}
   \label{tab:metrics}
   \begin{tabularx}{\linewidth}{@{} L{3.4cm} X @{}}
     \toprule
@@ -681,27 +710,28 @@ All quantitative gains are established strictly through empirical simulation run
 \begin{table}[!htbp]
   \centering
   \small
-  \caption{Committed \texttt{v1.0.0} Baseline vs. GRIDMIND empirical results (seed 20260401, Python 3.12.16, \texttt{proprietary\_sdk\_used: false}).}
+  \caption{Committed \texttt{v2.0.0} Baseline vs. GRIDMIND empirical results (seed 20260401, Python 3.12.16, \texttt{proprietary\_sdk\_used: false}).}
   \label{tab:results}
   \begin{tabularx}{\linewidth}{@{} L{1.35cm} L{3.05cm} L{3.15cm} X @{}}
     \toprule
     \textbf{Module} & \textbf{Metric} & \textbf{Baseline} & \textbf{GRIDMIND (verified)} \\
     \midrule
-    M4 & Voltage RMSE, IEEE 13 (30\% obs, 1\% noise) & 0.02347 p.u. & 0.00832 p.u. (64.53\% lower); +0.10 p.u. bias flagged vs.\ not detected; median solve 0.499 ms \\
-    M4 & Voltage RMSE, IEEE 123 (30.30\% obs, 1\% noise) & 0.02350 p.u. & 0.00930 p.u. (60.42\% lower); post-rejection 0.00933 p.u.; median solve 1.203 ms \\
+    M4 & Voltage RMSE, IEEE 13 (30\% obs, 1\% noise) & 0.02347 p.u. & 0.00724 p.u. (69.16\% lower); +0.10 p.u. bias flagged vs.\ not detected; median solve 1.02 ms \\
+    M4 & Voltage RMSE, IEEE 123 (30.30\% obs, 1\% noise) & 0.02350 p.u. & 0.00581 p.u. (75.28\% lower); post-rejection 0.00582 p.u.; median solve 3.35 ms \\
     M1 & Thermal early warning (Scenario A, 96 steps) & Static 120\,$^{\circ}$C alarm at step 56 & Warning at step 52 (+4 steps / +60 min lead); peak hot-spot 158.34\,$^{\circ}$C; 23 zero-headroom steps \\
-    M1+3 & Peak import / transformer loading (Scenario A) & 5,225.73 kW / 6,065.77 kVA & 5,124.29 kW / 5,966.36 kVA (1.94\% import reduction); 5,334.47 kWh load shed; 544.24 kWh BESS discharge \\
-    M2 & FLISR restoration (Scenario B, 2 fault events) & 0 / 3,400 kW restored (manual) & 1,745 / 3,400 kW (51.32\%); radiality/PF 100\%/100\%; 0 false positives; operator approval required; median planning 6.24 ms \\
-    M3 & Peak import / transformer loading (Scenario C, 96 steps) & 2,357.01 kW / 2,397.55 kVA & 2,242.48 kW / 2,291.20 kVA ($-$4.86\% import / $-$4.44\% transformer); curtailment 0.000 kWh; SoC/inverter violations 0/0; MILP median 24.08 ms \\
+    M1+3 & Peak import / transformer loading (Scenario A) & 5,225.73 kW / 6,065.77 kVA & 5,164.76 kW / 6,005.96 kVA (1.17\% import reduction); 4,278.32 kWh load shed; 486.33 kWh BESS discharge \\
+    M2 & FLISR restoration (Scenario B, 2 fault events) & 0 / 3,400 kW restored (manual) & 1,745 / 3,400 kW (51.32\%); radiality/PF 100\%/100\%; 0 false positives; operator approval required; median planning 20.78 ms \\
+    M3 & Peak import / transformer loading (Scenario C, 96 steps) & 2,357.01 kW / 2,397.55 kVA & 2,243.82 kW / 2,292.49 kVA ($-$4.80\% import / $-$4.38\% transformer); curtailment 0.000 kWh; SoC/inverter violations 0/0; MILP median 2.97 ms \\
     M3 & 7-day closed-loop EMS bounds & Fixed schedule reference & 672 steps with 0 SoC and 0 inverter bound violations; midday max voltage 1.0445 $\rightarrow$ 1.0435 p.u. \\
-    M5 & NTL audit (Scenario C) & 0 theft accounts identified & 3 theft accounts (s48, s49b, s47); residual 2,832.62 kWh (5.296\%); s50c separated as \texttt{METER\_DRIFT}; clean-control false theft flags 0; \texttt{auto\_disconnect: false} \\
-    Edge & WAN outage store-and-forward (steps 40--79) & 35 dropped, 0 recovered & 35 buffered offline, 35 synced on reconnect; 0 drops, 0 duplicates; pipeline median 14.95/34.01 ms (IEEE 13/123); 3 ONNX plug-ins, 0 errors \\
-    ONNX & Measured p50 inference latency & --- & \texttt{transformer\_risk} 0.0150 ms; \texttt{pv\_load\_forecast} 0.0919 ms; \texttt{ntl\_ranker} 0.2022 ms (\texttt{CPUExecutionProvider}) \\
+    M5 & NTL audit (Scenario C) & 0 theft accounts identified & 3 theft accounts (s48, s49b, s47); residual 2,832.73 kWh (5.296\%); s50c separated as \texttt{METER\_DRIFT}; clean-control false theft flags 0; \texttt{auto\_disconnect: false} \\
+    Edge & WAN outage store-and-forward (steps 40--79) & 34 dropped, 0 recovered & 34 buffered offline, 34 synced on reconnect; 0 drops, 0 duplicates; pipeline median 12.12/28.00 ms (IEEE 13/123); 8 ONNX plug-ins, 0 errors \\
+    ONNX & Measured p50 inference latency & --- & \texttt{transformer\_risk} 0.0272 ms; \texttt{pv\_load\_forecast} 0.1535 ms; \texttt{ntl\_ranker} 0.1954 ms (\texttt{CPUExecutionProvider}) \\
+    Unified & Cross-module directives / platform health & Independent module silos & 453 closed-loop directives across Scenarios A/B/C (241/95/117); nominal health 99.52 / stressed min 70.76; Scenarios A/B/C health min/mean 76.89/92.33, 70.76/91.25, 97.98/99.43; safety invariants verified \\
     \bottomrule
   \end{tabularx}
 \end{table}
 
-End-to-end empirical benchmarks cover 24-hour Scenarios~A and~C (96 $\times$ 15-min steps on IEEE 13 and IEEE 123 respectively) and the 6-hour Scenario~B (24 steps on IEEE 123), complemented by a separate 7-day (672-step) closed-loop EMS constraint verification. Docker Compose packaging is structurally verified by the packaging tests, while local execution on non-Docker hosts uses \texttt{scripts/run\_local\_stack.py} with the \texttt{InMemoryTelemetryBroker} fallback (the live Mosquitto round-trip test auto-skips when no broker is listening on \texttt{127.0.0.1:1883}).
+End-to-end empirical benchmarks cover 24-hour Scenarios~A and~C (96 $\times$ 15-min steps on IEEE 13 and IEEE 123 respectively) and the 6-hour Scenario~B (24 steps on IEEE 123), complemented by a separate 7-day (672-step) closed-loop EMS constraint verification and Unified Pillar pipeline replays (Scenario A/B/C directive counts and composite platform health; nominal 99.52 vs. stressed minimum 70.76). Docker Compose packaging is structurally verified by the packaging tests, while local execution on non-Docker hosts uses \texttt{scripts/run\_local\_stack.py} with the \texttt{InMemoryTelemetryBroker} fallback (the live Mosquitto round-trip test auto-skips when no broker is listening on \texttt{127.0.0.1:1883}).
 
 \subsection{Engineering Guardrails and Scientific Honesty}
 

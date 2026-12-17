@@ -16,7 +16,7 @@ Before writing a single line of code, five architectural decisions lock in indus
 
 | Engineering Area | Common Prototype Trap | GRIDMIND Production Decision |
 | :--- | :--- | :--- |
-| **Power-Flow Physics Engine** | Using `pandapower` for three-phase unbalanced feeders (its standard `estimate()` WLS solver is single-phase positive-sequence and models the external grid as an ideal zero-impedance slack bus). | Use **OpenDSS** via `opendssdirect.py` / `dss-python` (DSS-Extensions) as the single authoritative **three-phase unbalanced** physics and short-circuit engine—cross-platform on Linux/macOS/Windows, with native NumPy arrays, integer `idx` indexing, and finite Thevenin source impedance ($Z_{sc} = V^2 / \text{MVA}_{sc3}$). |
+| **Power-Flow Physics Engine** | Using a single-phase positive-sequence solver with an ideal zero-impedance slack bus for three-phase unbalanced feeders. | Use **OpenDSS** via `opendssdirect.py` / `dss-python` (DSS-Extensions) as the single authoritative **three-phase unbalanced** physics and short-circuit engine—cross-platform on Linux/macOS/Windows, with native NumPy arrays, integer `idx` indexing, and finite Thevenin source impedance ($Z_{sc} = V^2 / \text{MVA}_{sc3}$). |
 | **Test Feeder Selection** | Building on a toy 4-bus circuit or attempting an unmanageable million-node grid. | Dual-feeder strategy: **Modified IEEE 13-Bus** for fast CI unit/integration tests (< 2 s), and **Modified IEEE 123-Node Test Feeder** (natively equipped with sectionalizing & normally-open tie switches, regulators, and unbalanced laterals) augmented with PV, BESS, and controllable loads for full production demos and FLISR. |
 | **Transformer Thermal Physics** | Generating fake sine-wave temperatures or claiming multi-year Remaining Useful Life (RUL) without failure data. | Implement exact **IEEE Std C57.91-2011 Clause 7** coupled differential equations for top-oil rise, winding hot-spot gradient, and Arrhenius Aging Acceleration Factor ($F_{AA}$), scoped honestly to **thermal-risk estimation and abnormal-condition detection**. |
 | **Edge AI Runtime & Ecrio Fit** | Running raw Jupyter/Python scripts and claiming "Edge AI." | Package every ML model as a versioned **ONNX** artifact executed via **ONNX Runtime** inside an isolated Edge Gateway service—matching Ecrio `iota-e`'s documented ONNX-based AI Model Plug-in architecture—behind a generic Ecrio-compatible API adapter with an offline store-and-forward buffer. |
@@ -28,7 +28,7 @@ Based on Ecrio's official product documentation ([ecrio.com/products](https://ww
 
 | Ecrio Platform Component | Documented Capability | GRIDMIND Software Emulation / Adapter Contract |
 | :--- | :--- | :--- |
-| **`iota-e` Edge AI Framework** | Open, API-driven workload framework (Intel/Qualcomm/NVIDIA); ONNX model plug-ins; alert management; offline resilience. | `gridmind-edge` FastAPI + ONNX Runtime service with `/api/v1/plugins`, `/api/v1/infer/{plugin_name}`, `/health`, `/api/v1/alerts` (15 OpenAPI paths / 16 operations), and SQLite WAL offline store-and-forward queue. |
+| **`iota-e` Edge AI Framework** | Open, API-driven workload framework (Intel/Qualcomm/NVIDIA); ONNX model plug-ins; alert management; offline resilience. | `gridmind-edge` FastAPI + ONNX Runtime service with `/api/v1/plugins`, `/api/v1/infer/{plugin_name}`, `/health`, `/api/v1/alerts`, the five module APIs and unified overview/decision APIs (33 OpenAPI paths / 34 operations), and SQLite WAL offline store-and-forward queue. |
 | **`iota-dm` Mobile AI SDK** | Android HMI, voice/touch guided workflows, VoLTE/VoNR/VoIP/PTT alerts. | Standardized JSON mobile alert payload schema (`MobileAlertCard`) with severity, root-cause diagnostics, inspection checklist, and acknowledgment endpoint. |
 | **`iota-dg` Smart Glasses SDK** | Hands-free visual overlays and step-by-step field instructions. | Concise HUD-ready JSON instruction schema (`GlassOverlaySteps`) tied to specific transformer/switch asset IDs. |
 | **Device Comms / MCPTT Suite** | 3GPP MCPTT, IMS/SIP, SMS/RCS real-time escalation. | Event webhook & dispatch simulator emitting structured escalation transcripts (Control Room <-> Field Crew) with latency timestamps. |
@@ -103,7 +103,42 @@ Every module communicates strictly through typed, versioned Pydantic v2 schemas�
 6. **`NtlAuditEvent`** (Module 5 -> Decision): `window_start`, `window_end`, `energy_supplied_kwh`, `energy_metered_kwh`, `technical_loss_kwh`, `unexplained_residual_kwh`, `suspicious_accounts` (ranked list with confidence, drift-vs-theft classification, `auto_disconnect: False`).
 7. **`EcrioAlertEnvelope`** (Decision -> Ecrio Adapter -> Dashboard): `alert_id`, `timestamp_utc`, `source_module`, `severity`, `asset_id`, `summary`, `mobile_card` (`iota-dm` schema), `glass_steps` (`iota-dg` schema), `sync_status` (`LOCAL_QUEUED` / `SYNCED` / `ACKNOWLEDGED` / `RESOLVED`), `operator_notes`.
 
-### 2.3 Production Repository Structure (OpenCode-Ready)
+### 2.3 Unified Pillar — Five-Pillar Upgrades, 8 ONNX Plugins & Closed-Loop Cross-Module Fusion (`v2.0.0`)
+
+The Unified Pillar turns five individually capable modules into one closed-loop distribution-grid system. Each pillar was upgraded before fusion:
+
+| Pillar | Key upgrades |
+| --- | --- |
+| **M1 · Transformer Intelligence** | IEEE C57.91-2011 cumulative aging (`F_EQA`, `%LoL`), 2-hour thermal forecast, phase-unbalance workflow, 5-mode `transformer_fault_mode.onnx`, composite health index and sensor-fault guardrail |
+| **M2 · Fault Intelligence & FLISR** | Top-3 probable segment ranking, customer census / modeled SAIDI benefit, full tie-switch candidate audit, protection safety pre-checks, `fault_classifier.onnx` fusion guardrails and SQLite incident lifecycle |
+| **M3 · Renewable & Microgrid EMS** | Cubic wind turbine model, deterministic wind profile, typed flexible loads, sparse HiGHS MILP dispatch with ToU tariffs/degradation cost, cached CSC sparsity, `microgrid_renewable_forecast.onnx`, offline autonomy and WAL advisory sync |
+| **M4 · Grid Monitoring & State Estimation** | Multi-source weighted WLS, exact sparse-LU posterior covariance / observability map, chi-square residual test, six-category constraint audit, topology consistency checker and `grid_anomaly_detector.onnx` with physics guardrails |
+| **M5 · Energy Loss & NTL** | Hierarchical feeder/DT-lateral zone energy accounting, AT&C vs. suspected-NTL separation, four-way root-cause attribution, audit-only SQLite inspection cases and 8th ONNX `ntl_root_cause_classifier.onnx` |
+
+**Eight SHA-256 verified ONNX plugins (`OnnxPluginHost`, `CPUExecutionProvider`):**
+
+| # | Plugin | Owner | Role |
+| ---: | --- | --- | --- |
+| 1 | `transformer_risk` | M1 | Thermal anomaly / risk scoring |
+| 2 | `transformer_fault_mode` | M1 | 5-mode physical degradation diagnosis |
+| 3 | `pv_load_forecast` | M3 | 4-hour PV and feeder-load forecast |
+| 4 | `ntl_ranker` | M5 | Per-account NTL anomaly probability |
+| 5 | `fault_classifier` | M2 | Fault type classification fusion |
+| 6 | `microgrid_renewable_forecast` | M3 | 16-step PV / wind / load forecast |
+| 7 | `grid_anomaly_detector` | M4 | 5-class grid anomaly classification |
+| 8 | `ntl_root_cause_classifier` | M5 | 4-class energy-accounting root cause |
+
+**Five closed-loop cross-module feedback mechanisms in `DecisionFusionEngine` + `GridMindEdgePipeline`:**
+
+1. **Loop A — M4 → M1 / M5 sensor trust & bad-data guard** (`M4_TO_M1_SENSOR_TRUST`, `M4_TO_M5_BAD_DATA_GUARD`): WLS bad-data flags (`max_lnr > 3.0` / `SENSOR_BAD_DATA_OR_BIAS`) pass flagged bus IDs into `CrossModuleContext`; M1 annotates/caps HIGH/CRITICAL thermal risk for flagged transformer sensors at `ELEVATED`; M5 routes flagged meter buses to `TECHNICAL_LOSS_VARIANCE` instead of `SUSPECTED_NTL_THEFT` (never auto-disconnect).
+2. **Loop B — M1 → M3 thermal relief** (`M1_TO_M3_THERMAL_RELIEF`): elevated/critical transformer stress (`risk_level`, health `< 65`, or `estimated_minutes_to_120c <= 120`) sends a typed `ThermalReliefDirective` (`target_peak_reduction_kw`, `urgency`) to M3; M3 suppresses step-0 BESS charging during thermal stress and logs exact kW/kVA relief.
+3. **Loop C — M4 → M3 voltage guard** (`M4_TO_M3_VOLTAGE_GUARD`): WLS over/under-voltage (`> 1.045` / `< 0.955 p.u.`), reverse flow `> 5.0 kW`, or `VOLTAGE_OR_REVERSE_FLOW_STRESS` sends a `VoltageGuardDirective` with WLS `v_max_pu` / `v_min_pu` / `reverse_flow_kw` into the M3 MILP voltage regime, tightening high-voltage export caps and renewable absorption.
+4. **Loop D — M2 → M3 fault hold & M2 → M1 backup headroom check** (`M2_TO_M3_FAULT_HOLD`, `M2_TO_M1_BACKUP_HEADROOM_CHECK`): active faults place M3 in `FAULT_HOLD` (step-0 BESS charging and flexible-load ramp-up held at baseline), while M2 verifies backup/head transformer thermal headroom against restored load; both directives stay advisory (`requires_human_approval: true`) and all FLISR plans retain `requires_operator_approval: Literal[True]`.
+5. **Loop E — M3 → M5 DER accounting sync** (`M3_TO_M5_DER_ACCOUNTING_SYNC`): M3 shares step-level PV/wind generation, BESS charge/discharge throughput, flexible-load shift and grid import/export with M5; the RDSS waterfall records DER net flows and `der_accounting_sync_applied` so legitimate battery charging/PV export is never misattributed as theft.
+
+Every emitted `CrossModuleDirective` is deterministic UUIDv5, `auto_disconnect: Literal[False]`, persisted idempotently in SQLite WAL (`cross_module_directives`) and exposed through `GET /api/v1/unified/decisions`; `GET /api/v1/unified/overview` returns the schema-validated `UnifiedPlatformHealthSnapshot` (weighted M1 0.25 / M2 0.20 / M3 0.20 / M4 0.20 / M5 0.15 health score, status, five module summaries, active loops and enforced safety invariants). The Operations Console adds the top-level **Executive Overview — Unified Platform** tab with cross-module loop chart and filterable decision trace table.
+
+### 2.4 Production Repository Structure (OpenCode-Ready)
 
 ```text
 gridmind/
@@ -125,7 +160,7 @@ gridmind/
 │   └── models/                        # Exported .onnx models + metadata manifests
 ├── src/gridmind/
 │   ├── __init__.py
-│   ├── schemas/                       # Pydantic v2 contracts (telemetry, events, alerts)
+│   ├── schemas/                       # Pydantic v2 contracts (telemetry, events, alerts, unified fusion)
 │   ├── simulation/
 │   │   ├── opendss_engine.py          # Cross-platform OpenDSSDirect wrapper (idx-cached)
 │   │   ├── thermal_model.py           # IEEE Std C57.91-2011 Clause 7 ODE solver
@@ -143,7 +178,7 @@ gridmind/
 │   │   └── energy_loss/               # Module 5: Energy balance + ONNX NTL ranker
 │   ├── edge_runtime/
 │   │   ├── onnx_plugin_host.py        # Generic ONNX Runtime plugin loader & latency timer
-│   │   ├── decision_engine.py         # Cross-module fusion & safety guardrails
+│   │   ├── decision_engine.py         # Cross-module closed-loop fusion, directives & platform health
 │   │   ├── offline_store.py           # SQLite WAL persistence + offline sync buffer
 │   │   ├── ecrio_adapter.py           # Ecrio iota-e / iota-dm / iota-dg API adapter
 │   │   └── api.py                     # FastAPI server exposing Edge AI endpoints
@@ -260,7 +295,7 @@ Build **strictly in order**. Never start Stage $N+1$ until every Exit Gate in St
 | **Phase 5.3: Unified Operations & Field Dashboard** | Build interactive Streamlit dashboard with live feeder topology, 5-module views, Scenarios A/B/C playback, Online/Offline toggle, and field engineer acknowledgment workflow. | `src/gridmind/dashboard/app.py`, `docker-compose.yml` | Docker Compose packaging is structurally validated by the packaging tests alongside the native no-Docker launcher `scripts/run_local_stack.py` dry-run/headless AppTest verification; live Mosquitto round-trip auto-skips when no broker is listening on `127.0.0.1:1883`. |
 | **Phase 5.4: Baseline vs. GRIDMIND Benchmarks** | Run identical 24-hour Scenarios A & C (96 steps each), 6-hour Scenario B (24 steps), and a 7-day (672-step) closed-loop EMS constraint verification, then export reproducible metrics tables + plots. | `src/gridmind/benchmarks/baseline_controller.py`, `src/gridmind/benchmarks/evaluate.py`, `reports/benchmark_results.json` | Automated benchmark script reproduces exact empirical metrics across all 5 modules plus offline resilience with zero fabricated numbers; ready to drop directly into the executive review deck for Ecrio Inc. |
 
-**v1.0.0 verification scope:** End-to-end empirical benchmarks cover 24-hour Scenarios A and C (96 steps each) and 6-hour Scenario B (24 steps), plus a separate 7-day (672-step) closed-loop EMS constraint test. `docker-compose.yml` is structurally validated by the packaging tests alongside the native no-Docker launcher `scripts/run_local_stack.py` and `InMemoryTelemetryBroker` fallback; live Mosquitto round-trip tests auto-skip when no broker is listening on `127.0.0.1:1883`.
+**v2.0.0 verification scope:** End-to-end empirical benchmarks cover 24-hour Scenarios A and C (96 steps each) and 6-hour Scenario B (24 steps), a 7-day (672-step) closed-loop EMS constraint test, and Unified Pillar cross-module feedback replay metrics (453 directives, composite platform health nominal 99.52 vs. stressed minimum 70.76). `docker-compose.yml` is structurally validated by the packaging tests alongside the native no-Docker launcher `scripts/run_local_stack.py` and `InMemoryTelemetryBroker` fallback; live Mosquitto round-trip tests auto-skip when no broker is listening on `127.0.0.1:1883`.
 
 ---
 
@@ -278,6 +313,5 @@ Build **strictly in order**. Never start Stage $N+1$ until every Exit Gate in St
 
 - **Ecrio Inc. Platform & Products (`iota-e`, `iota-dm`, `iota-dg`, Device Comms SDK):** [https://www.ecrio.com/products/](https://www.ecrio.com/products/) and [https://www.ecrio.com/](https://www.ecrio.com/)
 - **DSS-Extensions Python APIs (`opendssdirect.py` / `dss-python`):** [https://dss-extensions.org/python_apis.html](https://dss-extensions.org/python_apis.html)
-- **OpenDSS vs. pandapower Modeling Differences:** [https://electrisim.com/pandapower-opendss-load-flow-comparison](https://electrisim.com/pandapower-opendss-load-flow-comparison)
 - **IEEE Std C57.91 Thermal & Aging Acceleration Guide Reference:** [https://amperis.com/en/resources/tools/transformer-loading-hot-spot-calculator/](https://amperis.com/en/resources/tools/transformer-loading-hot-spot-calculator/) and [https://grouper.ieee.org/groups/transformers/subcommittees/insulation_life/c57.91/LoadingGuideComparison-IEEE-IEC-R1.pdf](https://grouper.ieee.org/groups/transformers/subcommittees/insulation_life/c57.91/LoadingGuideComparison-IEEE-IEC-R1.pdf)
 - **FLISR Two-Stage Restoration & IEEE 123-Node Switching Formulations:** [https://digital-library.theiet.org/doi/full/10.1049/stg2.12021](https://digital-library.theiet.org/doi/full/10.1049/stg2.12021) and [https://pmc.ncbi.nlm.nih.gov/articles/PMC11150389/](https://pmc.ncbi.nlm.nih.gov/articles/PMC11150389/)

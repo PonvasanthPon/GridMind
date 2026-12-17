@@ -172,6 +172,16 @@
       "title": "Schema Version",
       "type": "string"
     },
+    "sensor_trust_guarded": {
+      "default": false,
+      "title": "Sensor Trust Guarded",
+      "type": "boolean"
+    },
+    "sensor_trust_note": {
+      "default": "",
+      "title": "Sensor Trust Note",
+      "type": "string"
+    },
     "sim_step": {
       "minimum": 0,
       "title": "Sim Step",

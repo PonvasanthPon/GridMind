@@ -1,6 +1,6 @@
 {
-  "generated_at_utc": "2026-12-17T14:00:18.949287Z",
-  "git_commit_sha": "13aab22",
+  "generated_at_utc": "2026-12-17T16:13:50.723140Z",
+  "git_commit_sha": "6706d7e",
   "python_version": "3.12.16",
   "seed": 20260401,
   "proprietary_sdk_used": false,
@@ -16,7 +16,7 @@
       "baseline_bias_detected": false,
       "gridmind_bias_detected": true,
       "gridmind_post_rejection_rmse_pu": 0.007260039162483004,
-      "gridmind_median_solve_ms": 0.8923480002067663
+      "gridmind_median_solve_ms": 1.0217829999419337
     },
     {
       "feeder_id": "ieee123",
@@ -29,7 +29,7 @@
       "baseline_bias_detected": false,
       "gridmind_bias_detected": true,
       "gridmind_post_rejection_rmse_pu": 0.005819202036377586,
-      "gridmind_median_solve_ms": 2.5463689999014605
+      "gridmind_median_solve_ms": 3.349523999986559
     }
   ],
   "scenario_a": {
@@ -42,16 +42,16 @@
     "peak_hotspot_c": 158.34336572108026,
     "zero_headroom_steps": 23,
     "baseline_peak_import_kw": 5225.731165246691,
-    "gridmind_peak_import_kw": 5139.092710827123,
-    "peak_import_reduction_pct": 1.6579202350811721,
+    "gridmind_peak_import_kw": 5164.758230938786,
+    "peak_import_reduction_pct": 1.1667828363119783,
     "baseline_peak_transformer_kva": 6065.772314882085,
-    "gridmind_peak_transformer_kva": 5980.77117530691,
-    "gridmind_flexible_load_shed_kwh": 4252.53460851737,
-    "gridmind_bess_discharge_kwh": 588.6185690036411,
-    "onnx_p50_latency_ms": 0.021996500000000002,
-    "onnx_p95_latency_ms": 0.04961304999999999,
-    "fault_mode_onnx_p50_ms": 0.015384,
-    "fault_mode_onnx_p95_ms": 0.026647099999999955
+    "gridmind_peak_transformer_kva": 6005.957055257524,
+    "gridmind_flexible_load_shed_kwh": 4278.319399584847,
+    "gridmind_bess_discharge_kwh": 486.33172358182554,
+    "onnx_p50_latency_ms": 0.027191,
+    "onnx_p95_latency_ms": 0.11451669999999992,
+    "fault_mode_onnx_p50_ms": 0.020248000000000002,
+    "fault_mode_onnx_p95_ms": 0.07252114999999992
   },
   "scenario_b": {
     "feeder_id": "ieee123",
@@ -84,9 +84,9 @@
     "false_positives_healthy_steps": 0,
     "false_positives_scenario_a_c": 0,
     "all_plans_require_operator_approval": true,
-    "median_planning_ms": 16.55171100003372,
-    "fault_classifier_p50_ms": 0.056827,
-    "fault_classifier_p95_ms": 0.0756682
+    "median_planning_ms": 20.782011999926908,
+    "fault_classifier_p50_ms": 0.065378,
+    "fault_classifier_p95_ms": 0.1051713
   },
   "scenario_c": {
     "baseline_peak_import_kw": 2357.0075553348393,
@@ -100,9 +100,9 @@
     "gridmind_pv_curtailment_kwh": 0.0,
     "gridmind_soc_violations": 0,
     "gridmind_inverter_violations": 0,
-    "ems_median_milp_ms": 2.517874999966807,
-    "forecaster_p50_ms": 0.0984755,
-    "forecaster_p95_ms": 0.14086725,
+    "ems_median_milp_ms": 2.96886349997294,
+    "forecaster_p50_ms": 0.153484,
+    "forecaster_p95_ms": 0.44726899999999997,
     "energy_supplied_kwh": 53485.4846066996,
     "energy_metered_kwh": 49928.77491396142,
     "technical_loss_kwh": 723.9767102443603,
@@ -118,9 +118,9 @@
     "drift_account_separated_as_drift": true,
     "clean_control_false_theft_flags": 0,
     "all_records_auto_disconnect_false": true,
-    "ntl_onnx_p50_ms": 0.222008,
-    "microgrid_forecaster_p50_ms": 0.0188755,
-    "microgrid_forecaster_p95_ms": 0.0326815,
+    "ntl_onnx_p50_ms": 0.195368,
+    "microgrid_forecaster_p50_ms": 0.024155000000000003,
+    "microgrid_forecaster_p95_ms": 0.079693,
     "microgrid_forecast_inferences": 96,
     "gridmind_flexible_load_shifted_kwh": 458.6482016132018,
     "gridmind_flex_energy_obligation_met": true,
@@ -138,8 +138,8 @@
     "atc_loss_pct": 9.917114622277213,
     "suspected_ntl_pct": 4.506389917858309,
     "estimated_revenue_at_risk_usd": 337.4370280167556,
-    "root_cause_classifier_p50_ms": 0.008877,
-    "root_cause_classifier_p95_ms": 0.042871
+    "root_cause_classifier_p50_ms": 0.012063,
+    "root_cause_classifier_p95_ms": 0.041738
   },
   "offline_resilience": {
     "disconnect_step": 40,
@@ -151,12 +151,70 @@
     "gridmind_alerts_synced_on_reconnect": 34,
     "gridmind_alerts_dropped": 0,
     "gridmind_duplicate_deliveries": 0,
-    "pipeline_ieee13_median_ms": 10.094893999848864,
-    "pipeline_ieee123_median_ms": 22.439018000000033,
+    "pipeline_ieee13_median_ms": 12.119858000005479,
+    "pipeline_ieee123_median_ms": 28.004806999888388,
     "onnx_plugins_loaded": 8,
     "onnx_total_errors": 0,
-    "grid_anomaly_detector_p50_ms": 0.0956195,
-    "grid_anomaly_detector_p95_ms": 0.12161079999999998
+    "grid_anomaly_detector_p50_ms": 0.1350595,
+    "grid_anomaly_detector_p95_ms": 0.4274800499999998
+  },
+  "unified_platform": {
+    "scenario_a_loop_counts": {
+      "M1_TO_M3_THERMAL_RELIEF": 49,
+      "M4_TO_M3_VOLTAGE_GUARD": 96,
+      "M4_TO_M1_SENSOR_TRUST": 0,
+      "M4_TO_M5_BAD_DATA_GUARD": 0,
+      "M2_TO_M3_FAULT_HOLD": 0,
+      "M2_TO_M1_BACKUP_HEADROOM_CHECK": 0,
+      "M3_TO_M5_DER_ACCOUNTING_SYNC": 96
+    },
+    "scenario_b_loop_counts": {
+      "M1_TO_M3_THERMAL_RELIEF": 16,
+      "M4_TO_M3_VOLTAGE_GUARD": 23,
+      "M4_TO_M1_SENSOR_TRUST": 8,
+      "M4_TO_M5_BAD_DATA_GUARD": 8,
+      "M2_TO_M3_FAULT_HOLD": 8,
+      "M2_TO_M1_BACKUP_HEADROOM_CHECK": 8,
+      "M3_TO_M5_DER_ACCOUNTING_SYNC": 24
+    },
+    "scenario_c_loop_counts": {
+      "M1_TO_M3_THERMAL_RELIEF": 0,
+      "M4_TO_M3_VOLTAGE_GUARD": 21,
+      "M4_TO_M1_SENSOR_TRUST": 0,
+      "M4_TO_M5_BAD_DATA_GUARD": 0,
+      "M2_TO_M3_FAULT_HOLD": 0,
+      "M2_TO_M1_BACKUP_HEADROOM_CHECK": 0,
+      "M3_TO_M5_DER_ACCOUNTING_SYNC": 96
+    },
+    "scenario_a_active_loops": [
+      "M1_TO_M3_THERMAL_RELIEF",
+      "M3_TO_M5_DER_ACCOUNTING_SYNC",
+      "M4_TO_M3_VOLTAGE_GUARD"
+    ],
+    "scenario_b_active_loops": [
+      "M1_TO_M3_THERMAL_RELIEF",
+      "M2_TO_M1_BACKUP_HEADROOM_CHECK",
+      "M2_TO_M3_FAULT_HOLD",
+      "M3_TO_M5_DER_ACCOUNTING_SYNC",
+      "M4_TO_M1_SENSOR_TRUST",
+      "M4_TO_M3_VOLTAGE_GUARD",
+      "M4_TO_M5_BAD_DATA_GUARD"
+    ],
+    "scenario_c_active_loops": [
+      "M3_TO_M5_DER_ACCOUNTING_SYNC",
+      "M4_TO_M3_VOLTAGE_GUARD"
+    ],
+    "scenario_a_min_platform_health": 76.89,
+    "scenario_a_mean_platform_health": 92.3334375,
+    "scenario_b_min_platform_health": 70.76,
+    "scenario_b_mean_platform_health": 91.25375,
+    "scenario_c_min_platform_health": 97.98,
+    "scenario_c_mean_platform_health": 99.4321875,
+    "scenario_c_max_platform_health": 99.52,
+    "nominal_platform_health_score": 99.52,
+    "stressed_platform_health_min": 70.76,
+    "registered_onnx_plugins": 8,
+    "safety_invariants_ok": true
   },
   "summary_table_rows": [
     {
@@ -191,8 +249,8 @@
       "module": "Module 1+3 - Scenario A Coupling",
       "metric": "Peak substation import / transformer loading",
       "baseline": "5225.7 kW / 6065.8 kVA",
-      "gridmind": "5139.1 kW / 5980.8 kVA",
-      "improvement": "1.66% import reduction"
+      "gridmind": "5164.8 kW / 6006.0 kVA",
+      "improvement": "1.17% import reduction"
     },
     {
       "module": "Module 2 - Self-Healing FLISR",
@@ -221,6 +279,13 @@
       "baseline": "34 dropped, 0 recovered",
       "gridmind": "34 buffered, 34 synced",
       "improvement": "0 drops, 0 duplicates"
+    },
+    {
+      "module": "Unified Pillar - Cross-Module Closed-Loop Fusion",
+      "metric": "Composite platform health (nominal vs. stressed)",
+      "baseline": "Independent module silos (no feedback directives)",
+      "gridmind": "nominal 99.52 / stressed min 70.76",
+      "improvement": "453 cross-module directives fired across Scenarios A/B/C; 8 ONNX plugins"
     }
   ]
 }

@@ -180,6 +180,23 @@
           "title": "Auto Disconnect",
           "type": "boolean"
         },
+        "bess_charge_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Bess Charge Kwh",
+          "type": "number"
+        },
+        "bess_discharge_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Bess Discharge Kwh",
+          "type": "number"
+        },
+        "bess_net_discharge_kwh": {
+          "default": 0.0,
+          "title": "Bess Net Discharge Kwh",
+          "type": "number"
+        },
         "billing_efficiency_pct": {
           "default": 0.0,
           "maximum": 100.0,
@@ -198,6 +215,29 @@
           "default": 0.0,
           "minimum": 0.0,
           "title": "Commercial Billing Gap Kwh",
+          "type": "number"
+        },
+        "der_accounting_sync_applied": {
+          "default": false,
+          "title": "Der Accounting Sync Applied",
+          "type": "boolean"
+        },
+        "der_export_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Der Export Kwh",
+          "type": "number"
+        },
+        "der_pv_generation_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Der Pv Generation Kwh",
+          "type": "number"
+        },
+        "der_wind_generation_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Der Wind Generation Kwh",
           "type": "number"
         },
         "energy_billed_kwh": {
@@ -228,6 +268,12 @@
           "default": "",
           "title": "Feeder Id",
           "type": "string"
+        },
+        "flexible_load_shifted_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Flexible Load Shifted Kwh",
+          "type": "number"
         },
         "residual_unaccounted_kwh": {
           "default": 0.0,
@@ -332,6 +378,11 @@
           "const": false,
           "default": false,
           "title": "Auto Disconnect",
+          "type": "boolean"
+        },
+        "bad_data_guard_applied": {
+          "default": false,
+          "title": "Bad Data Guard Applied",
           "type": "boolean"
         },
         "bus_id": {
@@ -445,6 +496,11 @@
           "title": "Auto Disconnect",
           "type": "boolean"
         },
+        "bad_data_guard_applied": {
+          "default": false,
+          "title": "Bad Data Guard Applied",
+          "type": "boolean"
+        },
         "bus_id": {
           "title": "Bus Id",
           "type": "string"
@@ -543,11 +599,23 @@
       "title": "Auto Disconnect",
       "type": "boolean"
     },
+    "bad_data_guarded_meters": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Bad Data Guarded Meters",
+      "type": "array"
+    },
     "commercial_billing_gap_kwh": {
       "default": 0.0,
       "minimum": 0.0,
       "title": "Commercial Billing Gap Kwh",
       "type": "number"
+    },
+    "der_accounting_sync_applied": {
+      "default": false,
+      "title": "Der Accounting Sync Applied",
+      "type": "boolean"
     },
     "dt_zones": {
       "items": {

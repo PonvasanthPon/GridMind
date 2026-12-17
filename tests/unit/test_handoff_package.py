@@ -24,6 +24,9 @@ EXPECTED_HANDOFF_JSON = (
     "schemas/dispatch_plan_event.schema.json",
     "schemas/ntl_audit_event.schema.json",
     "schemas/ecrio_alert_envelope.schema.json",
+    "schemas/cross_module_directive.schema.json",
+    "schemas/unified_platform_health_snapshot.schema.json",
+    "schemas/unified_decision_log_response.schema.json",
 )
 
 EXPECTED_OPENAPI_PATHS = {
@@ -58,6 +61,8 @@ EXPECTED_OPENAPI_PATHS = {
     "/api/v1/ntl/cases",
     "/api/v1/ntl/cases/{case_id}/dispatch",
     "/api/v1/ntl/cases/{case_id}/close",
+    "/api/v1/unified/overview",
+    "/api/v1/unified/decisions",
 }
 
 EXPECTED_SCHEMA_FILES = (
@@ -68,6 +73,9 @@ EXPECTED_SCHEMA_FILES = (
     "dispatch_plan_event.schema.json",
     "ntl_audit_event.schema.json",
     "ecrio_alert_envelope.schema.json",
+    "cross_module_directive.schema.json",
+    "unified_platform_health_snapshot.schema.json",
+    "unified_decision_log_response.schema.json",
 )
 
 EXPECTED_PLUGINS = {
@@ -130,15 +138,15 @@ def test_export_script_produces_all_nine_artifacts(tmp_path: Path) -> None:
         )
 
 
-def test_committed_openapi_bundle_has_24_paths_and_honest_attribution() -> None:
+def test_committed_openapi_bundle_has_33_paths_and_honest_attribution() -> None:
     spec = _read_json(HANDOFF_DIR / "openapi_ecrio_compatible.json")
     assert str(spec["openapi"]).startswith("3.1")
     paths = spec["paths"]
     assert isinstance(paths, dict)
-    assert len(paths) == 31
+    assert len(paths) == 33
     assert set(paths) == EXPECTED_OPENAPI_PATHS
     operation_count = sum(len(methods) for methods in paths.values())
-    assert operation_count == 32
+    assert operation_count == 34
 
     info = spec["info"]
     assert isinstance(info, dict)

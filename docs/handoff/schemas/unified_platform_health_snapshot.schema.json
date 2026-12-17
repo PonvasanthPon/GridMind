@@ -1,0 +1,104 @@
+{
+  "additionalProperties": false,
+  "description": "Composite five-module platform health & safety invariant snapshot.",
+  "properties": {
+    "active_feedback_loops": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Active Feedback Loops",
+      "type": "array"
+    },
+    "cloud_connected": {
+      "default": true,
+      "title": "Cloud Connected",
+      "type": "boolean"
+    },
+    "feeder_id": {
+      "default": "",
+      "title": "Feeder Id",
+      "type": "string"
+    },
+    "integration_mode": {
+      "const": "GENERIC_OPEN_API_EMULATION",
+      "default": "GENERIC_OPEN_API_EMULATION",
+      "title": "Integration Mode",
+      "type": "string"
+    },
+    "module_summaries": {
+      "additionalProperties": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Module Summaries",
+      "type": "object"
+    },
+    "offline_wal_pending": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Offline Wal Pending",
+      "type": "integer"
+    },
+    "platform_health_score": {
+      "default": 100.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Platform Health Score",
+      "type": "number"
+    },
+    "platform_status": {
+      "default": "OPTIMAL",
+      "enum": [
+        "OPTIMAL",
+        "ADVISORY",
+        "DEGRADED",
+        "CRITICAL_ATTENTION"
+      ],
+      "title": "Platform Status",
+      "type": "string"
+    },
+    "proprietary_sdk_used": {
+      "const": false,
+      "default": false,
+      "title": "Proprietary Sdk Used",
+      "type": "boolean"
+    },
+    "registered_onnx_plugins": {
+      "default": 8,
+      "minimum": 0,
+      "title": "Registered Onnx Plugins",
+      "type": "integer"
+    },
+    "safety_invariants": {
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "title": "Safety Invariants",
+      "type": "object"
+    },
+    "scenario_id": {
+      "default": "",
+      "title": "Scenario Id",
+      "type": "string"
+    },
+    "step": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Step",
+      "type": "integer"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "total_cross_module_directives": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Cross Module Directives",
+      "type": "integer"
+    }
+  },
+  "title": "UnifiedPlatformHealthSnapshot",
+  "type": "object"
+}

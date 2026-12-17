@@ -138,8 +138,8 @@ def test_microgrid_rest_routes_and_mode_validation(tmp_path: Path) -> None:
         assert restored.json()["bess_soc_min_effective_pct"] == pytest.approx(15.0)
 
         paths = client.get("/openapi.json").json()["paths"]
-        assert len(paths) == 31
-        assert sum(len(methods) for methods in paths.values()) == 32
+        assert len(paths) == 33
+        assert sum(len(methods) for methods in paths.values()) == 34
         assert {
             "/api/v1/microgrid/status",
             "/api/v1/microgrid/schedule",

@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -39,13 +39,16 @@ from gridmind.benchmarks.baseline_controller import (
     ScenarioBFlisrBenchmarkResult,
     ScenarioCEmsNtlBenchmarkResult,
     StateEstimationBenchmarkResult,
+    UnifiedPlatformBenchmarkResult,
     load_benchmark_config,
 )
 from gridmind.edge_runtime import (
     ConnectivityMode,
+    DecisionFusionEngine,
     GridMindEdgePipeline,
     OnnxPluginHost,
     SimulatedCloudSink,
+    load_decision_engine_config,
 )
 from gridmind.edge_runtime.offline_store import SyncDrainReport
 from gridmind.modules.energy_loss import NtlCoordinator, load_energy_loss_config
@@ -66,6 +69,7 @@ from gridmind.modules.transformer_intel import (
     load_transformer_intel_config,
 )
 from gridmind.schemas import (
+    CROSS_MODULE_LOOP_CODES,
     BusVoltageMeasurement,
     DispatchPlanEvent,
     FlisrPlanEvent,
@@ -101,6 +105,7 @@ _INTEL_CONFIG_PATH = ROOT / "configs" / "transformer_intel.yaml"
 _EMS_CONFIG_PATH = ROOT / "configs" / "renewable_ems.yaml"
 _LOSS_CONFIG_PATH = ROOT / "configs" / "energy_loss.yaml"
 _FLISR_CONFIG_PATH = ROOT / "configs" / "flisr.yaml"
+_DECISION_CONFIG_PATH = ROOT / "configs" / "decision_engine.yaml"
 _STATE_ESTIMATION_DRAWS = 5
 
 
@@ -139,6 +144,10 @@ class _PipelineReplay:
     fault_classifier_p95_ms: float = 0.0
     grid_anomaly_detector_p50_ms: float = 0.0
     grid_anomaly_detector_p95_ms: float = 0.0
+    loop_counts: dict[str, int] = field(default_factory=dict)
+    active_loops: tuple[str, ...] = ()
+    health_scores: tuple[float, ...] = ()
+    safety_invariants_ok: bool = True
 
 
 @dataclass(frozen=True)
@@ -338,6 +347,7 @@ def _run_gridmind_closed_loop(
     ems = RenewableEmsCoordinator.from_base_snapshot(
         ems_config, feeder_path, host, base_snapshot, project_root=ROOT
     )
+    fusion = DecisionFusionEngine(load_decision_engine_config(_DECISION_CONFIG_PATH))
     observations: list[_Observation] = []
 
     def on_frame(frame: TelemetryFrame) -> None:
@@ -345,7 +355,31 @@ def _run_gridmind_closed_loop(
         assert snapshot is not None
         estimate = estimator.estimate(frame, ground_truth_voltages=snapshot.bus_voltages_pu)
         risks = monitor.evaluate(frame, estimate)
-        plan = ems.process(frame, estimate, risks)
+        context = fusion.analyze_m4_feedback(
+            frame,
+            state_estimate=estimate,
+            grid_audit=None,
+            grid_anomaly=None,
+            transformer_bus_map={},
+        )
+        context = fusion.plan_cross_module_steering(
+            context,
+            frame=frame,
+            state_estimate=estimate,
+            transformer_risks=risks,
+            flisr_plan=None,
+            grid_audit=None,
+            grid_anomaly=None,
+            meter_bus_by_id=None,
+        )
+        plan = ems.process(
+            frame,
+            estimate,
+            risks,
+            thermal_relief=context.thermal_relief,
+            voltage_guard=context.voltage_guard,
+            fault_hold=context.fault_hold,
+        )
         chain["plan"] = plan
         vmax = max(max(phases.values()) for phases in snapshot.bus_voltages_pu.values())
         observations.append(
@@ -433,9 +467,12 @@ def _run_pipeline_replay(
         steps: list[_PipelineStep] = []
         buffered_alerts = 0
         reconnect_report: SyncDrainReport | None = None
+        loop_counts: dict[str, int] = {str(code): 0 for code in CROSS_MODULE_LOOP_CODES}
+        health_scores: list[float] = []
+        safety_invariants_ok = True
 
         def on_frame(frame: TelemetryFrame) -> None:
-            nonlocal buffered_alerts, reconnect_report
+            nonlocal buffered_alerts, reconnect_report, safety_invariants_ok
             if disconnect_step is not None and frame.sim_step == disconnect_step:
                 sink.is_reachable = False
                 pipeline.resilience.set_offline("benchmark_wan_outage")
@@ -448,6 +485,25 @@ def _run_pipeline_replay(
             output = pipeline.process_frame(frame)
             if pipeline.resilience.mode is ConnectivityMode.OFFLINE:
                 buffered_alerts += len(output.decision.alerts)
+            for directive in output.cross_module_directives:
+                loop_counts[str(directive.loop_code)] = (
+                    loop_counts.get(str(directive.loop_code), 0) + 1
+                )
+                if bool(directive.model_dump().get("auto_disconnect", False)):
+                    safety_invariants_ok = False
+            if output.unified_health is not None:
+                health_scores.append(
+                    float(output.unified_health.platform_health_score)
+                )
+                invariants = output.unified_health.safety_invariants
+                if not (
+                    invariants.get("software_only") is True
+                    and invariants.get("human_in_the_loop_flisr") is True
+                    and invariants.get("audit_only_ntl") is True
+                    and invariants.get("proprietary_sdk_used") is False
+                    and output.unified_health.proprietary_sdk_used is False
+                ):
+                    safety_invariants_ok = False
             steps.append(
                 _PipelineStep(
                     step=frame.sim_step,
@@ -488,6 +544,7 @@ def _run_pipeline_replay(
         dropped = max(0, buffered_alerts - synced)
         duplicate_deliveries = int(sink.duplicate_delivery_count)
         delivered_alerts = len(sink.delivered_envelopes)
+        active_loops = pipeline.active_feedback_loops
         pipeline.close()
     return _PipelineReplay(
         steps=tuple(steps),
@@ -502,6 +559,10 @@ def _run_pipeline_replay(
         fault_classifier_p95_ms=fault_p95,
         grid_anomaly_detector_p50_ms=anomaly_p50,
         grid_anomaly_detector_p95_ms=anomaly_p95,
+        loop_counts=loop_counts,
+        active_loops=active_loops,
+        health_scores=tuple(health_scores),
+        safety_invariants_ok=safety_invariants_ok,
     )
 
 
@@ -1087,6 +1148,60 @@ def _evaluate_scenario_c(
 
 
 # --------------------------------------------------------------------------- #
+# Unified Pillar - cross-module directive & platform health metrics
+# --------------------------------------------------------------------------- #
+def _mean_or(values: tuple[float, ...], default: float = 100.0) -> float:
+    return float(statistics.mean(values)) if values else default
+
+
+def _min_or(values: tuple[float, ...], default: float = 100.0) -> float:
+    return float(min(values)) if values else default
+
+
+def _max_or(values: tuple[float, ...], default: float = 100.0) -> float:
+    return float(max(values)) if values else default
+
+
+def _evaluate_unified_platform(
+    scenario_a_replay: _PipelineReplay,
+    scenario_b_replay: _PipelineReplay,
+    scenario_c_replay: _PipelineReplay,
+) -> UnifiedPlatformBenchmarkResult:
+    a_scores = scenario_a_replay.health_scores
+    b_scores = scenario_b_replay.health_scores
+    c_scores = scenario_c_replay.health_scores
+    nominal = _max_or(c_scores)
+    stressed = min(
+        _min_or(a_scores),
+        _min_or(b_scores),
+    )
+    safety_ok = bool(
+        scenario_a_replay.safety_invariants_ok
+        and scenario_b_replay.safety_invariants_ok
+        and scenario_c_replay.safety_invariants_ok
+    )
+    return UnifiedPlatformBenchmarkResult(
+        scenario_a_loop_counts=dict(scenario_a_replay.loop_counts),
+        scenario_b_loop_counts=dict(scenario_b_replay.loop_counts),
+        scenario_c_loop_counts=dict(scenario_c_replay.loop_counts),
+        scenario_a_active_loops=scenario_a_replay.active_loops,
+        scenario_b_active_loops=scenario_b_replay.active_loops,
+        scenario_c_active_loops=scenario_c_replay.active_loops,
+        scenario_a_min_platform_health=_min_or(a_scores),
+        scenario_a_mean_platform_health=_mean_or(a_scores),
+        scenario_b_min_platform_health=_min_or(b_scores),
+        scenario_b_mean_platform_health=_mean_or(b_scores),
+        scenario_c_min_platform_health=_min_or(c_scores),
+        scenario_c_mean_platform_health=_mean_or(c_scores),
+        scenario_c_max_platform_health=_max_or(c_scores),
+        nominal_platform_health_score=float(nominal),
+        stressed_platform_health_min=float(stressed),
+        registered_onnx_plugins=int(scenario_c_replay.onnx_plugins_loaded),
+        safety_invariants_ok=safety_ok,
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Offline resilience
 # --------------------------------------------------------------------------- #
 def _evaluate_offline_resilience(
@@ -1145,6 +1260,7 @@ def _summary_rows(
     scenario_b: ScenarioBFlisrBenchmarkResult,
     scenario_c: ScenarioCEmsNtlBenchmarkResult,
     offline: OfflineResilienceBenchmarkResult,
+    unified: UnifiedPlatformBenchmarkResult,
 ) -> tuple[ModuleComparisonRow, ...]:
     rows: list[ModuleComparisonRow] = []
     for item in se_results:
@@ -1239,6 +1355,30 @@ def _summary_rows(
             f"{offline.gridmind_alerts_synced_on_reconnect} synced",
             improvement=f"{offline.gridmind_alerts_dropped} drops, "
             f"{offline.gridmind_duplicate_deliveries} duplicates",
+        )
+    )
+    total_directives = sum(
+        value
+        for counts in (
+            unified.scenario_a_loop_counts,
+            unified.scenario_b_loop_counts,
+            unified.scenario_c_loop_counts,
+        )
+        for value in counts.values()
+    )
+    rows.append(
+        ModuleComparisonRow(
+            module="Unified Pillar - Cross-Module Closed-Loop Fusion",
+            metric="Composite platform health (nominal vs. stressed)",
+            baseline="Independent module silos (no feedback directives)",
+            gridmind=(
+                f"nominal {unified.nominal_platform_health_score:.2f} / "
+                f"stressed min {unified.stressed_platform_health_min:.2f}"
+            ),
+            improvement=(
+                f"{total_directives} cross-module directives fired across "
+                f"Scenarios A/B/C; {unified.registered_onnx_plugins} ONNX plugins"
+            ),
         )
     )
     return tuple(rows)
@@ -1423,6 +1563,36 @@ def _write_markdown(report: BenchmarkSuiteReport) -> str:
             f"- 7th ONNX grid_anomaly_detector p50/p95: "
             f"`{r.grid_anomaly_detector_p50_ms:.4f}/"
             f"{r.grid_anomaly_detector_p95_ms:.4f} ms`",
+        ]
+    )
+    u = report.unified_platform
+    lines.extend(
+        [
+            "",
+            "## Unified Pillar - Cross-Module Closed-Loop Intelligence Fusion",
+            "",
+            f"- Nominal platform health score (Scenario C max): "
+            f"`{u.nominal_platform_health_score:.2f}`",
+            f"- Stressed platform health score (min across Scenarios A/B): "
+            f"`{u.stressed_platform_health_min:.2f}`",
+            f"- Scenario A health min/mean: "
+            f"`{u.scenario_a_min_platform_health:.2f} / "
+            f"{u.scenario_a_mean_platform_health:.2f}`",
+            f"- Scenario B health min/mean: "
+            f"`{u.scenario_b_min_platform_health:.2f} / "
+            f"{u.scenario_b_mean_platform_health:.2f}`",
+            f"- Scenario C health min/mean/max: "
+            f"`{u.scenario_c_min_platform_health:.2f} / "
+            f"{u.scenario_c_mean_platform_health:.2f} / "
+            f"{u.scenario_c_max_platform_health:.2f}`",
+            f"- Scenario A active loops: `{', '.join(u.scenario_a_active_loops) or 'none'}`",
+            f"- Scenario B active loops: `{', '.join(u.scenario_b_active_loops) or 'none'}`",
+            f"- Scenario C active loops: `{', '.join(u.scenario_c_active_loops) or 'none'}`",
+            f"- Scenario A loop counts: `{json.dumps(u.scenario_a_loop_counts, sort_keys=True)}`",
+            f"- Scenario B loop counts: `{json.dumps(u.scenario_b_loop_counts, sort_keys=True)}`",
+            f"- Scenario C loop counts: `{json.dumps(u.scenario_c_loop_counts, sort_keys=True)}`",
+            f"- Registered ONNX plugins: `{u.registered_onnx_plugins}`",
+            f"- Safety invariants verified: `{u.safety_invariants_ok}`",
             "",
         ]
     )
@@ -1847,6 +2017,12 @@ def _run_benchmark_suite_live(
     scenario_c_result, _gridmind_c_obs, ntl_audit = _evaluate_scenario_c(
         config, controller
     )
+    scenario_c_replay = _run_pipeline_replay(
+        _resolve_path(config.scenario_c.config_path), "ieee123"
+    )
+    unified_result = _evaluate_unified_platform(
+        outage_replay, scenario_b_replay, scenario_c_replay
+    )
     c_false_positives = _count_flisr_false_positives(
         _resolve_path(config.scenario_c.config_path), IEEE123_FEEDER_REL
     )
@@ -1865,7 +2041,12 @@ def _run_benchmark_suite_live(
     )
     se_tuple = tuple(se_results)
     summary_rows = _summary_rows(
-        se_tuple, scenario_a_result, scenario_b_with_cross, scenario_c_result, offline_result
+        se_tuple,
+        scenario_a_result,
+        scenario_b_with_cross,
+        scenario_c_result,
+        offline_result,
+        unified_result,
     )
     report = BenchmarkSuiteReport(
         generated_at_utc=utc_now(),
@@ -1878,6 +2059,7 @@ def _run_benchmark_suite_live(
         scenario_b=scenario_b_with_cross,
         scenario_c=scenario_c_result,
         offline_resilience=offline_result,
+        unified_platform=unified_result,
         summary_table_rows=summary_rows,
     )
     curves = _BenchmarkCurves(

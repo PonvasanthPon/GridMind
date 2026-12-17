@@ -266,6 +266,28 @@ class ModuleComparisonRow(GridMindModel):
     improvement: str
 
 
+class UnifiedPlatformBenchmarkResult(GridMindModel):
+    """Unified Pillar cross-module directive and composite health metrics."""
+
+    scenario_a_loop_counts: dict[str, int] = Field(default_factory=dict)
+    scenario_b_loop_counts: dict[str, int] = Field(default_factory=dict)
+    scenario_c_loop_counts: dict[str, int] = Field(default_factory=dict)
+    scenario_a_active_loops: tuple[str, ...] = ()
+    scenario_b_active_loops: tuple[str, ...] = ()
+    scenario_c_active_loops: tuple[str, ...] = ()
+    scenario_a_min_platform_health: float = Field(default=100.0, ge=0.0, le=100.0)
+    scenario_a_mean_platform_health: float = Field(default=100.0, ge=0.0, le=100.0)
+    scenario_b_min_platform_health: float = Field(default=100.0, ge=0.0, le=100.0)
+    scenario_b_mean_platform_health: float = Field(default=100.0, ge=0.0, le=100.0)
+    scenario_c_min_platform_health: float = Field(default=100.0, ge=0.0, le=100.0)
+    scenario_c_mean_platform_health: float = Field(default=100.0, ge=0.0, le=100.0)
+    scenario_c_max_platform_health: float = Field(default=100.0, ge=0.0, le=100.0)
+    nominal_platform_health_score: float = Field(default=100.0, ge=0.0, le=100.0)
+    stressed_platform_health_min: float = Field(default=100.0, ge=0.0, le=100.0)
+    registered_onnx_plugins: int = Field(default=8, ge=0)
+    safety_invariants_ok: bool = True
+
+
 class BenchmarkSuiteReport(GridMindModel):
     """Canonical machine-readable empirical benchmark report."""
 
@@ -279,6 +301,9 @@ class BenchmarkSuiteReport(GridMindModel):
     scenario_b: ScenarioBFlisrBenchmarkResult
     scenario_c: ScenarioCEmsNtlBenchmarkResult
     offline_resilience: OfflineResilienceBenchmarkResult
+    unified_platform: UnifiedPlatformBenchmarkResult = Field(
+        default_factory=UnifiedPlatformBenchmarkResult
+    )
     summary_table_rows: tuple[ModuleComparisonRow, ...]
 
 

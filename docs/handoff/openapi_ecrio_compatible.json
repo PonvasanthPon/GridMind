@@ -281,6 +281,113 @@
         "title": "ConnectivityToggleRequest",
         "type": "object"
       },
+      "CrossModuleDirective": {
+        "additionalProperties": false,
+        "description": "Auditable per-step closed-loop directive emitted by DecisionFusionEngine.",
+        "properties": {
+          "action_taken": {
+            "title": "Action Taken",
+            "type": "string"
+          },
+          "auto_disconnect": {
+            "const": false,
+            "default": false,
+            "title": "Auto Disconnect",
+            "type": "boolean"
+          },
+          "directive_id": {
+            "title": "Directive Id",
+            "type": "string"
+          },
+          "ecrio_channel": {
+            "enum": [
+              "iota-e",
+              "iota-dm",
+              "iota-dg",
+              "MCPTT_PTT"
+            ],
+            "title": "Ecrio Channel",
+            "type": "string"
+          },
+          "feeder_id": {
+            "default": "",
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "loop_code": {
+            "enum": [
+              "M1_TO_M3_THERMAL_RELIEF",
+              "M4_TO_M3_VOLTAGE_GUARD",
+              "M4_TO_M1_SENSOR_TRUST",
+              "M4_TO_M5_BAD_DATA_GUARD",
+              "M2_TO_M3_FAULT_HOLD",
+              "M2_TO_M1_BACKUP_HEADROOM_CHECK",
+              "M3_TO_M5_DER_ACCOUNTING_SYNC"
+            ],
+            "title": "Loop Code",
+            "type": "string"
+          },
+          "quantified_impact": {
+            "title": "Quantified Impact",
+            "type": "string"
+          },
+          "requires_human_approval": {
+            "default": false,
+            "title": "Requires Human Approval",
+            "type": "boolean"
+          },
+          "source_module": {
+            "enum": [
+              "M1",
+              "M2",
+              "M3",
+              "M4",
+              "M5"
+            ],
+            "title": "Source Module",
+            "type": "string"
+          },
+          "step": {
+            "minimum": 0.0,
+            "title": "Step",
+            "type": "integer"
+          },
+          "target_module": {
+            "enum": [
+              "M1",
+              "M2",
+              "M3",
+              "M4",
+              "M5"
+            ],
+            "title": "Target Module",
+            "type": "string"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "trigger_signal": {
+            "title": "Trigger Signal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "directive_id",
+          "step",
+          "timestamp",
+          "loop_code",
+          "source_module",
+          "target_module",
+          "trigger_signal",
+          "action_taken",
+          "quantified_impact",
+          "ecrio_channel"
+        ],
+        "title": "CrossModuleDirective",
+        "type": "object"
+      },
       "CustomerImpactSummary": {
         "additionalProperties": false,
         "description": "Deterministic customer / critical-load census and modeled SAIDI benefit.",
@@ -1145,6 +1252,23 @@
             "title": "Auto Disconnect",
             "type": "boolean"
           },
+          "bess_charge_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Bess Charge Kwh",
+            "type": "number"
+          },
+          "bess_discharge_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Bess Discharge Kwh",
+            "type": "number"
+          },
+          "bess_net_discharge_kwh": {
+            "default": 0.0,
+            "title": "Bess Net Discharge Kwh",
+            "type": "number"
+          },
           "billing_efficiency_pct": {
             "default": 0.0,
             "maximum": 100.0,
@@ -1163,6 +1287,29 @@
             "default": 0.0,
             "minimum": 0.0,
             "title": "Commercial Billing Gap Kwh",
+            "type": "number"
+          },
+          "der_accounting_sync_applied": {
+            "default": false,
+            "title": "Der Accounting Sync Applied",
+            "type": "boolean"
+          },
+          "der_export_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Der Export Kwh",
+            "type": "number"
+          },
+          "der_pv_generation_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Der Pv Generation Kwh",
+            "type": "number"
+          },
+          "der_wind_generation_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Der Wind Generation Kwh",
             "type": "number"
           },
           "energy_billed_kwh": {
@@ -1193,6 +1340,12 @@
             "default": "",
             "title": "Feeder Id",
             "type": "string"
+          },
+          "flexible_load_shifted_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Flexible Load Shifted Kwh",
+            "type": "number"
           },
           "residual_unaccounted_kwh": {
             "default": 0.0,
@@ -2971,11 +3124,23 @@
             "title": "Auto Disconnect",
             "type": "boolean"
           },
+          "bad_data_guarded_meters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Bad Data Guarded Meters",
+            "type": "array"
+          },
           "commercial_billing_gap_kwh": {
             "default": 0.0,
             "minimum": 0.0,
             "title": "Commercial Billing Gap Kwh",
             "type": "number"
+          },
+          "der_accounting_sync_applied": {
+            "default": false,
+            "title": "Der Accounting Sync Applied",
+            "type": "boolean"
           },
           "dt_zones": {
             "items": {
@@ -3499,6 +3664,11 @@
             "const": false,
             "default": false,
             "title": "Auto Disconnect",
+            "type": "boolean"
+          },
+          "bad_data_guard_applied": {
+            "default": false,
+            "title": "Bad Data Guard Applied",
             "type": "boolean"
           },
           "bus_id": {
@@ -4579,6 +4749,11 @@
             "title": "Auto Disconnect",
             "type": "boolean"
           },
+          "bad_data_guard_applied": {
+            "default": false,
+            "title": "Bad Data Guard Applied",
+            "type": "boolean"
+          },
           "bus_id": {
             "title": "Bus Id",
             "type": "string"
@@ -5267,6 +5442,16 @@
             "title": "Schema Version",
             "type": "string"
           },
+          "sensor_trust_guarded": {
+            "default": false,
+            "title": "Sensor Trust Guarded",
+            "type": "boolean"
+          },
+          "sensor_trust_note": {
+            "default": "",
+            "title": "Sensor Trust Note",
+            "type": "string"
+          },
           "sim_step": {
             "minimum": 0.0,
             "title": "Sim Step",
@@ -5303,6 +5488,150 @@
           "inference_latency_ms"
         ],
         "title": "TransformerRiskEvent",
+        "type": "object"
+      },
+      "UnifiedDecisionLogResponse": {
+        "additionalProperties": false,
+        "description": "Typed filtered cross-module decision trace log response.",
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/CrossModuleDirective"
+            },
+            "title": "Decisions",
+            "type": "array"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "loop_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Loop Counts",
+            "type": "object"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "total_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Count",
+            "type": "integer"
+          }
+        },
+        "title": "UnifiedDecisionLogResponse",
+        "type": "object"
+      },
+      "UnifiedPlatformHealthSnapshot": {
+        "additionalProperties": false,
+        "description": "Composite five-module platform health & safety invariant snapshot.",
+        "properties": {
+          "active_feedback_loops": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Feedback Loops",
+            "type": "array"
+          },
+          "cloud_connected": {
+            "default": true,
+            "title": "Cloud Connected",
+            "type": "boolean"
+          },
+          "feeder_id": {
+            "default": "",
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "module_summaries": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Module Summaries",
+            "type": "object"
+          },
+          "offline_wal_pending": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Offline Wal Pending",
+            "type": "integer"
+          },
+          "platform_health_score": {
+            "default": 100.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Platform Health Score",
+            "type": "number"
+          },
+          "platform_status": {
+            "default": "OPTIMAL",
+            "enum": [
+              "OPTIMAL",
+              "ADVISORY",
+              "DEGRADED",
+              "CRITICAL_ATTENTION"
+            ],
+            "title": "Platform Status",
+            "type": "string"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "registered_onnx_plugins": {
+            "default": 8,
+            "minimum": 0.0,
+            "title": "Registered Onnx Plugins",
+            "type": "integer"
+          },
+          "safety_invariants": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Safety Invariants",
+            "type": "object"
+          },
+          "scenario_id": {
+            "default": "",
+            "title": "Scenario Id",
+            "type": "string"
+          },
+          "step": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Step",
+            "type": "integer"
+          },
+          "timestamp": {
+            "format": "date-time",
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "total_cross_module_directives": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Cross Module Directives",
+            "type": "integer"
+          }
+        },
+        "title": "UnifiedPlatformHealthSnapshot",
         "type": "object"
       },
       "ValidationError": {
@@ -5348,7 +5677,7 @@
     }
   },
   "info": {
-    "description": "GRIDMIND Edge AI Gateway - a generic, open-API compatibility adapter modeled on Ecrio's publicly documented iota-e (ONNX edge model plug-ins), iota-dm (mobile AI cards), iota-dg (smart-glasses HUD overlays) and 3GPP MCPTT / IMS / RCS escalation integration patterns. proprietary_sdk_used is False: no proprietary Ecrio SDK binaries or closed-source libraries are executed. The gateway unifies all five coupled distribution-grid modules: Module 1 transformer intelligence, Module 2 fault detection / FLISR, Module 3 renewable EMS forecasting and MILP optimization, Module 4 three-phase WLS state estimation, and Module 5 energy accounting / NTL detection with hierarchical DT-zone accounting, AT&C and theft separation, and audit-only field inspection cases. ONNX Runtime plug-ins are loaded through the SHA-256 verified OnnxPluginHost lifecycle with latency telemetry, while alerts and fused decisions are durably persisted through a SQLite WAL store-and-forward offline resilience outbox with human-in-the-loop safety guardrails.",
+    "description": "GRIDMIND Edge AI Gateway - a generic, open-API compatibility adapter modeled on Ecrio's publicly documented iota-e (ONNX edge model plug-ins), iota-dm (mobile AI cards), iota-dg (smart-glasses HUD overlays) and 3GPP MCPTT / IMS / RCS escalation integration patterns. proprietary_sdk_used is False: no proprietary Ecrio SDK binaries or closed-source libraries are executed. The gateway unifies all five coupled distribution-grid modules: Module 1 transformer intelligence, Module 2 fault detection / FLISR, Module 3 renewable EMS forecasting and MILP optimization, Module 4 three-phase WLS state estimation, and Module 5 energy accounting / NTL detection with hierarchical DT-zone accounting, AT&C and theft separation, and audit-only field inspection cases. The Unified Platform Intelligence layer fuses all five modules through closed-loop cross-module directives with a composite platform health score and auditable decision traces. ONNX Runtime plug-ins are loaded through the SHA-256 verified OnnxPluginHost lifecycle with latency telemetry, while alerts and fused decisions are durably persisted through a SQLite WAL store-and-forward offline resilience outbox with human-in-the-loop safety guardrails.",
     "title": "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)",
     "version": "0.1.0"
   },
@@ -7003,6 +7332,106 @@
         ]
       }
     },
+    "/api/v1/unified/decisions": {
+      "get": {
+        "operationId": "get_unified_decisions_api_v1_unified_decisions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "loop_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Loop Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_module",
+            "required": false,
+            "schema": {
+              "default": "ALL",
+              "enum": [
+                "ALL",
+                "M1",
+                "M2",
+                "M3",
+                "M4",
+                "M5"
+              ],
+              "title": "Source Module",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnifiedDecisionLogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Get Unified Decisions",
+        "tags": [
+          "Unified Platform Intelligence"
+        ]
+      }
+    },
+    "/api/v1/unified/overview": {
+      "get": {
+        "operationId": "get_unified_overview_api_v1_unified_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnifiedPlatformHealthSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Unified Overview",
+        "tags": [
+          "Unified Platform Intelligence"
+        ]
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health_health_get",
@@ -7061,6 +7490,10 @@
     {
       "description": "Hierarchical feeder/DT energy accounting, AT&C vs. suspected NTL decomposition, four-way root-cause attribution and audit-only field-inspection case dispatch/closure.",
       "name": "Energy Accounting & NTL (Module 5)"
+    },
+    {
+      "description": "Composite five-module platform health score, cross-module feedback loop status and auditable decision-trace log.",
+      "name": "Unified Platform Intelligence"
     },
     {
       "description": "Live 5-module scenario replay through the edge pipeline.",
