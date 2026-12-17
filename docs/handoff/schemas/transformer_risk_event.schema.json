@@ -10,6 +10,18 @@
       ],
       "title": "RiskLevel",
       "type": "string"
+    },
+    "TransformerFaultMode": {
+      "description": "Module 1 physical operating / degradation mode diagnosis.",
+      "enum": [
+        "NORMAL",
+        "OVERLOAD_RAMP",
+        "COOLING_DEGRADATION",
+        "PHASE_UNBALANCE_STRESS",
+        "SENSOR_FAULT_OR_DRIFT"
+      ],
+      "title": "TransformerFaultMode",
+      "type": "string"
     }
   },
   "additionalProperties": false,
@@ -30,6 +42,71 @@
       "title": "Asset Id",
       "type": "string"
     },
+    "cumulative_lol_pct": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Cumulative Lol Pct",
+      "type": "number"
+    },
+    "diagnostic_rationale": {
+      "default": "",
+      "title": "Diagnostic Rationale",
+      "type": "string"
+    },
+    "equivalent_aging_feqa": {
+      "default": 1.0,
+      "minimum": 0.0,
+      "title": "Equivalent Aging Feqa",
+      "type": "number"
+    },
+    "estimated_minutes_to_120c": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Estimated Minutes To 120C"
+    },
+    "estimated_minutes_to_140c": {
+      "anyOf": [
+        {
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Estimated Minutes To 140C"
+    },
+    "fault_mode": {
+      "$ref": "#/$defs/TransformerFaultMode",
+      "default": "NORMAL"
+    },
+    "health_band": {
+      "default": "GOOD",
+      "enum": [
+        "GOOD",
+        "FAIR",
+        "POOR",
+        "CRITICAL"
+      ],
+      "title": "Health Band",
+      "type": "string"
+    },
+    "health_index": {
+      "default": 100.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Health Index",
+      "type": "number"
+    },
     "hot_spot_c": {
       "title": "Hot Spot C",
       "type": "number"
@@ -47,6 +124,36 @@
       "minimum": 0.0,
       "title": "Load Factor K",
       "type": "number"
+    },
+    "phase_unbalance_pct": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Phase Unbalance Pct",
+      "type": "number"
+    },
+    "predicted_hotspot_120m_c": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Predicted Hotspot 120M C"
+    },
+    "predicted_hotspot_60m_c": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Predicted Hotspot 60M C"
     },
     "rate_of_rise_c_per_min": {
       "title": "Rate Of Rise C Per Min",

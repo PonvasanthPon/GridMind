@@ -1,0 +1,71 @@
+{
+  "schema_version": "1.0.0",
+  "plugin_id": "transformer_fault_mode",
+  "version": "1.0.0",
+  "module_owner": "transformer_intel",
+  "description": "Physics-grounded 5-mode distribution transformer fault classifier (NORMAL, OVERLOAD_RAMP, COOLING_DEGRADATION, PHASE_UNBALANCE_STRESS, SENSOR_FAULT_OR_DRIFT)",
+  "model_filename": "transformer_fault_mode.onnx",
+  "sha256": "aa68f68b7af0e1bc5427de90ade585b42f85d5cb9de0f2912561cdf80b1e9963",
+  "inputs": [
+    {
+      "name": "features",
+      "dtype": "float32",
+      "shape": [
+        null,
+        10
+      ],
+      "feature_names": [
+        "load_factor_k",
+        "top_oil_c",
+        "hot_spot_c",
+        "thermal_residual_c",
+        "d_hotspot_dt_c_per_hr",
+        "log1p_faa",
+        "phase_unbalance_pct",
+        "neg_seq_ratio",
+        "sensor_delta_abs_c",
+        "residual_to_load_ratio"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "label",
+      "dtype": "int64",
+      "shape": [
+        null
+      ],
+      "feature_names": null
+    },
+    {
+      "name": "probabilities",
+      "dtype": "float32",
+      "shape": [
+        null,
+        5
+      ],
+      "feature_names": null
+    }
+  ],
+  "created_utc": "2026-12-17T08:28:59.947814Z",
+  "metadata": {
+    "training_seed": 42,
+    "samples_per_class": 500,
+    "total_samples": 2500,
+    "n_train": 2000,
+    "n_test": 500,
+    "holdout_macro_f1": 1.0,
+    "holdout_macro_precision": 1.0,
+    "holdout_macro_recall": 1.0,
+    "holdout_min_class_recall": 1.0,
+    "n_estimators": 80,
+    "max_depth": 10,
+    "model": "StandardScaler+RandomForestClassifier(80, depth 10)",
+    "max_onnx_parity_abs_diff": 1.464134606887768e-07,
+    "holdout_recall_NORMAL": 1.0,
+    "holdout_recall_OVERLOAD_RAMP": 1.0,
+    "holdout_recall_COOLING_DEGRADATION": 1.0,
+    "holdout_recall_PHASE_UNBALANCE_STRESS": 1.0,
+    "holdout_recall_SENSOR_FAULT_OR_DRIFT": 1.0
+  }
+}

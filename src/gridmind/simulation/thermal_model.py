@@ -582,10 +582,11 @@ class TransformerThermalModel:
         step_seconds = step_minutes * 60.0
         for index in range(horizon_steps):
             load_k = load_factor_k + load_factor_ramp_per_step * index
-            if load_k < 0.0:
+            if load_k < -1e-9:
                 raise ValueError(
                     f"projected load factor at step {index} is negative: {load_k}"
                 )
+            load_k = max(0.0, load_k)
             substeps = max(1, math.ceil(step_seconds / cfg.max_substep_s))
             substep_s = step_seconds / substeps
             for _ in range(substeps):

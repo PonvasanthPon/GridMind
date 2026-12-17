@@ -33,6 +33,8 @@ from gridmind.schemas.events import (
     StateEstimateResult,
     SuspiciousAccountRecord,
     SwitchingStep,
+    TransformerFaultMode,
+    TransformerFleetSummary,
     TransformerRiskEvent,
 )
 from gridmind.schemas.telemetry import (
@@ -66,6 +68,8 @@ __all__ = [
     "SwitchingStep",
     "SyncStatus",
     "TelemetryFrame",
+    "TransformerFaultMode",
+    "TransformerFleetSummary",
     "TransformerRiskEvent",
     "TransformerSensorReading",
     "UtcDatetime",

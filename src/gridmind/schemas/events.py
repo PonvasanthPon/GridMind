@@ -29,6 +29,16 @@ class StateEstimateResult(GridMindModel):
     solve_time_ms: float = Field(ge=0.0)
 
 
+class TransformerFaultMode(StrEnum):
+    """Module 1 physical operating / degradation mode diagnosis."""
+
+    NORMAL = "NORMAL"
+    OVERLOAD_RAMP = "OVERLOAD_RAMP"
+    COOLING_DEGRADATION = "COOLING_DEGRADATION"
+    PHASE_UNBALANCE_STRESS = "PHASE_UNBALANCE_STRESS"
+    SENSOR_FAULT_OR_DRIFT = "SENSOR_FAULT_OR_DRIFT"
+
+
 class TransformerRiskEvent(GridMindModel):
     """Contract 3 - Module 1 (transformer intelligence) -> decision + Module 3."""
 
@@ -47,6 +57,30 @@ class TransformerRiskEvent(GridMindModel):
     recommended_headroom_kva: float = Field(ge=0.0)
     inspection_action: str
     inference_latency_ms: float = Field(ge=0.0)
+    fault_mode: TransformerFaultMode = TransformerFaultMode.NORMAL
+    health_index: float = Field(default=100.0, ge=0.0, le=100.0)
+    health_band: Literal["GOOD", "FAIR", "POOR", "CRITICAL"] = "GOOD"
+    equivalent_aging_feqa: float = Field(default=1.0, ge=0.0)
+    cumulative_lol_pct: float = Field(default=0.0, ge=0.0)
+    phase_unbalance_pct: float = Field(default=0.0, ge=0.0)
+    predicted_hotspot_60m_c: float | None = None
+    predicted_hotspot_120m_c: float | None = None
+    estimated_minutes_to_120c: float | None = Field(default=None, ge=0.0)
+    estimated_minutes_to_140c: float | None = Field(default=None, ge=0.0)
+    diagnostic_rationale: str = ""
+
+
+class TransformerFleetSummary(GridMindModel):
+    """Fleet-level ranked transformer health snapshot for Module 1."""
+
+    feeder_id: str = ""
+    timestamp_utc: UtcDatetime | None = None
+    sim_step: int = Field(default=0, ge=0)
+    total_assets: int = Field(default=0, ge=0)
+    fleet_min_health_index: float = Field(default=100.0, ge=0.0, le=100.0)
+    fleet_mean_health_index: float = Field(default=100.0, ge=0.0, le=100.0)
+    assets_at_risk_count: int = Field(default=0, ge=0)
+    assets: tuple[TransformerRiskEvent, ...] = ()
 
 
 class SwitchingStep(GridMindModel):

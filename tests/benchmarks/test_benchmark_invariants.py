@@ -151,7 +151,7 @@ def test_offline_resilience_and_artifacts(
     assert resilience.baseline_alerts_recovered == 0
     assert resilience.pipeline_ieee13_median_ms >= 0.0
     assert resilience.pipeline_ieee123_median_ms >= 0.0
-    assert resilience.onnx_plugins_loaded == 3
+    assert resilience.onnx_plugins_loaded == 4
     assert resilience.onnx_total_errors == 0
     assert report.proprietary_sdk_used is False
     assert report.seed == 20260401

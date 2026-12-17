@@ -5,6 +5,8 @@
 
 plugin_id: transformer_risk
 model_manifest_path: data/models/transformer_risk.manifest.json
+fault_mode_plugin_id: transformer_fault_mode
+fault_mode_manifest_path: data/models/transformer_fault_mode.manifest.json
 training_seed: 42
 target_hotspot_c: 110.0
 
@@ -18,6 +20,19 @@ feature_schema:
   - rate_of_rise_c_per_min
   - phase_unbalance_pct
   - log1p_aging_faa
+
+# Pillar 1: 5-mode fault classifier 10-feature vector ordering.
+fault_mode_feature_schema:
+  - load_factor_k
+  - top_oil_c
+  - hot_spot_c
+  - thermal_residual_c
+  - d_hotspot_dt_c_per_hr
+  - log1p_faa
+  - phase_unbalance_pct
+  - neg_seq_ratio
+  - sensor_delta_abs_c
+  - residual_to_load_ratio
 
 # IEEE C57.91-2011 operating limits combined with the ONNX anomaly score.
 risk_thresholds:
