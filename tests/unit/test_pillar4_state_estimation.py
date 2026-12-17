@@ -404,7 +404,7 @@ def test_topology_mismatch_vs_single_sensor_bias_separation() -> None:
 
 def test_seventh_onnx_plugin_contract_registry_and_gates() -> None:
     config = load_ecrio_adapter_config(ROOT / "configs" / "ecrio_adapter.yaml")
-    assert len(config.default_plugins) == 7
+    assert len(config.default_plugins) == 8
     assert "grid_anomaly_detector" in {item.name for item in config.default_plugins}
     manifest_path = ROOT / "data" / "models" / "grid_anomaly_detector.manifest.json"
     model_path = ROOT / "data" / "models" / "grid_anomaly_detector.onnx"

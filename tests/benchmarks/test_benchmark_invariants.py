@@ -151,7 +151,7 @@ def test_offline_resilience_and_artifacts(
     assert resilience.baseline_alerts_recovered == 0
     assert resilience.pipeline_ieee13_median_ms >= 0.0
     assert resilience.pipeline_ieee123_median_ms >= 0.0
-    assert resilience.onnx_plugins_loaded == 7
+    assert resilience.onnx_plugins_loaded == 8
     assert resilience.grid_anomaly_detector_p50_ms >= 0.0
     assert resilience.grid_anomaly_detector_p95_ms >= resilience.grid_anomaly_detector_p50_ms
     assert resilience.onnx_total_errors == 0

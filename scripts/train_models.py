@@ -15,6 +15,10 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
+from gridmind.modules.energy_loss.config import load_energy_loss_config
+from gridmind.modules.energy_loss.root_cause_classifier import (
+    train_and_export_ntl_root_cause_classifier,
+)
 from gridmind.modules.renewable_ems.forecaster import (
     train_and_export_forecaster,
 )
@@ -36,6 +40,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=[
             MICROGRID_FORECAST_PLUGIN_ID,
             "grid_anomaly_detector",
+            "ntl_root_cause_classifier",
             "pv_load_forecast",
             "all",
         ],
@@ -78,6 +83,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"parity={anomaly_metrics.onnx_parity_max_abs_diff:.2e} "
             f"p50={anomaly_metrics.p50_latency_ms:.4f}ms "
             f"p95={anomaly_metrics.p95_latency_ms:.4f}ms"
+        )
+    if args.plugin in ("ntl_root_cause_classifier", "all"):
+        loss_config = load_energy_loss_config(PROJECT_ROOT / "configs" / "energy_loss.yaml")
+        root_cause_metrics = train_and_export_ntl_root_cause_classifier(
+            args.output_dir,
+            config=loss_config,
+            seed=args.seed if args.seed is not None else 20260401,
+            samples_per_class=600,
+            project_root=PROJECT_ROOT,
+        )
+        print(
+            f"ntl_root_cause_classifier: manifest={root_cause_metrics.manifest_path} "
+            f"macro_f1={root_cause_metrics.macro_f1:.4f} "
+            f"min_recall={root_cause_metrics.min_class_recall:.4f} "
+            f"parity={root_cause_metrics.onnx_parity_max_abs_diff:.2e} "
+            f"p50={root_cause_metrics.p50_latency_ms:.4f}ms "
+            f"p95={root_cause_metrics.p95_latency_ms:.4f}ms"
         )
     if args.plugin in ("pv_load_forecast", "all"):
         legacy_metrics = train_and_export_forecaster(

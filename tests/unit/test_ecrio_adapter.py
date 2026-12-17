@@ -96,7 +96,7 @@ def test_config_loads_and_rejects_proprietary_claims() -> None:
     assert config.gateway_id == "gridmind-edge-01"
     assert config.compatibility_mode == "GENERIC_OPEN_API_EMULATION"
     assert config.proprietary_sdk_used is False
-    assert len(config.default_plugins) == 7
+    assert len(config.default_plugins) == 8
     assert config.mcptt.simulated_delivery_latency_ms == 18.5
     assert SeverityLevel.WARNING in config.mcptt.escalate_severities
     assert config.scenarios.scenario_a == "configs/scenarios/scenario_a_overload.yaml"
@@ -115,7 +115,7 @@ def test_heartbeat_reports_healthy_non_proprietary_gateway(tmp_path: Path) -> No
         assert heartbeat.adapter_version == "0.1.0"
         assert heartbeat.status == "HEALTHY"
         assert heartbeat.connectivity_mode is ConnectivityMode.ONLINE
-        assert heartbeat.loaded_plugins_count == 7
+        assert heartbeat.loaded_plugins_count == 8
         assert set(heartbeat.plugin_names) == {
             "transformer_risk",
             "transformer_fault_mode",
@@ -124,6 +124,7 @@ def test_heartbeat_reports_healthy_non_proprietary_gateway(tmp_path: Path) -> No
             "grid_anomaly_detector",
             "pv_load_forecast",
             "ntl_ranker",
+            "ntl_root_cause_classifier",
         }
         assert heartbeat.onnx_total_errors == 0
         assert heartbeat.sqlite_journal_mode == "wal"
@@ -152,6 +153,7 @@ def test_adapter_loads_plugins_and_runs_live_inference(tmp_path: Path) -> None:
             "grid_anomaly_detector",
             "pv_load_forecast",
             "ntl_ranker",
+            "ntl_root_cause_classifier",
         }
         for entry in entries:
             assert len(entry.sha256_checksum) == 64

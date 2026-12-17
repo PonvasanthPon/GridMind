@@ -460,7 +460,7 @@ def test_committed_sixth_onnx_plugin_shape_checksum_quality_and_latency(
 
     adapter = EcrioAdapterService.from_config(db_path=tmp_path / "plugins.sqlite")
     try:
-        assert len(adapter.list_plugins()) == 7
+        assert len(adapter.list_plugins()) == 8
         assert MICROGRID_FORECAST_PLUGIN_ID in {
             entry.plugin_name for entry in adapter.list_plugins()
         }

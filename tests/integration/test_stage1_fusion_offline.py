@@ -179,7 +179,7 @@ def test_scenario_a_cloud_disconnect_offline_resilience(tmp_path: Path) -> None:
 
         health = pipeline.host.health_check()
         assert health["status"] == "HEALTHY"
-        assert health["loaded_plugins"] == 7
+        assert health["loaded_plugins"] == 8
         assert set(health["plugins"]) == {
             "transformer_risk",
             "transformer_fault_mode",
@@ -188,6 +188,7 @@ def test_scenario_a_cloud_disconnect_offline_resilience(tmp_path: Path) -> None:
             "grid_anomaly_detector",
             "pv_load_forecast",
             "ntl_ranker",
+            "ntl_root_cause_classifier",
         }
         assert all(
             int(plugin["error_count"]) == 0 for plugin in health["plugins"].values()
@@ -307,7 +308,7 @@ def test_scenario_b_flisr_priority_and_ems_conflict_suppression(tmp_path: Path) 
         assert pipeline.resilience.mode is ConnectivityMode.ONLINE
         health = pipeline.host.health_check()
         assert health["status"] == "HEALTHY"
-        assert health["loaded_plugins"] == 7
+        assert health["loaded_plugins"] == 8
         assert all(
             int(plugin["error_count"]) == 0 for plugin in health["plugins"].values()
         )
@@ -394,7 +395,7 @@ def test_scenario_c_five_module_fusion_and_ntl_audit_persistence(tmp_path: Path)
         assert len(pipeline.store.list_alerts(severity=SeverityLevel.HIGH)) >= 1
         health = pipeline.host.health_check()
         assert health["status"] == "HEALTHY"
-        assert health["loaded_plugins"] == 7
+        assert health["loaded_plugins"] == 8
         assert set(health["plugins"]) == {
             "transformer_risk",
             "transformer_fault_mode",
@@ -403,6 +404,7 @@ def test_scenario_c_five_module_fusion_and_ntl_audit_persistence(tmp_path: Path)
             "grid_anomaly_detector",
             "pv_load_forecast",
             "ntl_ranker",
+            "ntl_root_cause_classifier",
         }
         assert all(
             int(plugin["error_count"]) == 0 for plugin in health["plugins"].values()

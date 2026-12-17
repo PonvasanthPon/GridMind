@@ -147,7 +147,7 @@ def test_grid_monitoring_rest_routes_openapi_and_observability_filters(
         assert invalid_tier.status_code == 422
 
         plugins = client.get("/api/v1/plugins").json()
-        assert len(plugins) == 7
+        assert len(plugins) == 8
         detector = next(
             item for item in plugins if item["plugin_name"] == "grid_anomaly_detector"
         )

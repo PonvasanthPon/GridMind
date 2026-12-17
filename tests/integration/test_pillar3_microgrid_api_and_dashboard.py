@@ -189,7 +189,7 @@ def test_scenario_c_microgrid_status_schedule_and_sixth_plugin_metrics(
         plugins = {
             entry["plugin_name"]: entry for entry in client.get("/api/v1/plugins").json()
         }
-        assert len(plugins) == 7
+        assert len(plugins) == 8
         assert plugins["microgrid_renewable_forecast"]["inference_count"] == 96
         assert plugins["microgrid_renewable_forecast"]["error_count"] == 0
         assert plugins["microgrid_renewable_forecast"]["checksum_verified"] is True

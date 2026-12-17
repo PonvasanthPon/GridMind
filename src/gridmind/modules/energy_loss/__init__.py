@@ -50,6 +50,14 @@ from gridmind.modules.energy_loss.root_cause import (
     extract_root_cause_features,
     fallback_probabilities,
 )
+from gridmind.modules.energy_loss.root_cause_classifier import (
+    NtlRootCauseClassifier,
+    RootCauseDataset,
+    RootCauseTrainingMetrics,
+    collect_real_root_cause_calibration,
+    generate_root_cause_dataset,
+    train_and_export_ntl_root_cause_classifier,
+)
 
 __all__ = [
     "FEATURE_COUNT",
@@ -68,17 +76,21 @@ __all__ = [
     "FeatureExtractionConfig",
     "NtlCoordinator",
     "NtlRanker",
+    "NtlRootCauseClassifier",
     "NtlScoreBatch",
     "NtlStepDiagnostics",
     "NtlTrainingMetrics",
     "RankDataset",
     "RankerConfig",
     "RootCauseClassifierConfig",
+    "RootCauseDataset",
     "RootCauseFeatureSet",
+    "RootCauseTrainingMetrics",
     "ZoneAssignment",
     "build_energy_accounting",
     "build_inspection_case",
     "build_zone_assignment",
+    "collect_real_root_cause_calibration",
     "compute_account_features",
     "compute_root_cause_features",
     "decide_root_cause",
@@ -87,8 +99,10 @@ __all__ = [
     "extract_root_cause_features",
     "fallback_probabilities",
     "generate_rank_dataset",
+    "generate_root_cause_dataset",
     "load_energy_loss_config",
     "recompute_accounting_kpis",
     "reprice_dt_zones",
     "train_and_export_ntl_ranker",
+    "train_and_export_ntl_root_cause_classifier",
 ]

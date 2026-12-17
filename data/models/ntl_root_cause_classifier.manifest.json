@@ -1,0 +1,82 @@
+{
+  "schema_version": "1.0.0",
+  "plugin_id": "ntl_root_cause_classifier",
+  "version": "1.0.0",
+  "module_owner": "energy_loss",
+  "description": "Energy-accounting 4-class root-cause classifier (NORMAL, METER_DRIFT, COMMERCIAL_BILLING_DISCREPANCY, SUSPECTED_NTL_THEFT)",
+  "model_filename": "ntl_root_cause_classifier.onnx",
+  "sha256": "3e2434a60791310826a50a6a34ef509cf94f4a6032cb674b1aaa8899dfd057c1",
+  "inputs": [
+    {
+      "name": "features",
+      "dtype": "float32",
+      "shape": [
+        null,
+        12
+      ],
+      "feature_names": [
+        "consumption_ratio_vs_baseline",
+        "step_drop_magnitude",
+        "linear_drift_slope",
+        "day_night_ratio_shift",
+        "peer_group_zscore",
+        "dt_zone_residual_pct",
+        "zero_or_flat_read_fraction",
+        "billing_metered_gap_ratio",
+        "load_factor_drop",
+        "voltage_current_correlation_drop",
+        "phase_unbalance_proxy",
+        "weekday_weekend_anomaly"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "label",
+      "dtype": "int64",
+      "shape": [
+        null
+      ],
+      "feature_names": null
+    },
+    {
+      "name": "probabilities",
+      "dtype": "float32",
+      "shape": [
+        null,
+        4
+      ],
+      "feature_names": null
+    }
+  ],
+  "created_utc": "2026-12-17T13:53:05.465260Z",
+  "metadata": {
+    "training_seed": 20260401,
+    "samples_per_class": 600,
+    "total_samples": 2412,
+    "n_train": 1929,
+    "n_test": 483,
+    "real_calibration_samples": 12,
+    "holdout_macro_f1": 1.0,
+    "holdout_macro_precision": 1.0,
+    "holdout_macro_recall": 1.0,
+    "holdout_min_class_recall": 1.0,
+    "n_estimators": 80,
+    "max_depth": 10,
+    "model": "StandardScaler+RandomForestClassifier(80, depth 10)",
+    "classes": "NORMAL,METER_DRIFT,COMMERCIAL_BILLING_DISCREPANCY,SUSPECTED_NTL_THEFT",
+    "window_steps": 96,
+    "step_minutes": 15.0,
+    "max_onnx_parity_abs_diff": 1.8981138472096148e-07,
+    "measured_p50_latency_ms": 0.01970699997855263,
+    "measured_p95_latency_ms": 0.02655355011711435,
+    "holdout_recall_NORMAL": 1.0,
+    "holdout_precision_NORMAL": 1.0,
+    "holdout_recall_METER_DRIFT": 1.0,
+    "holdout_precision_METER_DRIFT": 1.0,
+    "holdout_recall_COMMERCIAL_BILLING_DISCREPANCY": 1.0,
+    "holdout_precision_COMMERCIAL_BILLING_DISCREPANCY": 1.0,
+    "holdout_recall_SUSPECTED_NTL_THEFT": 1.0,
+    "holdout_precision_SUSPECTED_NTL_THEFT": 1.0
+  }
+}

@@ -52,7 +52,9 @@ from gridmind.modules.energy_loss.root_cause import (
     RootCauseFeatureSet,
     decide_root_cause,
     extract_root_cause_features,
-    fallback_probabilities,
+)
+from gridmind.modules.energy_loss.root_cause_classifier import (
+    NtlRootCauseClassifier,
 )
 from gridmind.schemas import (
     NTL_ROOT_CAUSE_FEATURE_NAMES,
@@ -120,6 +122,7 @@ class NtlStepDiagnostics:
     investigation_candidates: int = 0
     attributed_suspected_ntl_kwh: float = 0.0
     commercial_billing_gap_kwh: float = 0.0
+    root_cause_classifier_latency_ms: float = 0.0
 
 
 class NtlCoordinator:
@@ -138,6 +141,9 @@ class NtlCoordinator:
         self._config = config
         self._reconciler = EnergyBalanceReconciler(config)
         self._ranker = NtlRanker(config, plugin_host, project_root=project_root)
+        self._root_cause_classifier = NtlRootCauseClassifier(
+            config, plugin_host, project_root=project_root
+        )
         self._account_base_kw: dict[str, float] = {
             str(key): float(value) for key, value in (account_base_kw or {}).items()
         }
@@ -168,6 +174,10 @@ class NtlCoordinator:
     @property
     def ranker(self) -> NtlRanker:
         return self._ranker
+
+    @property
+    def root_cause_classifier(self) -> NtlRootCauseClassifier:
+        return self._root_cause_classifier
 
     @property
     def last_balance(self) -> EnergyBalanceSummary | None:
@@ -279,6 +289,9 @@ class NtlCoordinator:
             source_bus=self._source_bus,
         )
         scores = self._ranker.score(feature_set.features)
+        classifier_probabilities, classifier_latency_ms = (
+            self._root_cause_classifier.probability_dicts(root_cause_set.features)
+        )
 
         ranker = self._config.ranker
         rules = self._config.classification
@@ -323,10 +336,11 @@ class NtlCoordinator:
                 rules,
             )
             rc_row = [float(value) for value in root_cause_set.features[row]]
+            probabilities = classifier_probabilities[row]
             root_cause = decide_root_cause(
                 rc_row,
                 ranker_probability=probability,
-                classifier_probabilities=None,
+                classifier_probabilities=probabilities,
                 classifier_config=root_rules,
             )
             root_cause_counts[root_cause] += 1
@@ -354,7 +368,6 @@ class NtlCoordinator:
                     commercial_gap = min(measured_meter, missing_kwh)
             else:
                 commercial_gap = 0.0
-            probabilities = fallback_probabilities(root_cause)
             team, action = ROOT_CAUSE_ACTIONS[root_cause]
             if classification is LossClassification.TECHNICAL_LOSS_VARIANCE:
                 action = _LEGACY_AUDIT_ACTIONS[classification]
@@ -546,6 +559,7 @@ class NtlCoordinator:
             investigation_candidates=len(candidates),
             attributed_suspected_ntl_kwh=waterfall.attributed_suspected_ntl_kwh,
             commercial_billing_gap_kwh=waterfall.commercial_billing_gap_kwh,
+            root_cause_classifier_latency_ms=float(classifier_latency_ms),
         )
         return event
 

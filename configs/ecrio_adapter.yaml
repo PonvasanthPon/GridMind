@@ -33,6 +33,9 @@ default_plugins:
   - name: "ntl_ranker"
     model_path: "data/models/ntl_ranker.onnx"
     manifest_path: "data/models/ntl_ranker.manifest.json"
+  - name: "ntl_root_cause_classifier"
+    model_path: "data/models/ntl_root_cause_classifier.onnx"
+    manifest_path: "data/models/ntl_root_cause_classifier.manifest.json"
 
 mcptt:
   control_room_talkgroup: "tg-control-room-primary"
