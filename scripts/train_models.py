@@ -22,6 +22,9 @@ from gridmind.modules.renewable_ems.microgrid_forecaster import (
     MICROGRID_FORECAST_PLUGIN_ID,
     train_and_export_microgrid_forecaster,
 )
+from gridmind.modules.state_estimation import (
+    train_and_export_grid_anomaly_detector,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,7 +33,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--plugin",
-        choices=[MICROGRID_FORECAST_PLUGIN_ID, "pv_load_forecast", "all"],
+        choices=[
+            MICROGRID_FORECAST_PLUGIN_ID,
+            "grid_anomaly_detector",
+            "pv_load_forecast",
+            "all",
+        ],
         default=MICROGRID_FORECAST_PLUGIN_ID,
     )
     parser.add_argument(
@@ -56,6 +64,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"parity={microgrid_metrics.onnx_max_abs_diff:.2e} "
             f"p50={microgrid_metrics.p50_latency_ms:.4f}ms "
             f"p95={microgrid_metrics.p95_latency_ms:.4f}ms"
+        )
+    if args.plugin in ("grid_anomaly_detector", "all"):
+        anomaly_metrics = train_and_export_grid_anomaly_detector(
+            args.output_dir,
+            seed=args.seed if args.seed is not None else 20260401,
+            samples_per_class=600,
+        )
+        print(
+            f"grid_anomaly_detector: manifest={anomaly_metrics.manifest_path} "
+            f"macro_f1={anomaly_metrics.macro_f1:.4f} "
+            f"min_recall={anomaly_metrics.min_class_recall:.4f} "
+            f"parity={anomaly_metrics.onnx_parity_max_abs_diff:.2e} "
+            f"p50={anomaly_metrics.p50_latency_ms:.4f}ms "
+            f"p95={anomaly_metrics.p95_latency_ms:.4f}ms"
         )
     if args.plugin in ("pv_load_forecast", "all"):
         legacy_metrics = train_and_export_forecaster(

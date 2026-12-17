@@ -55,6 +55,7 @@ from gridmind.modules.renewable_ems import (
     load_renewable_ems_config,
 )
 from gridmind.modules.state_estimation import (
+    GridMonitoringService,
     StateEstimationConfig,
     ThreePhaseNetworkModel,
     ThreePhaseWLSEstimator,
@@ -70,6 +71,8 @@ from gridmind.schemas import (
     FlisrIncidentRecord,
     FlisrIncidentStatus,
     FlisrPlanEvent,
+    GridAnomalyClassification,
+    GridConstraintAudit,
     GridMindModel,
     MicrogridAdvisory,
     MicrogridAdvisorySyncStatus,
@@ -96,6 +99,8 @@ class EdgeStepOutput(GridMindModel):
     pipeline_latency_ms: float = Field(ge=0.0)
     microgrid_advisories_queued: int = Field(default=0, ge=0)
     microgrid_advisories_duplicate: int = Field(default=0, ge=0)
+    grid_audit: GridConstraintAudit | None = None
+    grid_anomaly: GridAnomalyClassification | None = None
 
 
 class GridMindEdgePipeline:
@@ -116,6 +121,7 @@ class GridMindEdgePipeline:
         store: OfflineEdgeStore,
         resilience: OfflineResilienceManager,
         ntl_window_steps: int,
+        grid_monitor: GridMonitoringService | None = None,
     ) -> None:
         self._runner = runner
         self._config = config
@@ -125,12 +131,23 @@ class GridMindEdgePipeline:
         self._flisr_coordinator = flisr_coordinator
         self._ems_coordinator = ems_coordinator
         self._ntl_coordinator = ntl_coordinator
+        self._grid_monitor = (
+            grid_monitor
+            if grid_monitor is not None
+            else GridMonitoringService(
+                estimator.network,
+                estimator.config,
+                plugin_host,
+            )
+        )
         self._fusion_engine = fusion_engine
         self._store = store
         self._resilience = resilience
         self._ntl_window_steps = max(2, ntl_window_steps)
         self._ntl_frames: deque[TelemetryFrame] = deque(maxlen=self._ntl_window_steps)
         self._active_flisr_incidents: set[tuple[str, str]] = set()
+        self._latest_grid_audit: GridConstraintAudit | None = None
+        self._latest_grid_anomaly: GridAnomalyClassification | None = None
         self._closed = False
 
     @classmethod
@@ -208,6 +225,9 @@ class GridMindEdgePipeline:
             loss_config, host, account_base_kw=account_base_kw, project_root=root
         )
 
+        grid_monitor = GridMonitoringService(
+            estimator.network, est_config, host, project_root=root
+        )
         fusion_engine = DecisionFusionEngine(config)
         store = OfflineEdgeStore(
             db_path,
@@ -228,6 +248,7 @@ class GridMindEdgePipeline:
             store=store,
             resilience=resilience,
             ntl_window_steps=loss_config.window_steps,
+            grid_monitor=grid_monitor,
         )
 
     # ------------------------------ properties ------------------------------ #
@@ -266,6 +287,18 @@ class GridMindEdgePipeline:
     @property
     def ntl_coordinator(self) -> NtlCoordinator:
         return self._ntl_coordinator
+
+    @property
+    def grid_monitor(self) -> GridMonitoringService:
+        return self._grid_monitor
+
+    @property
+    def latest_grid_audit(self) -> GridConstraintAudit | None:
+        return self._latest_grid_audit
+
+    @property
+    def latest_grid_anomaly(self) -> GridAnomalyClassification | None:
+        return self._latest_grid_anomaly
 
     @property
     def decision_engine(self) -> DecisionFusionEngine:
@@ -379,6 +412,11 @@ class GridMindEdgePipeline:
         state_estimate = self._estimator.estimate(
             frame, ground_truth_voltages=ground_truth
         )
+        state_estimate, grid_audit, grid_anomaly = self._grid_monitor.evaluate(
+            frame, state_estimate, snapshot=snapshot
+        )
+        self._latest_grid_audit = grid_audit
+        self._latest_grid_anomaly = grid_anomaly
         transformer_risks = tuple(
             self._transformer_monitor.evaluate(frame, state_estimate)
         )
@@ -447,6 +485,8 @@ class GridMindEdgePipeline:
             pipeline_latency_ms=latency_ms,
             microgrid_advisories_queued=advisories_queued,
             microgrid_advisories_duplicate=advisories_duplicate,
+            grid_audit=grid_audit,
+            grid_anomaly=grid_anomaly,
         )
 
     # ------------------------------- lifecycle ------------------------------ #

@@ -1,0 +1,79 @@
+{
+  "schema_version": "1.0.0",
+  "plugin_id": "grid_anomaly_detector",
+  "version": "1.0.0",
+  "module_owner": "state_estimation",
+  "description": "Physics-calibrated 14-feature distribution grid anomaly classifier (NORMAL_STATE, SENSOR_BAD_DATA_OR_BIAS, TOPOLOGY_MISMATCH, VOLTAGE_OR_REVERSE_FLOW_STRESS, PHASE_UNBALANCE_OR_OVERLOAD)",
+  "model_filename": "grid_anomaly_detector.onnx",
+  "sha256": "b15167b04e0f09e1193395cec37b40da9b5ac241ac3426436b5a0aaaf7954402",
+  "inputs": [
+    {
+      "name": "features",
+      "dtype": "float32",
+      "shape": [
+        null,
+        14
+      ],
+      "feature_names": [
+        "v_min_pu",
+        "v_max_pu",
+        "v_spread_pu",
+        "max_vuf_pct",
+        "max_v2_v1_ratio",
+        "max_lnr",
+        "lnr_exceed_count",
+        "chi_square_ratio",
+        "max_switch_delta_v_pu",
+        "coherent_zone_residual_ratio",
+        "max_reverse_flow_kw",
+        "max_loading_pct",
+        "direct_observability_pct",
+        "unmetered_violation_count"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "label",
+      "dtype": "int64",
+      "shape": [
+        null
+      ],
+      "feature_names": null
+    },
+    {
+      "name": "probabilities",
+      "dtype": "float32",
+      "shape": [
+        null,
+        5
+      ],
+      "feature_names": null
+    }
+  ],
+  "created_utc": "2026-12-17T12:49:12.538606Z",
+  "metadata": {
+    "training_seed": 20260401,
+    "samples_per_class": 600,
+    "total_samples": 3000,
+    "n_train": 2400,
+    "n_test": 600,
+    "holdout_macro_f1": 1.0,
+    "holdout_macro_precision": 1.0,
+    "holdout_macro_recall": 1.0,
+    "holdout_min_class_recall": 1.0,
+    "n_estimators": 80,
+    "max_depth": 10,
+    "model": "StandardScaler+RandomForestClassifier(80, depth 10)",
+    "classes": "NORMAL_STATE,SENSOR_BAD_DATA_OR_BIAS,TOPOLOGY_MISMATCH,VOLTAGE_OR_REVERSE_FLOW_STRESS,PHASE_UNBALANCE_OR_OVERLOAD",
+    "healthy_calibration_vectors": 8,
+    "max_onnx_parity_abs_diff": 1.6251195833483223e-07,
+    "measured_p50_latency_ms": 0.0526340000988057,
+    "measured_p95_latency_ms": 0.06770515001335298,
+    "holdout_recall_NORMAL_STATE": 1.0,
+    "holdout_recall_SENSOR_BAD_DATA_OR_BIAS": 1.0,
+    "holdout_recall_TOPOLOGY_MISMATCH": 1.0,
+    "holdout_recall_VOLTAGE_OR_REVERSE_FLOW_STRESS": 1.0,
+    "holdout_recall_PHASE_UNBALANCE_OR_OVERLOAD": 1.0
+  }
+}
