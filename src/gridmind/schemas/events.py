@@ -10,6 +10,14 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from gridmind.schemas.common import FaultType, GridMindModel, RiskLevel, UtcDatetime
+from gridmind.schemas.monitoring import (
+    BadDataCandidate,
+    FeederObservabilityMap,
+    GridAnomalyClassification,
+    GridConstraintAudit,
+    MeasurementSourceCounts,
+    TopologyMismatchCandidate,
+)
 
 
 class StateEstimateResult(GridMindModel):
@@ -27,6 +35,13 @@ class StateEstimateResult(GridMindModel):
     bad_data_flags: list[str] = Field(default_factory=list)
     observability_pct: float = Field(ge=0.0, le=100.0)
     solve_time_ms: float = Field(ge=0.0)
+    source_counts: MeasurementSourceCounts | None = None
+    observability_map: FeederObservabilityMap | None = None
+    bad_data_candidates: tuple[BadDataCandidate, ...] = ()
+    topology_consistent: bool = True
+    topology_candidates: tuple[TopologyMismatchCandidate, ...] = ()
+    constraint_audit: GridConstraintAudit | None = None
+    anomaly_classification: GridAnomalyClassification | None = None
 
 
 class TransformerFaultMode(StrEnum):

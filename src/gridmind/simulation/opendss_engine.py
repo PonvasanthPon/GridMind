@@ -290,6 +290,7 @@ class PowerFlowSnapshot(BaseModel):
     bus_voltages_pu: dict[str, dict[int, float]]
     bus_voltage_angles_deg: dict[str, dict[int, float]]
     branch_currents_a: dict[str, list[float]]
+    branch_powers_kw: dict[str, list[float]] = Field(default_factory=dict)
     transformer_metrics: dict[str, TransformerElectricalState]
     switch_states: dict[str, bool]
     active_fault: dict[str, Any] | None = None
@@ -837,12 +838,17 @@ class OpenDSSEngine:
             bus_angles[bus] = angles
 
         branch_currents: dict[str, list[float]] = {}
+        branch_powers_kw: dict[str, list[float]] = {}
         for index, name in enumerate(self._line_names, start=1):
             dss.Lines.Idx(index)
             currents = dss.CktElement.Currents()
+            powers = dss.CktElement.Powers()
             phase_count = self._line_phase_counts[index - 1]
             branch_currents[name] = [
                 math.hypot(currents[2 * k], currents[2 * k + 1]) for k in range(phase_count)
+            ]
+            branch_powers_kw[name] = [
+                float(powers[2 * k]) for k in range(phase_count)
             ]
 
         transformer_metrics = {
@@ -870,6 +876,7 @@ class OpenDSSEngine:
             bus_voltages_pu=bus_voltages,
             bus_voltage_angles_deg=bus_angles,
             branch_currents_a=branch_currents,
+            branch_powers_kw=branch_powers_kw,
             transformer_metrics=transformer_metrics,
             switch_states=switch_states,
             active_fault=active_fault,

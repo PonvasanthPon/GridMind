@@ -67,10 +67,53 @@ class ThreePhaseNetworkModel:
         ]
         self._reference_amps = max(line_amps) if line_amps else 1.0
 
+        bus_phases: dict[str, list[int]] = {}
+        for bus_id, phase in self._nodes:
+            bus_phases.setdefault(bus_id, []).append(phase)
+        self._bus_ids = tuple(bus_phases)
+        self._bus_phases = {
+            bus_id: tuple(sorted(phases)) for bus_id, phases in bus_phases.items()
+        }
+        transformer_buses: set[str] = set()
+        for edge in self._edges:
+            if edge.element_type != "transformer":
+                continue
+            bus1 = edge.bus1.lower()
+            bus2 = edge.bus2.lower()
+            if bus2 != self._source_bus and bus2 in self._bus_phases:
+                transformer_buses.add(bus2)
+            elif bus1 != self._source_bus and bus1 in self._bus_phases:
+                transformer_buses.add(bus1)
+        self._transformer_buses = frozenset(transformer_buses)
+
     # ------------------------------ properties ----------------------------- #
     @property
     def nodes(self) -> tuple[tuple[str, int], ...]:
         return self._nodes
+
+    @property
+    def buses(self) -> tuple[str, ...]:
+        return self._bus_ids
+
+    @property
+    def bus_phases(self) -> dict[str, tuple[int, ...]]:
+        return dict(self._bus_phases)
+
+    @property
+    def transformer_buses(self) -> frozenset[str]:
+        return self._transformer_buses
+
+    @property
+    def switch_edges(self) -> tuple[TopologyEdge, ...]:
+        return tuple(edge for edge in self._edges if edge.is_switch)
+
+    @property
+    def line_edges(self) -> tuple[TopologyEdge, ...]:
+        return tuple(
+            edge
+            for edge in self._edges
+            if edge.element_type == "line" and not edge.is_switch
+        )
 
     @property
     def node_index(self) -> dict[tuple[str, int], int]:

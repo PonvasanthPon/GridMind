@@ -1,8 +1,13 @@
 # Module 4 - three-phase distribution WLS state estimation defaults.
 
-# Measurement standard deviations (per-unit).
-scada_sigma_pu: 0.001        # substation SCADA voltage channels
-ami_sigma_pu: 0.01           # field AMI voltage sensors (matches the 1 % stress test)
+# Legacy measurement standard deviations (per-unit) retained for compatibility.
+scada_sigma_pu: 0.001
+ami_sigma_pu: 0.01           # smart-meter AMI voltage sensors
+
+# Pillar 4 multi-source heterogeneous weighting (per-unit sigma -> R^-1 weight).
+substation_scada_sigma_pu: 0.003
+transformer_monitor_sigma_pu: 0.005
+pseudo_measurement_sigma_pu: 0.045
 delayed_sigma_multiplier: 2.0  # down-weight channels flagged DELAYED
 
 # Regularisation of the sparse WLS gain matrix:
@@ -16,6 +21,7 @@ prior_weight: 1.0
 # Iterative Largest Normalized Residual (LNR) bad-data detection.
 bad_data_threshold: 3.5
 max_bad_data_iters: 5
+lnr_exceed_threshold: 3.0
 
 # Substation loading ratio clamp used by the DistFlow prior.
 alpha_min: 0.0
@@ -23,3 +29,18 @@ alpha_max: 3.0
 
 # Safety clip applied to the reconstructed voltage magnitudes.
 voltage_clip_max_pu: 1.5
+
+# Six-category grid monitoring / constraint audit thresholds.
+ansi_range_a_min_pu: 0.95
+ansi_range_a_max_pu: 1.05
+ansi_range_b_min_pu: 0.917
+ansi_range_b_max_pu: 1.058
+vuf_warning_pct: 2.0
+vuf_critical_pct: 3.0
+loading_emerging_pct: 85.0
+loading_overload_pct: 100.0
+reverse_flow_threshold_kw: 5.0
+topology_delta_v_threshold_pu: 0.03
+zone_residual_threshold_pu: 0.015
+topology_confidence_threshold: 0.55
+chi_square_confidence: 0.99
