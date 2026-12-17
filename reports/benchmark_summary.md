@@ -1,8 +1,8 @@
 # GRIDMIND Part D Stage 1 - Baseline vs GRIDMIND Empirical Benchmark
 
 ## Provenance
-- Generated at (UTC): `2026-12-17T13:12:01.429768+00:00`
-- Git commit: `25e76e3`
+- Generated at (UTC): `2026-12-17T14:00:18.949287+00:00`
+- Git commit: `13aab22`
 - Python: `3.12.16`
 - Seed: `20260401`
 - proprietary_sdk_used: `False`
@@ -25,8 +25,8 @@
 
 | Feeder | Nodes | Obs % | Baseline RMSE | GRIDMIND RMSE | RMSE improvement | Bias detected baseline/GRIDMIND | Post-rejection RMSE | Median solve ms |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
-| ieee13 | 41 | 31.25 | 0.02347 | 0.00724 | 69.16% | False/True | 0.00726 | 2.009 |
-| ieee123 | 278 | 30.30 | 0.02350 | 0.00581 | 75.28% | False/True | 0.00582 | 5.904 |
+| ieee13 | 41 | 31.25 | 0.02347 | 0.00724 | 69.16% | False/True | 0.00726 | 0.892 |
+| ieee123 | 278 | 30.30 | 0.02350 | 0.00581 | 75.28% | False/True | 0.00582 | 2.546 |
 
 ## Scenario A - Thermal Overload & M1 -> M3 Coupling (IEEE 13)
 
@@ -41,7 +41,7 @@
 - GRIDMIND peak transformer: `5980.77 kVA`
 - GRIDMIND flexible load shed: `4252.53 kWh`
 - GRIDMIND BESS discharge: `588.62 kWh`
-- Transformer ONNX latency p50/p95: `0.0526/0.0995 ms`
+- Transformer ONNX latency p50/p95: `0.0220/0.0496 ms`
 
 ## Scenario B - Fault Intelligence & FLISR (IEEE 123)
 
@@ -54,7 +54,7 @@
 - Radiality / OpenDSS PF pass rate: `100.0% / 100.0%`
 - False positives healthy steps / Scenario A+C: `0 / 0`
 - All plans require operator approval: `True`
-- Median planning latency: `15.671 ms`
+- Median planning latency: `16.552 ms`
 
 ## Scenario C - Renewable EMS & NTL Detection (IEEE 123)
 
@@ -64,9 +64,9 @@
 - Midday max voltage baseline/GRIDMIND: `1.0445 / 1.0435 p.u.`
 - GRIDMIND PV curtailment: `0.000 kWh`
 - SoC / inverter violations: `0 / 0`
-- Median MILP solve time: `2.46 ms`
-- Forecaster ONNX p50/p95: `0.0911/0.1195 ms`
-- 6th plugin microgrid_renewable_forecast ONNX p50/p95: `0.0180/0.0286 ms` (inferences: 96)
+- Median MILP solve time: `2.52 ms`
+- Forecaster ONNX p50/p95: `0.0985/0.1409 ms`
+- 6th plugin microgrid_renewable_forecast ONNX p50/p95: `0.0189/0.0327 ms` (inferences: 96)
 - Flexible-load energy shifted: `458.65 kWh` (obligation met: True)
 - Cumulative BESS EFC: `1.9062`
 - ToU cumulative cost/savings: `$8769.48 / $117.71`
@@ -82,13 +82,16 @@
 - 2% drift account separated as METER_DRIFT: `True`
 - Clean 96-step control false theft flags: `0`
 - All records auto_disconnect=False: `True`
-- NTL ranker ONNX p50: `0.1714 ms`
+- NTL ranker ONNX p50: `0.2220 ms`
+- 8th ONNX ntl_root_cause_classifier p50/p95: `0.0089/0.0429 ms`
+- Energy accounting: commercial gap `0.00 kWh`, meter drift `11.32 kWh`, suspected NTL `2410.26 kWh`
+- RDSS KPIs: billing eff `93.35%`, collection eff `96.50%`, T&D loss `6.65%`, AT&C loss `9.92%`, suspected NTL `4.51%`, revenue-at-risk `$337.44`
 
 ## Edge Offline Resilience (Scenario A WAN Outage)
 
 - Outage steps: `40` to `79` (`40` steps)
 - Baseline cloud-only alerts dropped/recovered: `34 / 0`
 - GRIDMIND alerts buffered/synced/dropped/duplicates: `34 / 34 / 0 / 0`
-- Pipeline median latency IEEE 13 / IEEE 123: `13.99 / 21.25 ms`
-- ONNX plugins loaded / total errors: `7 / 0`
-- 7th ONNX grid_anomaly_detector p50/p95: `0.0907/0.1036 ms`
+- Pipeline median latency IEEE 13 / IEEE 123: `10.09 / 22.44 ms`
+- ONNX plugins loaded / total errors: `8 / 0`
+- 7th ONNX grid_anomaly_detector p50/p95: `0.0956/0.1216 ms`

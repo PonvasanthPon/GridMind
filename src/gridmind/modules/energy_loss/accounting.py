@@ -249,19 +249,53 @@ def recompute_accounting_kpis(
 
 
 def reprice_dt_zones(
-    zones: Sequence[DtZoneEnergyBalance], tariff_usd_per_kwh: float
+    zones: Sequence[DtZoneEnergyBalance],
+    tariff_usd_per_kwh: float,
+    collection_efficiency_pct: float | None = None,
 ) -> tuple[DtZoneEnergyBalance, ...]:
-    """Recompute DT-zone revenue-at-risk at a requested tariff."""
-    return tuple(
-        zone.model_copy(
-            update={
-                "estimated_revenue_at_risk_usd": float(
-                    max(0.0, zone.attributed_suspected_ntl_kwh * tariff_usd_per_kwh)
-                )
-            }
+    """Recompute DT-zone revenue-at-risk / AT&C KPIs at requested tariff."""
+    updated: list[DtZoneEnergyBalance] = []
+    for zone in zones:
+        collection = (
+            float(collection_efficiency_pct)
+            if collection_efficiency_pct is not None
+            else float(zone.collection_efficiency_pct)
         )
-        for zone in zones
-    )
+        if zone.energy_supplied_kwh > _EPS:
+            billing_eff = 100.0 * zone.energy_billed_kwh / zone.energy_supplied_kwh
+            atc = max(
+                0.0,
+                min(
+                    100.0,
+                    100.0
+                    * (
+                        1.0
+                        - (billing_eff / 100.0)
+                        * (collection / 100.0)
+                    ),
+                ),
+            )
+        else:
+            billing_eff = 0.0
+            atc = 0.0
+        updated.append(
+            zone.model_copy(
+                update={
+                    "estimated_revenue_at_risk_usd": float(
+                        max(
+                            0.0,
+                            zone.attributed_suspected_ntl_kwh
+                            * tariff_usd_per_kwh,
+                        )
+                    ),
+                    "tariff_usd_per_kwh": float(tariff_usd_per_kwh),
+                    "collection_efficiency_pct": float(collection),
+                    "billing_efficiency_pct": float(billing_eff),
+                    "atc_loss_pct": float(atc),
+                }
+            )
+        )
+    return tuple(updated)
 
 
 def build_energy_accounting(
@@ -390,6 +424,26 @@ def build_energy_accounting(
         billed_zone = max(0.0, metered_zone - gap_zone)
         supplied_zone = metered_zone + tech_zone + residual_zone
         ntl_zone = max(0.0, zone_ntl.get(zone, 0.0))
+        zone_water = max(supplied_zone, _EPS)
+        zone_billing_eff = max(
+            0.0, min(100.0, 100.0 * billed_zone / zone_water)
+        )
+        zone_tech_pct = max(0.0, min(100.0, 100.0 * tech_zone / zone_water))
+        zone_td_pct = max(
+            0.0, min(100.0, 100.0 * (1.0 - metered_zone / zone_water))
+        )
+        zone_atc = max(
+            0.0,
+            min(
+                100.0,
+                100.0
+                * (
+                    1.0
+                    - (zone_billing_eff / 100.0)
+                    * (collection_efficiency_pct / 100.0)
+                ),
+            ),
+        )
         zones.append(
             DtZoneEnergyBalance(
                 zone_id=zone,
@@ -401,19 +455,22 @@ def build_energy_accounting(
                 meter_count=len(zone_meters.get(zone, [])),
                 energy_supplied_kwh=float(supplied_zone),
                 technical_loss_kwh=float(tech_zone),
+                technical_loss_pct=float(zone_tech_pct),
                 energy_metered_kwh=float(metered_zone),
                 energy_billed_kwh=float(billed_zone),
                 residual_unaccounted_kwh=float(residual_zone),
                 commercial_billing_gap_kwh=float(gap_zone),
                 attributed_meter_drift_kwh=float(zone_drift.get(zone, 0.0)),
                 attributed_suspected_ntl_kwh=float(ntl_zone),
+                billing_efficiency_pct=float(zone_billing_eff),
+                collection_efficiency_pct=float(collection_efficiency_pct),
+                td_loss_pct=float(zone_td_pct),
+                atc_loss_pct=float(zone_atc),
                 suspected_ntl_pct=float(
-                    max(
-                        0.0,
-                        min(100.0, 100.0 * ntl_zone / max(supplied_zone, _EPS)),
-                    )
+                    max(0.0, min(100.0, 100.0 * ntl_zone / zone_water))
                 ),
                 estimated_revenue_at_risk_usd=float(ntl_zone * tariff_usd_per_kwh),
+                tariff_usd_per_kwh=float(tariff_usd_per_kwh),
             )
         )
     return waterfall, tuple(zones)

@@ -21,7 +21,12 @@ from gridmind.edge_runtime.ecrio_adapter import (
     ScenarioStepTrace,
     TopologyEdgeView,
 )
-from gridmind.schemas import LossClassification, NtlAuditEvent
+from gridmind.schemas import (
+    DtZoneEnergyBalance,
+    EnergyAccountingWaterfall,
+    LossClassification,
+    NtlAuditEvent,
+)
 
 _CLOSED_LINE_COLOR = "#64748b"
 _OPEN_SWITCH_COLOR = "#f59e0b"
@@ -602,6 +607,138 @@ def build_ntl_suspicious_accounts_figure(audit: NtlAuditEvent) -> go.Figure:
         yaxis_title="Meter ID",
         showlegend=False,
     )
+    return figure
+
+
+def build_ntl_accounting_waterfall_figure(
+    waterfall: EnergyAccountingWaterfall,
+) -> go.Figure:
+    """RDSS / DISCOM energy-accounting waterfall separating AT&C vs. NTL."""
+    total_cumulative = max(
+        0.0,
+        waterfall.energy_supplied_kwh
+        - waterfall.technical_loss_kwh
+        - waterfall.commercial_billing_gap_kwh
+        - waterfall.attributed_meter_drift_kwh
+        - waterfall.attributed_suspected_ntl_kwh,
+    )
+    figure = go.Figure(
+        go.Waterfall(
+            name="RDSS energy accounting (kWh)",
+            orientation="v",
+            measure=[
+                "absolute",
+                "relative",
+                "relative",
+                "relative",
+                "relative",
+                "total",
+            ],
+            x=[
+                "Supplied (kWh)",
+                "- Technical Loss",
+                "- Commercial/Billing Gap",
+                "- Meter Drift",
+                "- Suspected NTL",
+                "= Metered / Billed",
+            ],
+            y=[
+                waterfall.energy_supplied_kwh,
+                -waterfall.technical_loss_kwh,
+                -waterfall.commercial_billing_gap_kwh,
+                -waterfall.attributed_meter_drift_kwh,
+                -waterfall.attributed_suspected_ntl_kwh,
+                total_cumulative,
+            ],
+            text=[
+                f"{waterfall.energy_supplied_kwh:.1f}",
+                f"-{waterfall.technical_loss_kwh:.1f} ({waterfall.technical_loss_pct:.2f}%)",
+                f"-{waterfall.commercial_billing_gap_kwh:.1f}",
+                f"-{waterfall.attributed_meter_drift_kwh:.1f}",
+                f"-{waterfall.attributed_suspected_ntl_kwh:.1f} "
+                f"({waterfall.suspected_ntl_pct:.2f}%)",
+                f"Metered {waterfall.energy_metered_kwh:.1f} / "
+                f"Billed {waterfall.energy_billed_kwh:.1f}",
+            ],
+            textposition="outside",
+            increasing={"marker": {"color": _NTL_CRIMSON}},
+            decreasing={"marker": {"color": "#16a34a"}},
+            totals={"marker": {"color": _NTL_AMBER}},
+            connector={"line": {"color": "#94a3b8"}},
+        )
+    )
+    figure.update_layout(
+        title=(
+            "RDSS Energy-Accounting Waterfall — AT&C "
+            f"{waterfall.atc_loss_pct:.2f}% vs Suspected NTL "
+            f"{waterfall.suspected_ntl_pct:.2f}% (auto_disconnect=False)"
+        ),
+        template="plotly_white",
+        xaxis_title="Energy Component",
+        yaxis_title="Energy (kWh)",
+        showlegend=False,
+    )
+    return figure
+
+
+def build_ntl_dt_zone_residual_figure(
+    dt_zones: Sequence[DtZoneEnergyBalance],
+) -> go.Figure:
+    """Horizontal DT/lateral-zone residual energy bar chart."""
+    ranked = sorted(
+        (zone for zone in dt_zones if zone.residual_unaccounted_kwh > 1e-6),
+        key=lambda zone: (
+            -zone.residual_unaccounted_kwh,
+            zone.zone_id,
+        ),
+    )
+    zone_ids = [zone.zone_id for zone in ranked]
+    residuals = [zone.residual_unaccounted_kwh for zone in ranked]
+    texts = [
+        (
+            f"{zone.residual_unaccounted_kwh:.1f} kWh | NTL "
+            f"{zone.attributed_suspected_ntl_kwh:.1f} | Drift "
+            f"{zone.attributed_meter_drift_kwh:.1f} | "
+            f"auto_disconnect=False"
+        )
+        for zone in ranked
+    ]
+    colors = [
+        _NTL_CRIMSON if zone.attributed_suspected_ntl_kwh > 0.0 else _NTL_AMBER
+        for zone in ranked
+    ]
+    figure = go.Figure(
+        go.Bar(
+            x=residuals,
+            y=zone_ids,
+            orientation="h",
+            name="Zone residual (kWh)",
+            marker={"color": colors},
+            text=texts,
+            textposition="auto",
+            hovertext=texts,
+            hoverinfo="text",
+        )
+    )
+    layout_kwargs: dict[str, object] = {
+        "title": "DT / Lateral-Zone Residual Energy (kWh, auto_disconnect=False)",
+        "template": "plotly_white",
+        "xaxis_title": "Residual Unaccounted Energy (kWh)",
+        "yaxis_title": "DT / Lateral Zone",
+        "showlegend": False,
+    }
+    if not ranked:
+        layout_kwargs["annotations"] = [
+            {
+                "text": "No DT-zone residual energy above threshold",
+                "x": 0.5,
+                "y": 0.5,
+                "xref": "paper",
+                "yref": "paper",
+                "showarrow": False,
+            }
+        ]
+    figure.update_layout(**layout_kwargs)
     return figure
 
 

@@ -223,6 +223,17 @@ class ScenarioCEmsNtlBenchmarkResult(GridMindModel):
     gridmind_tou_savings_usd: float = 0.0
     gridmind_renewable_self_consumption_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     gridmind_operating_condition: str = "NORMAL_GRID_CONNECTED"
+    commercial_billing_gap_kwh: float = Field(default=0.0, ge=0.0)
+    attributed_meter_drift_kwh: float = Field(default=0.0, ge=0.0)
+    attributed_suspected_ntl_kwh: float = Field(default=0.0, ge=0.0)
+    billing_efficiency_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    collection_efficiency_pct: float = Field(default=96.5, gt=0.0, le=100.0)
+    td_loss_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    atc_loss_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    suspected_ntl_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    estimated_revenue_at_risk_usd: float = Field(default=0.0, ge=0.0)
+    root_cause_classifier_p50_ms: float = Field(default=0.0, ge=0.0)
+    root_cause_classifier_p95_ms: float = Field(default=0.0, ge=0.0)
 
 
 class OfflineResilienceBenchmarkResult(GridMindModel):

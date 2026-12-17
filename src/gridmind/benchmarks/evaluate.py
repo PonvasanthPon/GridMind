@@ -928,16 +928,36 @@ def _evaluate_scenario_c(
     ]
     forecaster_metrics = gm_host.get_metrics("pv_load_forecast")
     frames = [obs.frame for obs in gridmind_obs]
-    base_kw = _base_load_kw_map(IEEE123_FEEDER_REL)
+    topology_engine = OpenDSSEngine.from_yaml(_resolve_path(IEEE123_FEEDER_REL))
+    topology_engine.load()
+    base_kw = {
+        name: float(kw)
+        for name, (_bus, kw) in topology_engine.get_load_kw_by_name().items()
+    }
+    topology_edges = topology_engine.get_topology_edges()
+    source_bus = topology_engine.source_bus
     loss_config = load_energy_loss_config(_LOSS_CONFIG_PATH)
     ntl_host = OnnxPluginHost(require_checksum=True)
     ntl_coordinator = NtlCoordinator(
-        loss_config, ntl_host, account_base_kw=base_kw, project_root=ROOT
+        loss_config,
+        ntl_host,
+        account_base_kw=base_kw,
+        project_root=ROOT,
+        topology_edges=topology_edges,
+        source_bus=source_bus,
     )
     audit = ntl_coordinator.audit(frames)
     balance = ntl_coordinator.last_balance
+    waterfall = ntl_coordinator.last_accounting
     if balance is None:
         raise RuntimeError("NTL audit did not produce an energy balance summary")
+    if waterfall is None:
+        raise RuntimeError("NTL audit did not produce an energy accounting waterfall")
+    root_features = ntl_coordinator.last_root_cause_features
+    if root_features is not None and len(root_features.meter_ids) > 0:
+        probe = root_features.features[:1]
+        for _ in range(20):
+            ntl_coordinator.root_cause_classifier.predict_probabilities(probe)
     suspected = [
         record
         for record in audit.suspicious_accounts
@@ -953,6 +973,7 @@ def _evaluate_scenario_c(
         for record in audit.suspicious_accounts
     )
     ntl_metrics = ntl_host.get_metrics("ntl_ranker")
+    root_cause_metrics = ntl_host.get_metrics("ntl_root_cause_classifier")
     microgrid_forecast_metrics = gm_host.get_metrics("microgrid_renewable_forecast")
     flexible_shifted_kwh = sum(
         abs(float(obs.diagnostics.flexible_load_shifted_kw)) * step_hours
@@ -972,7 +993,12 @@ def _evaluate_scenario_c(
     clean_frames = clean_result.frames
     clean_host = OnnxPluginHost(require_checksum=True)
     clean_coordinator = NtlCoordinator(
-        loss_config, clean_host, account_base_kw=base_kw, project_root=ROOT
+        loss_config,
+        clean_host,
+        account_base_kw=base_kw,
+        project_root=ROOT,
+        topology_edges=topology_edges,
+        source_bus=source_bus,
     )
     clean_audit = clean_coordinator.audit(clean_frames)
     clean_false_theft = sum(
@@ -1007,6 +1033,23 @@ def _evaluate_scenario_c(
         clean_control_false_theft_flags=int(clean_false_theft),
         all_records_auto_disconnect_false=bool(all_auto_disconnect_false),
         ntl_onnx_p50_ms=float(ntl_metrics.p50_latency_ms or 0.0),
+        commercial_billing_gap_kwh=float(waterfall.commercial_billing_gap_kwh),
+        attributed_meter_drift_kwh=float(waterfall.attributed_meter_drift_kwh),
+        attributed_suspected_ntl_kwh=float(waterfall.attributed_suspected_ntl_kwh),
+        billing_efficiency_pct=float(waterfall.billing_efficiency_pct),
+        collection_efficiency_pct=float(waterfall.collection_efficiency_pct),
+        td_loss_pct=float(waterfall.td_loss_pct),
+        atc_loss_pct=float(waterfall.atc_loss_pct),
+        suspected_ntl_pct=float(waterfall.suspected_ntl_pct),
+        estimated_revenue_at_risk_usd=float(
+            waterfall.estimated_revenue_at_risk_usd
+        ),
+        root_cause_classifier_p50_ms=float(
+            root_cause_metrics.p50_latency_ms or 0.0
+        ),
+        root_cause_classifier_p95_ms=float(
+            root_cause_metrics.p95_latency_ms or 0.0
+        ),
         microgrid_forecaster_p50_ms=float(
             microgrid_forecast_metrics.p50_latency_ms or 0.0
         ),
@@ -1345,6 +1388,18 @@ def _write_markdown(report: BenchmarkSuiteReport) -> str:
             f"- All records auto_disconnect=False: "
             f"`{c.all_records_auto_disconnect_false}`",
             f"- NTL ranker ONNX p50: `{c.ntl_onnx_p50_ms:.4f} ms`",
+            f"- 8th ONNX ntl_root_cause_classifier p50/p95: "
+            f"`{c.root_cause_classifier_p50_ms:.4f}/"
+            f"{c.root_cause_classifier_p95_ms:.4f} ms`",
+            f"- Energy accounting: commercial gap "
+            f"`{c.commercial_billing_gap_kwh:.2f} kWh`, meter drift "
+            f"`{c.attributed_meter_drift_kwh:.2f} kWh`, suspected NTL "
+            f"`{c.attributed_suspected_ntl_kwh:.2f} kWh`",
+            f"- RDSS KPIs: billing eff `{c.billing_efficiency_pct:.2f}%`, "
+            f"collection eff `{c.collection_efficiency_pct:.2f}%`, T&D loss "
+            f"`{c.td_loss_pct:.2f}%`, AT&C loss `{c.atc_loss_pct:.2f}%`, "
+            f"suspected NTL `{c.suspected_ntl_pct:.2f}%`, revenue-at-risk "
+            f"`${c.estimated_revenue_at_risk_usd:.2f}`",
         ]
     )
     r = report.offline_resilience

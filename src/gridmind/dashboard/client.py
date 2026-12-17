@@ -26,6 +26,7 @@ from gridmind.edge_runtime.ecrio_adapter import (
     MicrogridModeRequest,
     MicrogridScheduleResponse,
     MicrogridStatusResponse,
+    NtlCaseActionResponse,
     PluginRegistryEntry,
     ScenarioExecutionSummary,
     ScenarioRunRequest,
@@ -36,8 +37,10 @@ from gridmind.edge_runtime.ecrio_adapter import (
 from gridmind.edge_runtime.offline_store import ConnectivityMode, SyncDrainReport
 from gridmind.schemas import (
     EcrioAlertEnvelope,
+    EnergyAccountingResponse,
     FlisrIncidentRecord,
     FlisrIncidentStatus,
+    NtlCaseListResponse,
     SeverityLevel,
     SyncStatus,
     TransformerFleetSummary,
@@ -520,6 +523,94 @@ class DashboardClient:
             "/api/v1/grid/topology/audit",
             TopologyAuditResponse,
             json_body=body,
+        )
+
+    # ---------------- energy accounting & NTL cases (M5) ------------------- #
+    def get_ntl_accounting(
+        self,
+        *,
+        collection_efficiency_pct: float = 96.5,
+        tariff_usd_per_kwh: float = 0.14,
+    ) -> EnergyAccountingResponse:
+        if self._adapter is not None:
+            return self._adapter.get_ntl_accounting(
+                collection_efficiency_pct=collection_efficiency_pct,
+                tariff_usd_per_kwh=tariff_usd_per_kwh,
+            )
+        return self._request_model(
+            "GET",
+            "/api/v1/ntl/accounting",
+            EnergyAccountingResponse,
+            params={
+                "collection_efficiency_pct": str(collection_efficiency_pct),
+                "tariff_usd_per_kwh": str(tariff_usd_per_kwh),
+            },
+        )
+
+    def list_ntl_cases(
+        self,
+        *,
+        root_cause: str = "ALL",
+        status: str = "ALL",
+        limit: int = 100,
+    ) -> NtlCaseListResponse:
+        if self._adapter is not None:
+            return self._adapter.list_ntl_cases(
+                root_cause=root_cause, status=status, limit=limit
+            )
+        return self._request_model(
+            "GET",
+            "/api/v1/ntl/cases",
+            NtlCaseListResponse,
+            params={
+                "root_cause": root_cause,
+                "status": status,
+                "limit": str(limit),
+            },
+        )
+
+    def dispatch_ntl_case(
+        self,
+        case_id: str,
+        dispatcher_id: str,
+        crew_id: str,
+        notes: str = "",
+    ) -> NtlCaseActionResponse:
+        if self._adapter is not None:
+            return self._adapter.dispatch_ntl_case(
+                case_id, dispatcher_id, crew_id, notes
+            )
+        return self._request_model(
+            "POST",
+            f"/api/v1/ntl/cases/{case_id}/dispatch",
+            NtlCaseActionResponse,
+            json_body={
+                "dispatcher_id": dispatcher_id,
+                "crew_id": crew_id,
+                "notes": notes,
+            },
+        )
+
+    def close_ntl_case(
+        self,
+        case_id: str,
+        inspector_id: str,
+        outcome: str,
+        notes: str = "",
+    ) -> NtlCaseActionResponse:
+        if self._adapter is not None:
+            return self._adapter.close_ntl_case(
+                case_id, inspector_id, outcome, notes
+            )
+        return self._request_model(
+            "POST",
+            f"/api/v1/ntl/cases/{case_id}/close",
+            NtlCaseActionResponse,
+            json_body={
+                "inspector_id": inspector_id,
+                "outcome": outcome,
+                "notes": notes,
+            },
         )
 
     def close(self) -> None:

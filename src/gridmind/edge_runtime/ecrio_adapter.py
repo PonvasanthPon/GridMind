@@ -50,7 +50,12 @@ from gridmind.edge_runtime.onnx_plugin_host import (
     TensorSpec,
 )
 from gridmind.edge_runtime.pipeline import EdgeStepOutput, GridMindEdgePipeline
-from gridmind.modules.energy_loss import NtlCoordinator, load_energy_loss_config
+from gridmind.modules.energy_loss import (
+    NtlCoordinator,
+    load_energy_loss_config,
+    recompute_accounting_kpis,
+    reprice_dt_zones,
+)
 from gridmind.modules.fault_flisr import FlisrCoordinator, load_flisr_config
 from gridmind.modules.renewable_ems import (
     MicrogridScheduleSnapshot,
@@ -70,11 +75,15 @@ from gridmind.modules.transformer_intel import (
     load_transformer_intel_config,
 )
 from gridmind.schemas import (
+    NTL_ROOT_CAUSE_CLASSES,
     BadDataCandidate,
     BusObservabilityEntry,
     CustomerImpactSummary,
     DispatchPlanEvent,
+    DtZoneEnergyBalance,
     EcrioAlertEnvelope,
+    EnergyAccountingResponse,
+    EnergyAccountingWaterfall,
     FeederObservabilityMap,
     FlisrCandidateEvaluation,
     FlisrIncidentRecord,
@@ -90,6 +99,12 @@ from gridmind.schemas import (
     MicrogridAdvisorySyncStatus,
     MobileAlertCard,
     NtlAuditEvent,
+    NtlCaseListResponse,
+    NtlCaseSummary,
+    NtlInspectionCase,
+    NtlInspectionStatus,
+    NtlRecommendedTeam,
+    NtlRootCauseClass,
     PhaseImbalanceHotspot,
     ProtectionSafetyReport,
     ReversePowerFlowBranch,
@@ -102,6 +117,7 @@ from gridmind.schemas import (
     TransformerFleetSummary,
     TransformerRiskEvent,
     UtcDatetime,
+    is_terminal_ntl_status,
     utc_now,
 )
 from gridmind.simulation import (
@@ -592,6 +608,23 @@ class TopologyAuditResponse(GridMindModel):
     )
 
 
+class NtlCaseActionResponse(GridMindModel):
+    """Updated NTL inspection case plus the emitted MCPTT field transcript."""
+
+    case: NtlInspectionCase
+    case_id: str
+    status: NtlInspectionStatus
+    root_cause_class: NtlRootCauseClass
+    recommended_team: NtlRecommendedTeam
+    auto_disconnect: Literal[False] = False
+    transcript: McpttEscalationTranscript
+    transcripts: tuple[McpttEscalationTranscript, ...] = ()
+    integration_mode: Literal["GENERIC_OPEN_API_EMULATION"] = (
+        "GENERIC_OPEN_API_EMULATION"
+    )
+    proprietary_sdk_used: Literal[False] = False
+
+
 class ScenarioRunRequest(GridMindModel):
     """Replay one canonical scenario through the live edge pipeline."""
 
@@ -823,6 +856,11 @@ class EcrioAdapterService:
         self._last_grid_audit: GridConstraintAudit | None = None
         self._last_grid_anomaly: GridAnomalyClassification | None = None
         self._last_grid_feeder_id: str = ""
+        self._last_ntl_accounting: EnergyAccountingWaterfall | None = None
+        self._last_ntl_zones: tuple[DtZoneEnergyBalance, ...] = ()
+        self._last_ntl_feeder_id: str = ""
+        self._last_ntl_step: int = 0
+        self._last_ntl_timestamp: UtcDatetime | None = None
         self._closed = False
 
     @classmethod
@@ -1702,6 +1740,12 @@ class EcrioAdapterService:
             (output.ntl_audit for output in reversed(outputs) if output.ntl_audit is not None),
             None,
         )
+        if final_ntl_audit is not None and final_ntl_audit.accounting is not None:
+            self._last_ntl_accounting = final_ntl_audit.accounting
+            self._last_ntl_zones = tuple(final_ntl_audit.dt_zones)
+            self._last_ntl_feeder_id = final_ntl_audit.feeder_id
+            self._last_ntl_step = int(outputs[-1].frame.sim_step)
+            self._last_ntl_timestamp = outputs[-1].frame.timestamp_utc
         fleet = pipeline.transformer_monitor.get_fleet_summary()
         self._latest_fleet = fleet if fleet.total_assets > 0 else None
         self._latest_trace = ScenarioTracePayload(
@@ -2220,6 +2264,271 @@ class EcrioAdapterService:
             ),
             target_bus=target_bus_out,
             target_switch=target_switch_out,
+        )
+
+    # ------------------ energy accounting & NTL case API ------------------- #
+    def get_ntl_accounting(
+        self,
+        collection_efficiency_pct: float = 96.5,
+        tariff_usd_per_kwh: float = 0.14,
+    ) -> EnergyAccountingResponse:
+        """Return feeder + DT-zone energy accounting and RDSS/AT&C KPIs."""
+        if not 0.0 < float(collection_efficiency_pct) <= 100.0:
+            raise AdapterValidationError(
+                "collection_efficiency_pct must lie in (0, 100]"
+            )
+        if not 0.0 < float(tariff_usd_per_kwh) <= 5.0:
+            raise AdapterValidationError("tariff_usd_per_kwh must lie in (0, 5]")
+        if self._last_ntl_accounting is None:
+            base = EnergyAccountingWaterfall(
+                feeder_id=self._last_ntl_feeder_id,
+                collection_efficiency_pct=float(collection_efficiency_pct),
+                tariff_usd_per_kwh=float(tariff_usd_per_kwh),
+            )
+            waterfall = recompute_accounting_kpis(
+                base,
+                collection_efficiency_pct=float(collection_efficiency_pct),
+                tariff_usd_per_kwh=float(tariff_usd_per_kwh),
+            )
+            zones: tuple[DtZoneEnergyBalance, ...] = ()
+            timestamp = self._last_ntl_timestamp or utc_now()
+            step = self._last_ntl_step
+        else:
+            waterfall = recompute_accounting_kpis(
+                self._last_ntl_accounting,
+                collection_efficiency_pct=float(collection_efficiency_pct),
+                tariff_usd_per_kwh=float(tariff_usd_per_kwh),
+            )
+            zones = reprice_dt_zones(
+                self._last_ntl_zones,
+                float(tariff_usd_per_kwh),
+                float(collection_efficiency_pct),
+            )
+            timestamp = self._last_ntl_timestamp or utc_now()
+            step = self._last_ntl_step
+        return EnergyAccountingResponse(
+            feeder_id=waterfall.feeder_id or self._last_ntl_feeder_id,
+            step=step,
+            timestamp_utc=timestamp,
+            waterfall=waterfall,
+            dt_zones=zones,
+            collection_efficiency_pct=float(waterfall.collection_efficiency_pct),
+            tariff_usd_per_kwh=float(waterfall.tariff_usd_per_kwh),
+            auto_disconnect=False,
+            integration_mode="GENERIC_OPEN_API_EMULATION",
+            proprietary_sdk_used=False,
+        )
+
+    def list_ntl_cases(
+        self,
+        *,
+        root_cause: str = "ALL",
+        status: str = "ALL",
+        limit: int = 100,
+    ) -> NtlCaseListResponse:
+        """Return priority-sorted NTL field-inspection cases + summaries."""
+        allowed_roots = {"ALL", *NTL_ROOT_CAUSE_CLASSES}
+        if root_cause not in allowed_roots:
+            raise AdapterValidationError(
+                f"unknown root_cause filter '{root_cause}'"
+            )
+        allowed_statuses = {
+            "ALL",
+            "OPEN_FOR_INVESTIGATION",
+            "DISPATCHED_TO_FIELD",
+            "CLOSED",
+            *{item.value for item in NtlInspectionStatus},
+        }
+        if status not in allowed_statuses:
+            raise AdapterValidationError(f"unknown status filter '{status}'")
+        all_cases = self._store.list_ntl_inspection_cases(limit=10_000)
+        cases = self._store.list_ntl_inspection_cases(
+            root_cause=None if root_cause == "ALL" else root_cause,
+            status=None if status == "ALL" else status,
+            limit=limit,
+        )
+        root_counts = {class_name: 0 for class_name in NTL_ROOT_CAUSE_CLASSES}
+        status_counts = {item.value: 0 for item in NtlInspectionStatus}
+        for case in all_cases:
+            root_counts[case.root_cause_class.value] = (
+                root_counts.get(case.root_cause_class.value, 0) + 1
+            )
+            status_counts[case.status.value] = (
+                status_counts.get(case.status.value, 0) + 1
+            )
+        closed_count = sum(
+            1 for case in all_cases if is_terminal_ntl_status(case.status)
+        )
+        status_counts["CLOSED"] = closed_count
+        open_count = sum(
+            1
+            for case in all_cases
+            if case.status is NtlInspectionStatus.OPEN_FOR_INVESTIGATION
+        )
+        dispatched_count = sum(
+            1
+            for case in all_cases
+            if case.status is NtlInspectionStatus.DISPATCHED_TO_FIELD
+        )
+        summary = NtlCaseSummary(
+            total_cases=len(all_cases),
+            open_cases=open_count,
+            dispatched_cases=dispatched_count,
+            closed_cases=closed_count,
+            by_root_cause=dict(root_counts),
+            by_status=dict(status_counts),
+        )
+        feeder_id = (
+            all_cases[0].feeder_id
+            if all_cases
+            else (self._last_ntl_feeder_id or "")
+        )
+        return NtlCaseListResponse(
+            feeder_id=feeder_id,
+            root_cause_filter=root_cause,
+            status_filter=status,
+            summary=summary,
+            root_cause_counts=dict(root_counts),
+            status_counts=dict(status_counts),
+            cases=tuple(cases),
+            auto_disconnect=False,
+            integration_mode="GENERIC_OPEN_API_EMULATION",
+            proprietary_sdk_used=False,
+        )
+
+    def _build_ntl_transcript(
+        self,
+        case: NtlInspectionCase,
+        action: Literal["DISPATCH", "CLOSE"],
+        actor_id: str,
+        *,
+        crew_id: str | None = None,
+        notes: str = "",
+    ) -> McpttEscalationTranscript:
+        sender_role: Literal["CONTROL_ROOM", "FIELD_CREW"]
+        recipient_roles: tuple[str, ...]
+        channel_type: _LOCK_TYPE = "MCPTT_PTT"
+        if action == "DISPATCH":
+            sender_role = "CONTROL_ROOM"
+            recipient_roles = ("FIELD_CREW",)
+            talkgroup = self._config.mcptt.field_crew_talkgroup
+            timestamp = case.dispatched_at_utc or utc_now()
+            message = (
+                f"CONTROL ROOM ({actor_id}) DISPATCHED FIELD CREW "
+                f"{crew_id or case.crew_id or 'unassigned'} for NTL inspection case "
+                f"{case.case_id}: meter_id={case.meter_id}, dt_zone_id={case.dt_zone_id}, "
+                f"root_cause_class={case.root_cause_class.value}, "
+                f"recommended_team={case.recommended_team.value}. "
+                "AUDIT ONLY \u2014 NO REMOTE DISCONNECTION. "
+                f"Notes: {notes or case.recommended_action}"
+            )
+        else:
+            sender_role = "FIELD_CREW"
+            recipient_roles = ("CONTROL_ROOM",)
+            talkgroup = self._config.mcptt.control_room_talkgroup
+            timestamp = case.closed_at_utc or utc_now()
+            message = (
+                f"FIELD CREW ({actor_id}) closed NTL inspection case {case.case_id} "
+                f"for meter_id={case.meter_id}, dt_zone_id={case.dt_zone_id}, "
+                f"root_cause_class={case.root_cause_class.value}: verified field "
+                f"outcome={case.status.value}. "
+                "AUDIT ONLY \u2014 NO REMOTE DISCONNECTION. "
+                f"Notes: {notes or 'field inspection completed'}"
+            )
+        return McpttEscalationTranscript(
+            escalation_id=self._escalation_id(
+                case.case_id, sender_role, channel_type, message
+            ),
+            alert_id=case.case_id,
+            timestamp_utc=timestamp,
+            talkgroup_id=talkgroup,
+            channel_type=channel_type,
+            severity=SeverityLevel.HIGH,
+            asset_id=case.meter_id,
+            sender_role=sender_role,
+            recipient_roles=recipient_roles,
+            message_text=message,
+            requires_operator_approval=False,
+            auto_disconnect=False,
+            delivery_latency_ms=self._config.mcptt.simulated_delivery_latency_ms,
+            delivery_status=self._delivery_status(),
+        )
+
+    def dispatch_ntl_case(
+        self,
+        case_id: str,
+        dispatcher_id: str,
+        crew_id: str,
+        notes: str = "",
+    ) -> NtlCaseActionResponse:
+        """Dispatch one open NTL inspection case to a field crew (audit-only)."""
+        try:
+            updated = self._store.dispatch_ntl_inspection_case(
+                case_id, dispatcher_id, crew_id, notes
+            )
+        except ValueError as exc:
+            raise AdapterStateError(str(exc)) from exc
+        transcript = self._build_ntl_transcript(
+            updated,
+            "DISPATCH",
+            dispatcher_id,
+            crew_id=crew_id,
+            notes=notes,
+        )
+        self._persist_escalation(transcript)
+        transcripts = tuple(
+            self.list_escalations(alert_id=updated.case_id, limit=100)
+        )
+        return NtlCaseActionResponse(
+            case=updated,
+            case_id=updated.case_id,
+            status=updated.status,
+            root_cause_class=updated.root_cause_class,
+            recommended_team=updated.recommended_team,
+            auto_disconnect=False,
+            transcript=transcript,
+            transcripts=transcripts,
+            integration_mode="GENERIC_OPEN_API_EMULATION",
+            proprietary_sdk_used=False,
+        )
+
+    def close_ntl_case(
+        self,
+        case_id: str,
+        inspector_id: str,
+        outcome: str,
+        notes: str = "",
+    ) -> NtlCaseActionResponse:
+        """Close an NTL inspection case with a verified field outcome."""
+        try:
+            updated = self._store.close_ntl_inspection_case(
+                case_id, inspector_id, outcome, notes
+            )
+        except ValueError as exc:
+            raise AdapterStateError(str(exc)) from exc
+        except KeyError:
+            raise
+        transcript = self._build_ntl_transcript(
+            updated,
+            "CLOSE",
+            inspector_id,
+            notes=notes,
+        )
+        self._persist_escalation(transcript)
+        transcripts = tuple(
+            self.list_escalations(alert_id=updated.case_id, limit=100)
+        )
+        return NtlCaseActionResponse(
+            case=updated,
+            case_id=updated.case_id,
+            status=updated.status,
+            root_cause_class=updated.root_cause_class,
+            recommended_team=updated.recommended_team,
+            auto_disconnect=False,
+            transcript=transcript,
+            transcripts=transcripts,
+            integration_mode="GENERIC_OPEN_API_EMULATION",
+            proprietary_sdk_used=False,
         )
 
     # --------------------------- microgrid EMS API ------------------------- #

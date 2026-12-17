@@ -544,11 +544,28 @@ def decide_root_cause(
                 break
 
     # 1) Commercial / billing & stale-read separation
+    commercial_probability = (
+        float(
+            (classifier_probabilities or {}).get(
+                NtlRootCauseClass.COMMERCIAL_BILLING_DISCREPANCY.value, 0.0
+            )
+        )
+        if classifier_probabilities
+        else 0.0
+    )
     if billing_gap >= config.commercial_gap_ratio_threshold:
         return NtlRootCauseClass.COMMERCIAL_BILLING_DISCREPANCY
+    if flat_fraction >= config.flat_read_fraction_threshold and (
+        ratio <= 0.92
+        or billing_gap >= config.commercial_gap_ratio_threshold
+        or commercial_probability >= 0.50
+        or raw_class is NtlRootCauseClass.COMMERCIAL_BILLING_DISCREPANCY
+    ):
+        return NtlRootCauseClass.COMMERCIAL_BILLING_DISCREPANCY
     if (
-        flat_fraction >= config.flat_read_fraction_threshold
-        and (ratio <= 0.92 or billing_gap >= config.commercial_gap_ratio_threshold)
+        raw_class is NtlRootCauseClass.COMMERCIAL_BILLING_DISCREPANCY
+        and commercial_probability >= 0.50
+        and (billing_gap >= 0.02 or flat_fraction >= 0.05 or ratio <= 0.95)
     ):
         return NtlRootCauseClass.COMMERCIAL_BILLING_DISCREPANCY
 

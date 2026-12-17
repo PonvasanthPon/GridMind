@@ -1,14 +1,426 @@
 {
   "$defs": {
+    "DtZoneEnergyBalance": {
+      "additionalProperties": false,
+      "description": "Distribution-transformer / lateral-zone energy accounting window.",
+      "properties": {
+        "atc_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Atc Loss Pct",
+          "type": "number"
+        },
+        "attributed_meter_drift_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Attributed Meter Drift Kwh",
+          "type": "number"
+        },
+        "attributed_suspected_ntl_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Attributed Suspected Ntl Kwh",
+          "type": "number"
+        },
+        "auto_disconnect": {
+          "const": false,
+          "default": false,
+          "title": "Auto Disconnect",
+          "type": "boolean"
+        },
+        "billing_efficiency_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Billing Efficiency Pct",
+          "type": "number"
+        },
+        "bus_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Bus Ids",
+          "type": "array"
+        },
+        "collection_efficiency_pct": {
+          "default": 96.5,
+          "exclusiveMinimum": 0.0,
+          "maximum": 100.0,
+          "title": "Collection Efficiency Pct",
+          "type": "number"
+        },
+        "commercial_billing_gap_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Commercial Billing Gap Kwh",
+          "type": "number"
+        },
+        "energy_billed_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Energy Billed Kwh",
+          "type": "number"
+        },
+        "energy_metered_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Energy Metered Kwh",
+          "type": "number"
+        },
+        "energy_supplied_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Energy Supplied Kwh",
+          "type": "number"
+        },
+        "estimated_revenue_at_risk_usd": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Estimated Revenue At Risk Usd",
+          "type": "number"
+        },
+        "meter_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Meter Count",
+          "type": "integer"
+        },
+        "meter_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Meter Ids",
+          "type": "array"
+        },
+        "residual_unaccounted_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Residual Unaccounted Kwh",
+          "type": "number"
+        },
+        "suspected_ntl_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Suspected Ntl Pct",
+          "type": "number"
+        },
+        "tariff_usd_per_kwh": {
+          "default": 0.14,
+          "exclusiveMinimum": 0.0,
+          "maximum": 5.0,
+          "title": "Tariff Usd Per Kwh",
+          "type": "number"
+        },
+        "td_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Td Loss Pct",
+          "type": "number"
+        },
+        "technical_loss_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Technical Loss Kwh",
+          "type": "number"
+        },
+        "technical_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Technical Loss Pct",
+          "type": "number"
+        },
+        "upstream_transformer_id": {
+          "default": "",
+          "title": "Upstream Transformer Id",
+          "type": "string"
+        },
+        "zone_id": {
+          "title": "Zone Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "zone_id"
+      ],
+      "title": "DtZoneEnergyBalance",
+      "type": "object"
+    },
+    "EnergyAccountingWaterfall": {
+      "additionalProperties": false,
+      "description": "Feeder-level RDSS / DISCOM energy accounting decomposition.",
+      "properties": {
+        "atc_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Atc Loss Pct",
+          "type": "number"
+        },
+        "attributed_meter_drift_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Attributed Meter Drift Kwh",
+          "type": "number"
+        },
+        "attributed_suspected_ntl_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Attributed Suspected Ntl Kwh",
+          "type": "number"
+        },
+        "auto_disconnect": {
+          "const": false,
+          "default": false,
+          "title": "Auto Disconnect",
+          "type": "boolean"
+        },
+        "billing_efficiency_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Billing Efficiency Pct",
+          "type": "number"
+        },
+        "collection_efficiency_pct": {
+          "default": 96.5,
+          "exclusiveMinimum": 0.0,
+          "maximum": 100.0,
+          "title": "Collection Efficiency Pct",
+          "type": "number"
+        },
+        "commercial_billing_gap_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Commercial Billing Gap Kwh",
+          "type": "number"
+        },
+        "energy_billed_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Energy Billed Kwh",
+          "type": "number"
+        },
+        "energy_metered_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Energy Metered Kwh",
+          "type": "number"
+        },
+        "energy_supplied_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Energy Supplied Kwh",
+          "type": "number"
+        },
+        "estimated_revenue_at_risk_usd": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Estimated Revenue At Risk Usd",
+          "type": "number"
+        },
+        "feeder_id": {
+          "default": "",
+          "title": "Feeder Id",
+          "type": "string"
+        },
+        "residual_unaccounted_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Residual Unaccounted Kwh",
+          "type": "number"
+        },
+        "suspected_ntl_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Suspected Ntl Pct",
+          "type": "number"
+        },
+        "tariff_usd_per_kwh": {
+          "default": 0.14,
+          "exclusiveMinimum": 0.0,
+          "maximum": 5.0,
+          "title": "Tariff Usd Per Kwh",
+          "type": "number"
+        },
+        "td_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Td Loss Pct",
+          "type": "number"
+        },
+        "technical_loss_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Technical Loss Kwh",
+          "type": "number"
+        },
+        "technical_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Technical Loss Pct",
+          "type": "number"
+        },
+        "window_end_utc": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window End Utc"
+        },
+        "window_start_utc": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Start Utc"
+        }
+      },
+      "title": "EnergyAccountingWaterfall",
+      "type": "object"
+    },
     "LossClassification": {
-      "description": "Module 5 per-account loss classification.",
+      "description": "Module 5 per-account loss classification (backward-compatible).",
       "enum": [
         "NORMAL",
         "METER_DRIFT",
         "TECHNICAL_LOSS_VARIANCE",
-        "SUSPECTED_NTL"
+        "SUSPECTED_NTL",
+        "COMMERCIAL_BILLING_DISCREPANCY"
       ],
       "title": "LossClassification",
+      "type": "string"
+    },
+    "NtlInvestigationCandidate": {
+      "additionalProperties": false,
+      "description": "One prioritized revenue-protection / metering-lab / billing candidate.",
+      "properties": {
+        "anomaly_score": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Anomaly Score",
+          "type": "number"
+        },
+        "attributed_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Attributed Kwh",
+          "type": "number"
+        },
+        "auto_disconnect": {
+          "const": false,
+          "default": false,
+          "title": "Auto Disconnect",
+          "type": "boolean"
+        },
+        "bus_id": {
+          "default": "",
+          "title": "Bus Id",
+          "type": "string"
+        },
+        "class_probabilities": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Class Probabilities",
+          "type": "object"
+        },
+        "dt_zone_id": {
+          "default": "",
+          "title": "Dt Zone Id",
+          "type": "string"
+        },
+        "estimated_revenue_at_risk_usd": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Estimated Revenue At Risk Usd",
+          "type": "number"
+        },
+        "evidence": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Evidence",
+          "type": "object"
+        },
+        "meter_id": {
+          "title": "Meter Id",
+          "type": "string"
+        },
+        "plugin_id": {
+          "const": "ntl_root_cause_classifier",
+          "default": "ntl_root_cause_classifier",
+          "title": "Plugin Id",
+          "type": "string"
+        },
+        "priority_score": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Priority Score",
+          "type": "number"
+        },
+        "recommended_action": {
+          "title": "Recommended Action",
+          "type": "string"
+        },
+        "recommended_team": {
+          "$ref": "#/$defs/NtlRecommendedTeam"
+        },
+        "root_cause_class": {
+          "$ref": "#/$defs/NtlRootCauseClass"
+        }
+      },
+      "required": [
+        "meter_id",
+        "root_cause_class",
+        "recommended_team",
+        "recommended_action",
+        "priority_score"
+      ],
+      "title": "NtlInvestigationCandidate",
+      "type": "object"
+    },
+    "NtlRecommendedTeam": {
+      "description": "Utility team routed for a detected root cause.",
+      "enum": [
+        "NO_ACTION",
+        "METERING_LAB",
+        "BILLING_AUDIT",
+        "REVENUE_PROTECTION"
+      ],
+      "title": "NtlRecommendedTeam",
+      "type": "string"
+    },
+    "NtlRootCauseClass": {
+      "description": "Four-way energy-accounting root-cause classification.",
+      "enum": [
+        "NORMAL",
+        "METER_DRIFT",
+        "COMMERCIAL_BILLING_DISCREPANCY",
+        "SUSPECTED_NTL_THEFT"
+      ],
+      "title": "NtlRootCauseClass",
       "type": "string"
     },
     "SuspiciousAccountRecord": {
@@ -21,12 +433,36 @@
           "title": "Anomaly Score",
           "type": "number"
         },
+        "attributed_kwh": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Attributed Kwh",
+          "type": "number"
+        },
+        "auto_disconnect": {
+          "const": false,
+          "default": false,
+          "title": "Auto Disconnect",
+          "type": "boolean"
+        },
         "bus_id": {
           "title": "Bus Id",
           "type": "string"
         },
+        "class_probabilities": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Class Probabilities",
+          "type": "object"
+        },
         "classification": {
           "$ref": "#/$defs/LossClassification"
+        },
+        "dt_zone_id": {
+          "default": "",
+          "title": "Dt Zone Id",
+          "type": "string"
         },
         "estimated_missing_kwh": {
           "minimum": 0.0,
@@ -37,9 +473,30 @@
           "title": "Meter Id",
           "type": "string"
         },
+        "priority_score": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Priority Score",
+          "type": "number"
+        },
         "recommended_audit_action": {
           "title": "Recommended Audit Action",
           "type": "string"
+        },
+        "recommended_team": {
+          "$ref": "#/$defs/NtlRecommendedTeam",
+          "default": "NO_ACTION"
+        },
+        "revenue_at_risk_usd": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Revenue At Risk Usd",
+          "type": "number"
+        },
+        "root_cause_class": {
+          "$ref": "#/$defs/NtlRootCauseClass",
+          "default": "NORMAL"
         }
       },
       "required": [
@@ -57,11 +514,47 @@
   "additionalProperties": false,
   "description": "Contract 6 - Module 5 (non-technical loss detection) -> decision engine.\n\nHARD SAFETY INVARIANT: ``auto_disconnect`` is typed as ``Literal[False]`` so\nthat automatic consumer disconnection can never be expressed in a validated\ncontract - Pydantic rejects ``True`` with a ``ValidationError``.",
   "properties": {
+    "accounting": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EnergyAccountingWaterfall"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "attributed_meter_drift_kwh": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Attributed Meter Drift Kwh",
+      "type": "number"
+    },
+    "attributed_suspected_ntl_kwh": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Attributed Suspected Ntl Kwh",
+      "type": "number"
+    },
     "auto_disconnect": {
       "const": false,
       "default": false,
       "title": "Auto Disconnect",
       "type": "boolean"
+    },
+    "commercial_billing_gap_kwh": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Commercial Billing Gap Kwh",
+      "type": "number"
+    },
+    "dt_zones": {
+      "items": {
+        "$ref": "#/$defs/DtZoneEnergyBalance"
+      },
+      "title": "Dt Zones",
+      "type": "array"
     },
     "energy_metered_kwh": {
       "minimum": 0.0,
@@ -76,6 +569,13 @@
     "feeder_id": {
       "title": "Feeder Id",
       "type": "string"
+    },
+    "investigation_candidates": {
+      "items": {
+        "$ref": "#/$defs/NtlInvestigationCandidate"
+      },
+      "title": "Investigation Candidates",
+      "type": "array"
     },
     "schema_version": {
       "default": "1.0.0",

@@ -2,7 +2,7 @@
 
 **Author:** Ponvasanth · **Release:** `v1.0.0-ecrio-review` · **Review audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering
 
-GRIDMIND is a 100% software-only industrial digital twin that unites authoritative three-phase unbalanced OpenDSS distribution physics and IEEE Std C57.91-2011 transformer thermal ODEs with five coupled edge-intelligence modules. It runs seven SHA-256 verified ONNX Runtime plug-ins, multi-source three-phase WLS state estimation with posterior uncertainty and topology auditing, radiality-verified FLISR restoration, HiGHS MILP renewable/BESS optimization, and physics-informed non-technical-loss detection behind a SQLite WAL offline-resilience store. The platform exposes an Ecrio `iota-e` / `iota-dm` / `iota-dg` / MCPTT-compatible FastAPI gateway with OpenAPI 3.1 docs (27 paths / 28 operations) and a unified Streamlit + Plotly Operations & Field Console.
+GRIDMIND is a 100% software-only industrial digital twin that unites authoritative three-phase unbalanced OpenDSS distribution physics and IEEE Std C57.91-2011 transformer thermal ODEs with five coupled edge-intelligence modules. It runs eight SHA-256 verified ONNX Runtime plug-ins, multi-source three-phase WLS state estimation with posterior uncertainty and topology auditing, radiality-verified FLISR restoration, HiGHS MILP renewable/BESS optimization, and physics-informed non-technical-loss detection behind a SQLite WAL offline-resilience store. The platform exposes an Ecrio `iota-e` / `iota-dm` / `iota-dg` / MCPTT-compatible FastAPI gateway with OpenAPI 3.1 docs (31 paths / 32 operations) and a unified Streamlit + Plotly Operations & Field Console.
 
 ---
 
@@ -16,7 +16,7 @@ GRIDMIND is built for audited executive and engineering review; claims are delib
 | **Ecrio compatibility** | Generic open-API compatibility adapter modeled on Ecrio's publicly documented interfaces. `proprietary_sdk_used: false` — no proprietary Ecrio SDK binaries or closed-source libraries are executed. |
 | **Module 1 scope** | Measurable transformer thermal-risk and anomaly detection based on IEEE C57.91-2011 Clause 7 ODEs and Arrhenius aging (`F_AA`). No fabricated multi-year remaining-useful-life (RUL) claims. |
 | **FLISR safety lock** | `requires_operator_approval: Literal[True]` in the `FlisrPlanEvent` Pydantic contract. Every switching plan is advisory and displays `OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE`. |
-| **NTL safety lock** | `auto_disconnect: Literal[False]` in the `NtlAuditEvent` Pydantic contract. The console displays `AUTO-DISCONNECT DISABLED (AUDIT ONLY)`; alerts are referral-only. |
+| **NTL safety lock** | `auto_disconnect: Literal[False]` on every `NtlAuditEvent`, waterfall, candidate, inspection case and SQLite row (`CHECK(auto_disconnect = 0)`). The console displays `AUTO-DISCONNECT: DISABLED (AUDIT ONLY)`; alerts are referral-only and no remote consumer disconnection exists. |
 | **MCPTT / cloud delivery** | Escalation transcripts are simulated structured records (`simulated_delivery_latency_ms: 18.5`) and cloud sync targets a simulated sink over a real SQLite WAL outbox. |
 | **Authoritative physics** | OpenDSS is the sole power-flow solver (three-phase unbalanced with finite Thevenin source impedance); no `pandapower` or positive-sequence shortcut is used. |
 
@@ -35,7 +35,7 @@ flowchart TB
     B2["Dual-mode telemetry bus<br/>MQTT broker or in-memory broker"]
   end
   subgraph L3["3 · Edge AI Runtime"]
-    C1["7 SHA-256 verified ONNX plug-ins<br/>risk · modes · faults · forecast · anomaly · NTL"]
+    C1["8 SHA-256 verified ONNX plug-ins<br/>risk · modes · faults · forecast · anomaly · NTL root-cause"]
     C2["Multi-source 3-phase WLS state estimation<br/>observability map · LNR · topology audit · 7th ONNX"]
     C3["FLISR radiality + OpenDSS PF check<br/>HiGHS MILP renewable & BESS EMS"]
   end
@@ -44,7 +44,7 @@ flowchart TB
     D2["SQLite WAL store-and-forward<br/>FIFO outbox · retries · dead-letter"]
   end
   subgraph L5["5 · Interfaces & Operations"]
-    E1["Ecrio-compatible FastAPI gateway<br/>27 OpenAPI paths / 28 operations · Swagger /docs"]
+    E1["Ecrio-compatible FastAPI gateway<br/>31 OpenAPI paths / 32 operations · Swagger /docs"]
     E2["Streamlit + Plotly Operations Console<br/>6 tabs · scenario replay · field workflows"]
   end
   L1 --> L2 --> L3 --> L4 --> L5
@@ -60,7 +60,7 @@ The five coupled modules are:
 | **M2 · Fault Intelligence & FLISR** | Fault classification, isolation and tie-switch restoration planning | Sequence thresholds + radiality/OpenDSS-verified search |
 | **M3 · Renewable & Microgrid EMS** | 4-hour PV/load forecast, BESS and flexible-load dispatch | ONNX `pv_load_forecast` + HiGHS MILP with SoC/inverter limits |
 | **M4 · Grid Monitoring & State Estimation** | Multi-source WLS observability, posterior uncertainty, constraint/topology audit and anomaly classification | Heterogeneous R^-1 WLS + sparse LU covariance + LNR + `grid_anomaly_detector.onnx` |
-| **M5 · Energy Loss & NTL** | Technical-loss reconciliation and theft vs. drift classification | Energy-balance residual + ONNX `ntl_ranker` |
+| **M5 · Energy Loss & NTL** | Hierarchical DT/feeder energy accounting, AT&C vs. suspected NTL decomposition, 4-way root-cause attribution and audit-only field-inspection cases | Energy-balance residual + 12-feature ONNX `ntl_root_cause_classifier` + `ntl_ranker` + SQLite WAL cases |
 
 ---
 
@@ -75,7 +75,7 @@ Every value below is measured live by `gridmind.benchmarks.evaluate` and committ
 | IEEE 13 | 41 | 31.25% | `0.02347 p.u.` | `0.00724 p.u.` | **69.16% lower** | `False / True` | `0.00726 p.u.` | `2.01 ms` |
 | IEEE 123 | 278 | 30.30% | `0.02350 p.u.` | `0.00581 p.u.` | **75.28% lower** | `False / True` | `0.00582 p.u.` | `5.90 ms` |
 
-Five deterministic sensor draws (`config.seed + draw`, ~30% observability, 1% voltage noise) are averaged per feeder; +0.10 p.u. sensor bias is flagged and rejected on both feeders. Pillar 4 adds multi-source weights (`SUBSTATION_SCADA` 0.003, `TRANSFORMER_MONITOR` 0.005, `SMART_METER_AMI` 0.010, `PSEUDO_MEASUREMENT` 0.045 p.u.), an exact sparse-LU posterior uncertainty / observability map, six-category constraint audit, deterministic topology-mismatch separation and the 7th ONNX `grid_anomaly_detector` (macro-F1 `1.0000`, min class recall `1.0000`, parity `1.63e-07`, p50/p95 `0.0907/0.1036 ms`).
+Five deterministic sensor draws (`config.seed + draw`, ~30% observability, 1% voltage noise) are averaged per feeder; +0.10 p.u. sensor bias is flagged and rejected on both feeders. Pillar 4 adds multi-source weights (`SUBSTATION_SCADA` 0.003, `TRANSFORMER_MONITOR` 0.005, `SMART_METER_AMI` 0.010, `PSEUDO_MEASUREMENT` 0.045 p.u.), an exact sparse-LU posterior uncertainty / observability map, six-category constraint audit, deterministic topology-mismatch separation and the 7th ONNX `grid_anomaly_detector` (macro-F1 `1.0000`, min class recall `1.0000`, parity `1.63e-07`, p50/p95 `0.0956/0.1216 ms`).
 
 ### Scenario A — Transformer Thermal Early Warning + M1→M3 Coupling (IEEE 13, 96 steps)
 
@@ -87,7 +87,7 @@ Five deterministic sensor draws (`config.seed + draw`, ~30% observability, 1% vo
 | Peak transformer loading | `6,065.77 kVA` | `5,980.77 kVA` | Lower loading via coupled dispatch |
 | Flexible load shed | `0 kWh` | `4,252.53 kWh` | Headroom-driven shedding |
 | BESS discharge | `0 kWh` | `588.62 kWh` | Closed-loop BESS support |
-| `transformer_risk.onnx` latency | — | p50 `0.0526 ms` / p95 `0.0995 ms` | Sub-millisecond edge inference |
+| `transformer_risk.onnx` latency | — | p50 `0.0220 ms` / p95 `0.0496 ms` | Sub-millisecond edge inference |
 
 ### Scenario B — Fault Intelligence & FLISR (IEEE 123, 24 steps, 2 fault events)
 
@@ -97,7 +97,7 @@ Five deterministic sensor draws (`config.seed + draw`, ~30% observability, 1% vo
 | Zone-04, 3PH bus 67 | `0 kW` of `1,425 kW` | **`320 kW` (22.46%)** | `OPEN Sw4 → OPEN Sw5 → CLOSE gridmind_tie_151_300` |
 | **Total** | **`0 / 3,400 kW` (0%)** | **`1,745 / 3,400 kW` (51.32%)** | Radiality `100%` · OpenDSS 3-phase PF `100%` |
 
-False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry `requires_operator_approval: True`; median planning latency `15.67 ms`; `fault_classifier.onnx` p50/p95 `0.0551/0.0672 ms`.
+False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry `requires_operator_approval: True`; median planning latency `16.55 ms`; `fault_classifier.onnx` p50/p95 `0.0568/0.0757 ms`.
 
 ### Scenario C — Renewable EMS + Physics-Informed NTL (IEEE 123, 96 steps)
 
@@ -107,13 +107,14 @@ False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry 
 | **M3 EMS** | Peak transformer loading | `2,397.55 kVA` | `2,292.49 kVA` | **4.38% reduction** |
 | **M3 EMS** | Midday maximum voltage | `1.0445 p.u.` | `1.0435 p.u.` | Lower over-voltage stress |
 | **M3 EMS** | PV curtailment / SoC violations / inverter violations | — | `0.000 kWh` / `0` / `0` | Clean constrained dispatch |
-| **M3 EMS** | HiGHS MILP median solve | — | `2.46 ms` | Under `25 ms` edge gate |
+| **M3 EMS** | HiGHS MILP median solve | — | `2.52 ms` | Under `25 ms` edge gate |
 | **M3 EMS** | Flexible load shifted / cumulative EFC / ToU savings | — | `458.65 kWh` / `1.9062` / `$117.71` | Obligation met, self-consumption `100.0%` |
-| **M3 EMS** | `pv_load_forecast.onnx` / `microgrid_renewable_forecast.onnx` latency | — | p50 `0.0911` / `0.0180 ms` | Sub-millisecond |
+| **M3 EMS** | `pv_load_forecast.onnx` / `microgrid_renewable_forecast.onnx` latency | — | p50 `0.0985` / `0.0189 ms` | Sub-millisecond |
 | **M5 NTL** | Energy balance | Feeder billing variance only | Supplied `53,485.48 kWh` · metered `49,928.77 kWh` · OpenDSS technical loss `723.98 kWh` · residual `2,832.73 kWh` (`5.296%`) | Physics-separated residual |
-| **M5 NTL** | Theft accounts identified | `0` | **`3` (`s48`, `s49b`, `s47`)** | `SUSPECTED_NTL` |
-| **M5 NTL** | Drift separation / clean-control false flags | — | `s50c` separated as `METER_DRIFT` / `0` | No false theft classification |
-| **M5 NTL** | `ntl_ranker.onnx` latency | — | p50 `0.1714 ms` | `auto_disconnect: false` on all records |
+| **M5 NTL** | Theft accounts identified | `0` | **`3` (`s48`, `s49b`, `s47`)** | `SUSPECTED_NTL_THEFT` → `REVENUE_PROTECTION` |
+| **M5 NTL** | Drift separation / clean-control false flags | — | `s50c` separated as `METER_DRIFT` → `METERING_LAB` / `0` | No false theft classification |
+| **M5 NTL** | `ntl_ranker.onnx` / 8th `ntl_root_cause_classifier.onnx` latency | — | p50 `0.2220` / `0.0089 ms` (p95 `0.0429 ms`) | `auto_disconnect: false` on all records |
+| **M5 NTL** | RDSS accounting separation | — | Billing eff `93.35%` · collection eff `96.50%` · T&D loss `6.65%` · **AT&C loss `9.92%`** vs **suspected NTL `4.51%`** · drift `11.32 kWh` · NTL `2,410.26 kWh` | Estimated revenue-at-risk `$337.44` |
 
 ### Edge Offline Resilience — Scenario A WAN Outage (steps 40–79)
 
@@ -122,8 +123,8 @@ False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry 
 | Offline duration | `40` steps | `40` steps |
 | Alerts during outage | `34` dropped, `0` recovered | `34` buffered offline, `34` synced on reconnect |
 | Loss / duplication | `34` lost | `0` dropped, `0` duplicates |
-| Unified 5-module pipeline latency | — | median `13.99 ms` (IEEE 13) / `21.25 ms` (IEEE 123) |
-| ONNX runtime health | — | `7` plugins loaded, `0` inference errors · `grid_anomaly_detector` p50/p95 `0.0907/0.1036 ms` |
+| Unified 5-module pipeline latency | — | median `10.09 ms` (IEEE 13) / `22.44 ms` (IEEE 123) |
+| ONNX runtime health | — | `8` plugins loaded, `0` inference errors · `grid_anomaly_detector` p50/p95 `0.0956/0.1216 ms` · `ntl_root_cause_classifier` p50/p95 `0.0089/0.0429 ms` |
 
 **Benchmark provenance:** Python `3.12.16`, seed `20260401`, IEEE 13-Node and IEEE 123-Node feeders, live report in `reports/benchmark_results.json`, `proprietary_sdk_used: false`. Interactive figures live in [`reports/figures/`](reports/figures/).
 
@@ -131,17 +132,18 @@ False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry 
 
 ## ONNX Edge AI Plugin Registry
 
-All seven plug-ins execute through the SHA-256 verifying `OnnxPluginHost` with `CPUExecutionProvider`. Full tensor specs, manifest links and full digests are exported in [`docs/handoff/model_registry.json`](docs/handoff/model_registry.json).
+All eight plug-ins execute through the SHA-256 verifying `OnnxPluginHost` with `CPUExecutionProvider`. Full tensor specs, manifest links and full digests are exported in [`docs/handoff/model_registry.json`](docs/handoff/model_registry.json).
 
 | Plug-in | Model file | Size | SHA-256 prefix | Input shape | Output shape(s) | Measured latency |
 | --- | --- | ---: | --- | --- | --- | --- |
-| `transformer_risk` | `data/models/transformer_risk.onnx` | `110,481 B` | `62508bd889b8` | `features` float32 `[batch, 8]` | `label` int64, `probabilities` float32 `[batch, 2]` | p50 `0.0526 ms` / p95 `0.0995 ms` |
-| `transformer_fault_mode` | `data/models/transformer_fault_mode.onnx` | `152,177 B` | `aa68f68b7af0` | `features` float32 `[batch, 10]` | `label` int64, `probabilities` float32 `[batch, 5]` | p50 `0.0347 ms` / p95 `0.0557 ms` |
-| `fault_classifier` | `data/models/fault_classifier.onnx` | `566,227 B` | `9d612bf9a0d4` | `features` float32 `[batch, 12]` | `label` int64, `probabilities` float32 `[batch, 4]` | p50 `0.0551 ms` / p95 `0.0672 ms` |
-| `pv_load_forecast` | `data/models/pv_load_forecast.onnx` | `20,579 B` | `bd140e9e5f30` | `features` float32 `[batch, 12]` | `variable` float32 `[batch, 32]` | p50 `0.0911 ms` / p95 `0.1195 ms` |
-| `microgrid_renewable_forecast` | `data/models/microgrid_renewable_forecast.onnx` | `4,591 B` | `15fe9f4cf947` | `features` float32 `[batch, 16]` | `variable` float32 `[batch, 48]` | p50 `0.0180 ms` / p95 `0.0286 ms` |
-| `grid_anomaly_detector` | `data/models/grid_anomaly_detector.onnx` | `270,994 B` | `b15167b04e0f` | `features` float32 `[batch, 14]` | `label` int64, `probabilities` float32 `[batch, 5]` | p50 `0.0907 ms` / p95 `0.1036 ms` |
-| `ntl_ranker` | `data/models/ntl_ranker.onnx` | `23,172 B` | `5d95f242491d` | `features` float32 `[batch, 8]` | `label` int64, `probabilities` float32 `[batch, 2]` | p50 `0.1714 ms` (`p95` not in benchmark JSON) |
+| `transformer_risk` | `data/models/transformer_risk.onnx` | `110,481 B` | `62508bd889b8` | `features` float32 `[batch, 8]` | `label` int64, `probabilities` float32 `[batch, 2]` | p50 `0.0220 ms` / p95 `0.0496 ms` |
+| `transformer_fault_mode` | `data/models/transformer_fault_mode.onnx` | `152,177 B` | `aa68f68b7af0` | `features` float32 `[batch, 10]` | `label` int64, `probabilities` float32 `[batch, 5]` | p50 `0.0154 ms` / p95 `0.0266 ms` |
+| `fault_classifier` | `data/models/fault_classifier.onnx` | `566,227 B` | `9d612bf9a0d4` | `features` float32 `[batch, 12]` | `label` int64, `probabilities` float32 `[batch, 4]` | p50 `0.0568 ms` / p95 `0.0757 ms` |
+| `pv_load_forecast` | `data/models/pv_load_forecast.onnx` | `20,579 B` | `bd140e9e5f30` | `features` float32 `[batch, 12]` | `variable` float32 `[batch, 32]` | p50 `0.0985 ms` / p95 `0.1409 ms` |
+| `microgrid_renewable_forecast` | `data/models/microgrid_renewable_forecast.onnx` | `4,591 B` | `15fe9f4cf947` | `features` float32 `[batch, 16]` | `variable` float32 `[batch, 48]` | p50 `0.0189 ms` / p95 `0.0327 ms` |
+| `grid_anomaly_detector` | `data/models/grid_anomaly_detector.onnx` | `270,994 B` | `b15167b04e0f` | `features` float32 `[batch, 14]` | `label` int64, `probabilities` float32 `[batch, 5]` | p50 `0.0956 ms` / p95 `0.1216 ms` |
+| `ntl_ranker` | `data/models/ntl_ranker.onnx` | `23,172 B` | `5d95f242491d` | `features` float32 `[batch, 8]` | `label` int64, `probabilities` float32 `[batch, 2]` | p50 `0.2220 ms` (`p95` not in benchmark JSON) |
+| `ntl_root_cause_classifier` | `data/models/ntl_root_cause_classifier.onnx` | `235,467 B` | `3e2434a60791` | `features` float32 `[batch, 12]` | `label` int64, `probabilities` float32 `[batch, 4]` | p50 `0.0089 ms` / p95 `0.0429 ms` |
 
 ---
 
@@ -187,14 +189,14 @@ The benchmark command re-executes every OpenDSS simulation, ONNX inference, HiGH
 | Handoff asset | Path |
 | --- | --- |
 | **10-Minute Ecrio Executive Live Demo Runbook** | [`docs/handoff/DEMO_RUNBOOK_ECRIO.md`](docs/handoff/DEMO_RUNBOOK_ECRIO.md) |
-| **OpenAPI 3.1 specification (27 paths / 28 operations)** | [`docs/handoff/openapi_ecrio_compatible.json`](docs/handoff/openapi_ecrio_compatible.json) |
+| **OpenAPI 3.1 specification (31 paths / 32 operations)** | [`docs/handoff/openapi_ecrio_compatible.json`](docs/handoff/openapi_ecrio_compatible.json) |
 | **7 canonical JSON Schemas (Draft 2020-12)** | [`docs/handoff/schemas/`](docs/handoff/schemas/) |
 | **SHA-256 verified ONNX model registry** | [`docs/handoff/model_registry.json`](docs/handoff/model_registry.json) |
 | **Machine-readable benchmark results** | [`reports/benchmark_results.json`](reports/benchmark_results.json) |
 | **Executive benchmark summary** | [`reports/benchmark_summary.md`](reports/benchmark_summary.md) |
 | **Interactive Plotly benchmark figures** | [`reports/figures/`](reports/figures/) |
 
-The seven exported contracts under `docs/handoff/schemas/` are `telemetry_frame.schema.json`, `state_estimate_result.schema.json`, `transformer_risk_event.schema.json`, `flisr_plan_event.schema.json` (locks `requires_operator_approval` to `const: true`), `dispatch_plan_event.schema.json`, `ntl_audit_event.schema.json` (locks `auto_disconnect` to `const: false`), and `ecrio_alert_envelope.schema.json`. Module 4 exposes `GET /api/v1/grid/state`, `GET /api/v1/grid/observability` and `POST /api/v1/grid/topology/audit` for monitoring, observability queries and isolated read-only audit injection (`LIVE_CHECK`, `INJECT_SENSOR_BIAS`, `INJECT_SWITCH_MISMATCH`).
+The seven exported contracts under `docs/handoff/schemas/` are `telemetry_frame.schema.json`, `state_estimate_result.schema.json`, `transformer_risk_event.schema.json`, `flisr_plan_event.schema.json` (locks `requires_operator_approval` to `const: true`), `dispatch_plan_event.schema.json`, `ntl_audit_event.schema.json` (locks `auto_disconnect` to `const: false`), and `ecrio_alert_envelope.schema.json`. Module 4 exposes `GET /api/v1/grid/state`, `GET /api/v1/grid/observability` and `POST /api/v1/grid/topology/audit` for monitoring, observability queries and isolated read-only audit injection (`LIVE_CHECK`, `INJECT_SENSOR_BIAS`, `INJECT_SWITCH_MISMATCH`). Module 5 adds `GET /api/v1/ntl/accounting`, `GET /api/v1/ntl/cases`, `POST /api/v1/ntl/cases/{case_id}/dispatch` and `POST /api/v1/ntl/cases/{case_id}/close` for AT&C vs. suspected-NTL energy accounting, four-way root-cause attribution, and audit-only field-inspection case lifecycle with Ecrio `MCPTT_PTT` dispatch/closure transcripts.
 
 | Repository area | Contents |
 | --- | --- |

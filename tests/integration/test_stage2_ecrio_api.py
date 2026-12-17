@@ -36,6 +36,8 @@ REQUIRED_PATHS = {
     "/api/v1/microgrid/status",
     "/api/v1/microgrid/schedule",
     "/api/v1/microgrid/mode",
+    "/api/v1/ntl/accounting",
+    "/api/v1/ntl/cases",
 }
 
 
@@ -52,9 +54,9 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     schema = schema_response.json()
     assert schema["openapi"].startswith("3.1")
     assert set(schema["paths"]) >= REQUIRED_PATHS
-    assert len(schema["paths"]) == 27
+    assert len(schema["paths"]) == 31
     operation_count = sum(len(methods) for methods in schema["paths"].values())
-    assert operation_count == 28
+    assert operation_count == 32
     assert schema["info"]["title"] == (
         "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)"
     )
@@ -77,6 +79,8 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
         "Scenario Replay",
         "Fault & FLISR (Module 2)",
         "Microgrid EMS (Module 3)",
+        "Grid Monitoring & State Estimation (Module 4)",
+        "Energy Accounting & NTL (Module 5)",
     ):
         assert tag in tag_names
 

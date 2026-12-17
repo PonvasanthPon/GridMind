@@ -525,6 +525,157 @@
         "title": "DispatchPlanEvent",
         "type": "object"
       },
+      "DtZoneEnergyBalance": {
+        "additionalProperties": false,
+        "description": "Distribution-transformer / lateral-zone energy accounting window.",
+        "properties": {
+          "atc_loss_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Atc Loss Pct",
+            "type": "number"
+          },
+          "attributed_meter_drift_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Attributed Meter Drift Kwh",
+            "type": "number"
+          },
+          "attributed_suspected_ntl_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Attributed Suspected Ntl Kwh",
+            "type": "number"
+          },
+          "auto_disconnect": {
+            "const": false,
+            "default": false,
+            "title": "Auto Disconnect",
+            "type": "boolean"
+          },
+          "billing_efficiency_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Billing Efficiency Pct",
+            "type": "number"
+          },
+          "bus_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Bus Ids",
+            "type": "array"
+          },
+          "collection_efficiency_pct": {
+            "default": 96.5,
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "Collection Efficiency Pct",
+            "type": "number"
+          },
+          "commercial_billing_gap_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Commercial Billing Gap Kwh",
+            "type": "number"
+          },
+          "energy_billed_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Energy Billed Kwh",
+            "type": "number"
+          },
+          "energy_metered_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Energy Metered Kwh",
+            "type": "number"
+          },
+          "energy_supplied_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Energy Supplied Kwh",
+            "type": "number"
+          },
+          "estimated_revenue_at_risk_usd": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Estimated Revenue At Risk Usd",
+            "type": "number"
+          },
+          "meter_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Meter Count",
+            "type": "integer"
+          },
+          "meter_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Meter Ids",
+            "type": "array"
+          },
+          "residual_unaccounted_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Residual Unaccounted Kwh",
+            "type": "number"
+          },
+          "suspected_ntl_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Suspected Ntl Pct",
+            "type": "number"
+          },
+          "tariff_usd_per_kwh": {
+            "default": 0.14,
+            "exclusiveMinimum": 0.0,
+            "maximum": 5.0,
+            "title": "Tariff Usd Per Kwh",
+            "type": "number"
+          },
+          "td_loss_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Td Loss Pct",
+            "type": "number"
+          },
+          "technical_loss_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Technical Loss Kwh",
+            "type": "number"
+          },
+          "technical_loss_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Technical Loss Pct",
+            "type": "number"
+          },
+          "upstream_transformer_id": {
+            "default": "",
+            "title": "Upstream Transformer Id",
+            "type": "string"
+          },
+          "zone_id": {
+            "title": "Zone Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone_id"
+        ],
+        "title": "DtZoneEnergyBalance",
+        "type": "object"
+      },
       "EcrioAlertEnvelope": {
         "additionalProperties": false,
         "description": "Versioned alert envelope fanned out to mobile and HUD channels.",
@@ -896,6 +1047,219 @@
           "compatibility_profile"
         ],
         "title": "EdgeGatewayHeartbeat",
+        "type": "object"
+      },
+      "EnergyAccountingResponse": {
+        "additionalProperties": false,
+        "description": "Module 5 REST view of feeder + DT-zone energy accounting.",
+        "properties": {
+          "auto_disconnect": {
+            "const": false,
+            "default": false,
+            "title": "Auto Disconnect",
+            "type": "boolean"
+          },
+          "collection_efficiency_pct": {
+            "default": 96.5,
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "Collection Efficiency Pct",
+            "type": "number"
+          },
+          "dt_zones": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DtZoneEnergyBalance"
+            },
+            "title": "Dt Zones",
+            "type": "array"
+          },
+          "feeder_id": {
+            "default": "",
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "step": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Step",
+            "type": "integer"
+          },
+          "tariff_usd_per_kwh": {
+            "default": 0.14,
+            "exclusiveMinimum": 0.0,
+            "maximum": 5.0,
+            "title": "Tariff Usd Per Kwh",
+            "type": "number"
+          },
+          "timestamp_utc": {
+            "format": "date-time",
+            "title": "Timestamp Utc",
+            "type": "string"
+          },
+          "waterfall": {
+            "$ref": "#/components/schemas/EnergyAccountingWaterfall"
+          }
+        },
+        "title": "EnergyAccountingResponse",
+        "type": "object"
+      },
+      "EnergyAccountingWaterfall": {
+        "additionalProperties": false,
+        "description": "Feeder-level RDSS / DISCOM energy accounting decomposition.",
+        "properties": {
+          "atc_loss_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Atc Loss Pct",
+            "type": "number"
+          },
+          "attributed_meter_drift_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Attributed Meter Drift Kwh",
+            "type": "number"
+          },
+          "attributed_suspected_ntl_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Attributed Suspected Ntl Kwh",
+            "type": "number"
+          },
+          "auto_disconnect": {
+            "const": false,
+            "default": false,
+            "title": "Auto Disconnect",
+            "type": "boolean"
+          },
+          "billing_efficiency_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Billing Efficiency Pct",
+            "type": "number"
+          },
+          "collection_efficiency_pct": {
+            "default": 96.5,
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "Collection Efficiency Pct",
+            "type": "number"
+          },
+          "commercial_billing_gap_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Commercial Billing Gap Kwh",
+            "type": "number"
+          },
+          "energy_billed_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Energy Billed Kwh",
+            "type": "number"
+          },
+          "energy_metered_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Energy Metered Kwh",
+            "type": "number"
+          },
+          "energy_supplied_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Energy Supplied Kwh",
+            "type": "number"
+          },
+          "estimated_revenue_at_risk_usd": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Estimated Revenue At Risk Usd",
+            "type": "number"
+          },
+          "feeder_id": {
+            "default": "",
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "residual_unaccounted_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Residual Unaccounted Kwh",
+            "type": "number"
+          },
+          "suspected_ntl_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Suspected Ntl Pct",
+            "type": "number"
+          },
+          "tariff_usd_per_kwh": {
+            "default": 0.14,
+            "exclusiveMinimum": 0.0,
+            "maximum": 5.0,
+            "title": "Tariff Usd Per Kwh",
+            "type": "number"
+          },
+          "td_loss_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Td Loss Pct",
+            "type": "number"
+          },
+          "technical_loss_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Technical Loss Kwh",
+            "type": "number"
+          },
+          "technical_loss_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Technical Loss Pct",
+            "type": "number"
+          },
+          "window_end_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window End Utc"
+          },
+          "window_start_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Start Utc"
+          }
+        },
+        "title": "EnergyAccountingWaterfall",
         "type": "object"
       },
       "ErrorDetailResponse": {
@@ -1951,12 +2315,13 @@
         "type": "object"
       },
       "LossClassification": {
-        "description": "Module 5 per-account loss classification.",
+        "description": "Module 5 per-account loss classification (backward-compatible).",
         "enum": [
           "NORMAL",
           "METER_DRIFT",
           "TECHNICAL_LOSS_VARIANCE",
-          "SUSPECTED_NTL"
+          "SUSPECTED_NTL",
+          "COMMERCIAL_BILLING_DISCREPANCY"
         ],
         "title": "LossClassification",
         "type": "string"
@@ -2578,11 +2943,46 @@
         "additionalProperties": false,
         "description": "Contract 6 - Module 5 (non-technical loss detection) -> decision engine.\n\nHARD SAFETY INVARIANT: ``auto_disconnect`` is typed as ``Literal[False]`` so\nthat automatic consumer disconnection can never be expressed in a validated\ncontract - Pydantic rejects ``True`` with a ``ValidationError``.",
         "properties": {
+          "accounting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnergyAccountingWaterfall"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attributed_meter_drift_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Attributed Meter Drift Kwh",
+            "type": "number"
+          },
+          "attributed_suspected_ntl_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Attributed Suspected Ntl Kwh",
+            "type": "number"
+          },
           "auto_disconnect": {
             "const": false,
             "default": false,
             "title": "Auto Disconnect",
             "type": "boolean"
+          },
+          "commercial_billing_gap_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Commercial Billing Gap Kwh",
+            "type": "number"
+          },
+          "dt_zones": {
+            "items": {
+              "$ref": "#/components/schemas/DtZoneEnergyBalance"
+            },
+            "title": "Dt Zones",
+            "type": "array"
           },
           "energy_metered_kwh": {
             "minimum": 0.0,
@@ -2597,6 +2997,13 @@
           "feeder_id": {
             "title": "Feeder Id",
             "type": "string"
+          },
+          "investigation_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/NtlInvestigationCandidate"
+            },
+            "title": "Investigation Candidates",
+            "type": "array"
           },
           "schema_version": {
             "default": "1.0.0",
@@ -2646,6 +3053,542 @@
         ],
         "title": "NtlAuditEvent",
         "type": "object"
+      },
+      "NtlCaseActionResponse": {
+        "additionalProperties": false,
+        "description": "Updated NTL inspection case plus the emitted MCPTT field transcript.",
+        "properties": {
+          "auto_disconnect": {
+            "const": false,
+            "default": false,
+            "title": "Auto Disconnect",
+            "type": "boolean"
+          },
+          "case": {
+            "$ref": "#/components/schemas/NtlInspectionCase"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "recommended_team": {
+            "$ref": "#/components/schemas/NtlRecommendedTeam"
+          },
+          "root_cause_class": {
+            "$ref": "#/components/schemas/NtlRootCauseClass"
+          },
+          "status": {
+            "$ref": "#/components/schemas/NtlInspectionStatus"
+          },
+          "transcript": {
+            "$ref": "#/components/schemas/McpttEscalationTranscript"
+          },
+          "transcripts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/McpttEscalationTranscript"
+            },
+            "title": "Transcripts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "case",
+          "case_id",
+          "status",
+          "root_cause_class",
+          "recommended_team",
+          "transcript"
+        ],
+        "title": "NtlCaseActionResponse",
+        "type": "object"
+      },
+      "NtlCaseCloseRequest": {
+        "additionalProperties": false,
+        "description": "Field-crew closure request for one inspection case.",
+        "properties": {
+          "inspector_id": {
+            "minLength": 1,
+            "title": "Inspector Id",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "CONFIRMED_THEFT",
+              "CONFIRMED_METER_FAULT",
+              "CONFIRMED_BILLING_ERROR",
+              "CLEARED_NO_ISSUE"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "inspector_id",
+          "outcome"
+        ],
+        "title": "NtlCaseCloseRequest",
+        "type": "object"
+      },
+      "NtlCaseDispatchRequest": {
+        "additionalProperties": false,
+        "description": "Operator dispatch request for one field-inspection case.",
+        "properties": {
+          "crew_id": {
+            "minLength": 1,
+            "title": "Crew Id",
+            "type": "string"
+          },
+          "dispatcher_id": {
+            "minLength": 1,
+            "title": "Dispatcher Id",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dispatcher_id",
+          "crew_id"
+        ],
+        "title": "NtlCaseDispatchRequest",
+        "type": "object"
+      },
+      "NtlCaseListResponse": {
+        "additionalProperties": false,
+        "description": "Priority-sorted NTL inspection case list with summary counts.",
+        "properties": {
+          "auto_disconnect": {
+            "const": false,
+            "default": false,
+            "title": "Auto Disconnect",
+            "type": "boolean"
+          },
+          "cases": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NtlInspectionCase"
+            },
+            "title": "Cases",
+            "type": "array"
+          },
+          "feeder_id": {
+            "default": "",
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "root_cause_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Root Cause Counts",
+            "type": "object"
+          },
+          "root_cause_filter": {
+            "default": "ALL",
+            "title": "Root Cause Filter",
+            "type": "string"
+          },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Status Counts",
+            "type": "object"
+          },
+          "status_filter": {
+            "default": "ALL",
+            "title": "Status Filter",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/NtlCaseSummary"
+          }
+        },
+        "title": "NtlCaseListResponse",
+        "type": "object"
+      },
+      "NtlCaseSummary": {
+        "additionalProperties": false,
+        "description": "Aggregate counts for the NTL field-inspection case queue.",
+        "properties": {
+          "by_root_cause": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Root Cause",
+            "type": "object"
+          },
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Status",
+            "type": "object"
+          },
+          "closed_cases": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Closed Cases",
+            "type": "integer"
+          },
+          "dispatched_cases": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Dispatched Cases",
+            "type": "integer"
+          },
+          "open_cases": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Open Cases",
+            "type": "integer"
+          },
+          "total_cases": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Cases",
+            "type": "integer"
+          }
+        },
+        "title": "NtlCaseSummary",
+        "type": "object"
+      },
+      "NtlInspectionCase": {
+        "additionalProperties": false,
+        "description": "Durable SQLite field-inspection case for one flagged meter/root cause.",
+        "properties": {
+          "attributed_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Attributed Kwh",
+            "type": "number"
+          },
+          "auto_disconnect": {
+            "const": false,
+            "default": false,
+            "title": "Auto Disconnect",
+            "type": "boolean"
+          },
+          "bus_id": {
+            "default": "",
+            "title": "Bus Id",
+            "type": "string"
+          },
+          "case_id": {
+            "title": "Case Id",
+            "type": "string"
+          },
+          "class_probabilities": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Class Probabilities",
+            "type": "object"
+          },
+          "closed_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At Utc"
+          },
+          "created_at_utc": {
+            "format": "date-time",
+            "title": "Created At Utc",
+            "type": "string"
+          },
+          "crew_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crew Id"
+          },
+          "dispatched_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispatched At Utc"
+          },
+          "dispatcher_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispatcher Id"
+          },
+          "dt_zone_id": {
+            "default": "",
+            "title": "Dt Zone Id",
+            "type": "string"
+          },
+          "estimated_revenue_at_risk_usd": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Estimated Revenue At Risk Usd",
+            "type": "number"
+          },
+          "evidence": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Evidence",
+            "type": "object"
+          },
+          "feeder_id": {
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "inspector_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inspector Id"
+          },
+          "meter_id": {
+            "title": "Meter Id",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NtlInspectionStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plugin_id": {
+            "const": "ntl_root_cause_classifier",
+            "default": "ntl_root_cause_classifier",
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "priority_score": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Priority Score",
+            "type": "number"
+          },
+          "recommended_action": {
+            "title": "Recommended Action",
+            "type": "string"
+          },
+          "recommended_team": {
+            "$ref": "#/components/schemas/NtlRecommendedTeam"
+          },
+          "root_cause_class": {
+            "$ref": "#/components/schemas/NtlRootCauseClass"
+          },
+          "status": {
+            "$ref": "#/components/schemas/NtlInspectionStatus",
+            "default": "OPEN_FOR_INVESTIGATION"
+          },
+          "updated_at_utc": {
+            "format": "date-time",
+            "title": "Updated At Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_id",
+          "feeder_id",
+          "meter_id",
+          "root_cause_class",
+          "priority_score",
+          "recommended_team",
+          "recommended_action"
+        ],
+        "title": "NtlInspectionCase",
+        "type": "object"
+      },
+      "NtlInspectionStatus": {
+        "description": "Durable field-inspection case lifecycle status.",
+        "enum": [
+          "OPEN_FOR_INVESTIGATION",
+          "DISPATCHED_TO_FIELD",
+          "CONFIRMED_THEFT",
+          "CONFIRMED_METER_FAULT",
+          "CONFIRMED_BILLING_ERROR",
+          "CLEARED_NO_ISSUE"
+        ],
+        "title": "NtlInspectionStatus",
+        "type": "string"
+      },
+      "NtlInvestigationCandidate": {
+        "additionalProperties": false,
+        "description": "One prioritized revenue-protection / metering-lab / billing candidate.",
+        "properties": {
+          "anomaly_score": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Anomaly Score",
+            "type": "number"
+          },
+          "attributed_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Attributed Kwh",
+            "type": "number"
+          },
+          "auto_disconnect": {
+            "const": false,
+            "default": false,
+            "title": "Auto Disconnect",
+            "type": "boolean"
+          },
+          "bus_id": {
+            "default": "",
+            "title": "Bus Id",
+            "type": "string"
+          },
+          "class_probabilities": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Class Probabilities",
+            "type": "object"
+          },
+          "dt_zone_id": {
+            "default": "",
+            "title": "Dt Zone Id",
+            "type": "string"
+          },
+          "estimated_revenue_at_risk_usd": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Estimated Revenue At Risk Usd",
+            "type": "number"
+          },
+          "evidence": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Evidence",
+            "type": "object"
+          },
+          "meter_id": {
+            "title": "Meter Id",
+            "type": "string"
+          },
+          "plugin_id": {
+            "const": "ntl_root_cause_classifier",
+            "default": "ntl_root_cause_classifier",
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "priority_score": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Priority Score",
+            "type": "number"
+          },
+          "recommended_action": {
+            "title": "Recommended Action",
+            "type": "string"
+          },
+          "recommended_team": {
+            "$ref": "#/components/schemas/NtlRecommendedTeam"
+          },
+          "root_cause_class": {
+            "$ref": "#/components/schemas/NtlRootCauseClass"
+          }
+        },
+        "required": [
+          "meter_id",
+          "root_cause_class",
+          "recommended_team",
+          "recommended_action",
+          "priority_score"
+        ],
+        "title": "NtlInvestigationCandidate",
+        "type": "object"
+      },
+      "NtlRecommendedTeam": {
+        "description": "Utility team routed for a detected root cause.",
+        "enum": [
+          "NO_ACTION",
+          "METERING_LAB",
+          "BILLING_AUDIT",
+          "REVENUE_PROTECTION"
+        ],
+        "title": "NtlRecommendedTeam",
+        "type": "string"
+      },
+      "NtlRootCauseClass": {
+        "description": "Four-way energy-accounting root-cause classification.",
+        "enum": [
+          "NORMAL",
+          "METER_DRIFT",
+          "COMMERCIAL_BILLING_DISCREPANCY",
+          "SUSPECTED_NTL_THEFT"
+        ],
+        "title": "NtlRootCauseClass",
+        "type": "string"
       },
       "PhaseImbalanceHotspot": {
         "additionalProperties": false,
@@ -3624,12 +4567,36 @@
             "title": "Anomaly Score",
             "type": "number"
           },
+          "attributed_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Attributed Kwh",
+            "type": "number"
+          },
+          "auto_disconnect": {
+            "const": false,
+            "default": false,
+            "title": "Auto Disconnect",
+            "type": "boolean"
+          },
           "bus_id": {
             "title": "Bus Id",
             "type": "string"
           },
+          "class_probabilities": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Class Probabilities",
+            "type": "object"
+          },
           "classification": {
             "$ref": "#/components/schemas/LossClassification"
+          },
+          "dt_zone_id": {
+            "default": "",
+            "title": "Dt Zone Id",
+            "type": "string"
           },
           "estimated_missing_kwh": {
             "minimum": 0.0,
@@ -3640,9 +4607,30 @@
             "title": "Meter Id",
             "type": "string"
           },
+          "priority_score": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Priority Score",
+            "type": "number"
+          },
           "recommended_audit_action": {
             "title": "Recommended Audit Action",
             "type": "string"
+          },
+          "recommended_team": {
+            "$ref": "#/components/schemas/NtlRecommendedTeam",
+            "default": "NO_ACTION"
+          },
+          "revenue_at_risk_usd": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Revenue At Risk Usd",
+            "type": "number"
+          },
+          "root_cause_class": {
+            "$ref": "#/components/schemas/NtlRootCauseClass",
+            "default": "NORMAL"
           }
         },
         "required": [
@@ -4360,7 +5348,7 @@
     }
   },
   "info": {
-    "description": "GRIDMIND Edge AI Gateway - a generic, open-API compatibility adapter modeled on Ecrio's publicly documented iota-e (ONNX edge model plug-ins), iota-dm (mobile AI cards), iota-dg (smart-glasses HUD overlays) and 3GPP MCPTT / IMS / RCS escalation integration patterns. proprietary_sdk_used is False: no proprietary Ecrio SDK binaries or closed-source libraries are executed. The gateway unifies all five coupled distribution-grid modules: Module 1 transformer intelligence, Module 2 fault detection / FLISR, Module 3 renewable EMS forecasting and MILP optimization, Module 4 three-phase WLS state estimation, and Module 5 energy-loss / NTL detection. ONNX Runtime plug-ins are loaded through the SHA-256 verified OnnxPluginHost lifecycle with latency telemetry, while alerts and fused decisions are durably persisted through a SQLite WAL store-and-forward offline resilience outbox with human-in-the-loop safety guardrails.",
+    "description": "GRIDMIND Edge AI Gateway - a generic, open-API compatibility adapter modeled on Ecrio's publicly documented iota-e (ONNX edge model plug-ins), iota-dm (mobile AI cards), iota-dg (smart-glasses HUD overlays) and 3GPP MCPTT / IMS / RCS escalation integration patterns. proprietary_sdk_used is False: no proprietary Ecrio SDK binaries or closed-source libraries are executed. The gateway unifies all five coupled distribution-grid modules: Module 1 transformer intelligence, Module 2 fault detection / FLISR, Module 3 renewable EMS forecasting and MILP optimization, Module 4 three-phase WLS state estimation, and Module 5 energy accounting / NTL detection with hierarchical DT-zone accounting, AT&C and theft separation, and audit-only field inspection cases. ONNX Runtime plug-ins are loaded through the SHA-256 verified OnnxPluginHost lifecycle with latency telemetry, while alerts and fused decisions are durably persisted through a SQLite WAL store-and-forward offline resilience outbox with human-in-the-loop safety guardrails.",
     "title": "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)",
     "version": "0.1.0"
   },
@@ -5537,6 +6525,294 @@
         ]
       }
     },
+    "/api/v1/ntl/accounting": {
+      "get": {
+        "operationId": "get_ntl_accounting_api_v1_ntl_accounting_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "collection_efficiency_pct",
+            "required": false,
+            "schema": {
+              "default": 96.5,
+              "exclusiveMinimum": 0.0,
+              "maximum": 100.0,
+              "title": "Collection Efficiency Pct",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tariff_usd_per_kwh",
+            "required": false,
+            "schema": {
+              "default": 0.14,
+              "exclusiveMinimum": 0.0,
+              "maximum": 5.0,
+              "title": "Tariff Usd Per Kwh",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyAccountingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Get Ntl Accounting",
+        "tags": [
+          "Energy Accounting & NTL (Module 5)"
+        ]
+      }
+    },
+    "/api/v1/ntl/cases": {
+      "get": {
+        "operationId": "list_ntl_cases_api_v1_ntl_cases_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "root_cause",
+            "required": false,
+            "schema": {
+              "default": "ALL",
+              "enum": [
+                "ALL",
+                "SUSPECTED_NTL_THEFT",
+                "METER_DRIFT",
+                "COMMERCIAL_BILLING_DISCREPANCY"
+              ],
+              "title": "Root Cause",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "ALL",
+              "enum": [
+                "ALL",
+                "OPEN_FOR_INVESTIGATION",
+                "DISPATCHED_TO_FIELD",
+                "CLOSED"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NtlCaseListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Ntl Cases",
+        "tags": [
+          "Energy Accounting & NTL (Module 5)"
+        ]
+      }
+    },
+    "/api/v1/ntl/cases/{case_id}/close": {
+      "post": {
+        "operationId": "close_ntl_case_api_v1_ntl_cases__case_id__close_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NtlCaseCloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NtlCaseActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Close Ntl Case",
+        "tags": [
+          "Energy Accounting & NTL (Module 5)"
+        ]
+      }
+    },
+    "/api/v1/ntl/cases/{case_id}/dispatch": {
+      "post": {
+        "operationId": "dispatch_ntl_case_api_v1_ntl_cases__case_id__dispatch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "title": "Case Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NtlCaseDispatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NtlCaseActionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dispatch Ntl Case",
+        "tags": [
+          "Energy Accounting & NTL (Module 5)"
+        ]
+      }
+    },
     "/api/v1/plugins": {
       "get": {
         "operationId": "list_plugins_api_v1_plugins_get",
@@ -5781,6 +7057,10 @@
     {
       "description": "Three-phase WLS state monitoring, observability/uncertainty map and read-only topology consistency / bad-data audit.",
       "name": "Grid Monitoring & State Estimation (Module 4)"
+    },
+    {
+      "description": "Hierarchical feeder/DT energy accounting, AT&C vs. suspected NTL decomposition, four-way root-cause attribution and audit-only field-inspection case dispatch/closure.",
+      "name": "Energy Accounting & NTL (Module 5)"
     },
     {
       "description": "Live 5-module scenario replay through the edge pipeline.",

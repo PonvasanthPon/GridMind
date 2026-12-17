@@ -54,6 +54,10 @@ EXPECTED_OPENAPI_PATHS = {
     "/api/v1/grid/state",
     "/api/v1/grid/observability",
     "/api/v1/grid/topology/audit",
+    "/api/v1/ntl/accounting",
+    "/api/v1/ntl/cases",
+    "/api/v1/ntl/cases/{case_id}/dispatch",
+    "/api/v1/ntl/cases/{case_id}/close",
 }
 
 EXPECTED_SCHEMA_FILES = (
@@ -74,6 +78,7 @@ EXPECTED_PLUGINS = {
     "grid_anomaly_detector",
     "pv_load_forecast",
     "ntl_ranker",
+    "ntl_root_cause_classifier",
 }
 PLACEHOLDER_MARKERS = ("[TBD]", "[Insert ", "TODO:", "[XX]")
 
@@ -130,10 +135,10 @@ def test_committed_openapi_bundle_has_24_paths_and_honest_attribution() -> None:
     assert str(spec["openapi"]).startswith("3.1")
     paths = spec["paths"]
     assert isinstance(paths, dict)
-    assert len(paths) == 27
+    assert len(paths) == 31
     assert set(paths) == EXPECTED_OPENAPI_PATHS
     operation_count = sum(len(methods) for methods in paths.values())
-    assert operation_count == 28
+    assert operation_count == 32
 
     info = spec["info"]
     assert isinstance(info, dict)
@@ -177,7 +182,7 @@ def test_model_registry_matches_live_onnx_checksums() -> None:
     assert registry["proprietary_sdk_used"] is False
     assert registry["execution_provider"] == "CPUExecutionProvider"
     models = registry["models"]
-    assert isinstance(models, list) and len(models) == 7
+    assert isinstance(models, list) and len(models) == 8
     assert {entry["name"] for entry in models} == EXPECTED_PLUGINS
 
     for entry in models:

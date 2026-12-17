@@ -126,14 +126,20 @@ class DtZoneEnergyBalance(GridMindModel):
     meter_count: int = Field(default=0, ge=0)
     energy_supplied_kwh: float = Field(default=0.0, ge=0.0)
     technical_loss_kwh: float = Field(default=0.0, ge=0.0)
+    technical_loss_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     energy_metered_kwh: float = Field(default=0.0, ge=0.0)
     energy_billed_kwh: float = Field(default=0.0, ge=0.0)
     residual_unaccounted_kwh: float = Field(default=0.0, ge=0.0)
     commercial_billing_gap_kwh: float = Field(default=0.0, ge=0.0)
     attributed_meter_drift_kwh: float = Field(default=0.0, ge=0.0)
     attributed_suspected_ntl_kwh: float = Field(default=0.0, ge=0.0)
+    billing_efficiency_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    collection_efficiency_pct: float = Field(default=96.5, gt=0.0, le=100.0)
+    td_loss_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    atc_loss_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     suspected_ntl_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     estimated_revenue_at_risk_usd: float = Field(default=0.0, ge=0.0)
+    tariff_usd_per_kwh: float = Field(default=0.14, gt=0.0, le=5.0)
     auto_disconnect: Literal[False] = False
 
 

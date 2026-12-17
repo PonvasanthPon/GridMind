@@ -67,8 +67,21 @@
     },
     "SmartMeterReading": {
       "additionalProperties": false,
-      "description": "AMI energy reading for one metered load.\n\n``true_interval_kwh`` is the un-corrupted ground truth.  It is populated only\nby benchmark/evaluation harnesses and is optional during live inference.",
+      "description": "AMI energy reading for one metered load.\n\n``true_interval_kwh`` is the un-corrupted ground truth.  It is populated only\nby benchmark/evaluation harnesses and is optional during live inference.\n``billed_interval_kwh`` is optional billing-system energy (when absent the\nmetered interval is treated as billed for commercial-gap accounting).",
       "properties": {
+        "billed_interval_kwh": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Billed Interval Kwh"
+        },
         "bus_id": {
           "title": "Bus Id",
           "type": "string"

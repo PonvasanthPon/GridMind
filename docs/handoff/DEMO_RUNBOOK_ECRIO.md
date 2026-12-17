@@ -48,7 +48,7 @@ curl -s http://127.0.0.1:8000/health
 Expected key fields:
 
 - `"status": "HEALTHY"`
-- `"loaded_plugins_count": 7` (plug-in names include `transformer_risk`, `transformer_fault_mode`, `fault_classifier`, `microgrid_renewable_forecast`, `grid_anomaly_detector`, `pv_load_forecast`, `ntl_ranker`)
+- `"loaded_plugins_count": 8` (plug-in names include `transformer_risk`, `transformer_fault_mode`, `fault_classifier`, `microgrid_renewable_forecast`, `grid_anomaly_detector`, `pv_load_forecast`, `ntl_ranker`, `ntl_root_cause_classifier`)
 - `"sqlite_journal_mode": "wal"`
 - `"connectivity_mode": "ONLINE"`
 - `"compatibility_profile": {"mode": "GENERIC_OPEN_API_EMULATION", "proprietary_sdk_used": false, ...}` with disclaimer `"Generic open-API compatibility adapter modeled on Ecrio documented interfaces; no proprietary Ecrio SDK binaries are executed."`
@@ -75,10 +75,10 @@ Expected key fields:
 
 1. Open `http://127.0.0.1:8000/docs`. Point out:
    - Title **GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)**, OpenAPI `3.1.0`, version `0.1.0`.
-   - **27 paths / 28 operations** spanning health, `iota-e` ONNX plugins, alerts/field workflows, connectivity/offline sync, MCPTT escalations, FLISR incidents, microgrid EMS status/schedule/mode (`Module 3`), grid monitoring state/observability/topology audit (`Module 4`), and scenario replay.
+   - **31 paths / 32 operations** spanning health, `iota-e` ONNX plugins, alerts/field workflows, connectivity/offline sync, MCPTT escalations, FLISR incidents, microgrid EMS status/schedule/mode (`Module 3`), grid monitoring state/observability/topology audit (`Module 4`), energy accounting and NTL inspection cases (`Module 5`), and scenario replay.
    - The OpenAPI description explicitly states `proprietary_sdk_used is False` and that it is a generic open-API compatibility adapter with **no proprietary Ecrio SDK binaries** executed.
-2. Expand `GET /health` → **Try it out** → **Execute**. Highlight `HEALTHY`, `loaded_plugins_count: 7`, `sqlite_journal_mode: "wal"`, `compatibility_profile.proprietary_sdk_used: false`.
-3. Expand `GET /api/v1/plugins` → **Execute**. Show each of the 7 registry entries has `checksum_verified: true`, `execution_providers: ["CPUExecutionProvider"]`, and SHA-256 prefixes:
+2. Expand `GET /health` → **Try it out** → **Execute**. Highlight `HEALTHY`, `loaded_plugins_count: 8`, `sqlite_journal_mode: "wal"`, `compatibility_profile.proprietary_sdk_used: false`.
+3. Expand `GET /api/v1/plugins` → **Execute**. Show each of the 8 registry entries has `checksum_verified: true`, `execution_providers: ["CPUExecutionProvider"]`, and SHA-256 prefixes:
    - `transformer_risk`: `62508bd889b8`
    - `transformer_fault_mode`: `aa68f68b7af0`
    - `fault_classifier`: `9d612bf9a0d4`
@@ -86,6 +86,7 @@ Expected key fields:
    - `grid_anomaly_detector`: `b15167b04e0f`
    - `pv_load_forecast`: `bd140e9e5f30`
    - `ntl_ranker`: `5d95f242491d`
+   - `ntl_root_cause_classifier`: `3e2434a60791`
 4. Expand `POST /api/v1/infer/transformer_risk` → **Try it out**, paste this live inference payload, and **Execute**:
 
 ```json
@@ -146,8 +147,8 @@ Expected key fields:
    - Benchmark results: peak substation import **2,357.01 → 2,242.48 kW** (**4.86% reduction**), peak transformer loading **2,397.55 → 2,291.20 kVA** (**4.44% reduction**), midday maximum voltage `1.0445 → 1.0435 p.u.`, PV curtailment **0.000 kWh**, SoC/inverter violations **0 / 0**, HiGHS MILP median solve **24.08 ms**, forecaster ONNX p50/p95 **0.0919/0.2192 ms**.
 3. Open **Energy Loss & NTL (M5)**:
    - Read the persistent warning **`AUTO-DISCONNECT DISABLED (AUDIT ONLY)`**.
-   - Show the OpenDSS technical-loss energy-balance waterfall. Committed benchmark values: supplied **53,484.94 kWh**, metered **49,928.77 kWh**, OpenDSS technical loss **723.55 kWh**, unexplained residual **2,832.62 kWh (5.296%)**.
-   - Show the suspicious-account table: **3/3** bypass accounts **`s48`, `s49b`, `s47`** classified `SUSPECTED_NTL`, while **`s50c`** (2% calibration drift) is separated as **`METER_DRIFT`**. The clean 96-step negative control produced **0** false theft flags; baseline identified `0`; all records have `auto_disconnect: false`.
+   - Show the RDSS energy-accounting waterfall and DT-zone residual chart. Live benchmark values: supplied **53,485.48 kWh**, metered **49,928.77 kWh**, OpenDSS technical loss **723.98 kWh**, residual **2,832.73 kWh (5.296%)**; billing efficiency **93.35%**, collection efficiency **96.50%**, T&D loss **6.65%**, **AT&C loss 9.92%** vs **suspected NTL 4.51%** (attributed **2,410.26 kWh**), meter drift **11.32 kWh**, estimated revenue-at-risk **$337.44**.
+   - Show the prioritized investigation queue: **3/3** bypass accounts **`s48`, `s49b`, `s47`** classified `SUSPECTED_NTL_THEFT` and routed to `REVENUE_PROTECTION`, while **`s50c`** (2% calibration drift) is separated as **`METER_DRIFT`** and routed to `METERING_LAB`; stale/unbilled synthetic reads route to `BILLING_AUDIT` as `COMMERCIAL_BILLING_DISCREPANCY`. Dispatch a case from the M5 panel to show the MCPTT_PTT field-crew transcript with **AUDIT ONLY — NO REMOTE DISCONNECTION**; the clean 96-step negative control produced **0** false theft flags; all records/cases/SQLite rows keep `auto_disconnect: false`.
    - Note honestly if asked: the live console replay attaches FLISR tie switches to the full pipeline engine, so its displayed energy-balance kWh figures can differ slightly (roughly a few tenths of a percent on the residual) from the isolated benchmark harness; the committed `reports/benchmark_results.json` values above are the canonical scorecard, and account classifications are identical.
 
 ### 08:30–10:00 | Empirical Summary & Technical Q&A Defense Sheet
@@ -192,7 +193,7 @@ curl -s http://127.0.0.1:8000/health
 # Inspect offline sync counters after Scenario A
 curl -s http://127.0.0.1:8000/api/v1/connectivity
 
-# Regenerate the handoff contract bundle (OpenAPI, 7 JSON Schemas, ONNX registry)
+# Regenerate the handoff contract bundle (OpenAPI, 7 JSON Schemas, 8-plugin ONNX registry)
 .venv/bin/python scripts/export_handoff_assets.py --output-dir docs/handoff
 
 # Regenerate every benchmark report and figure live

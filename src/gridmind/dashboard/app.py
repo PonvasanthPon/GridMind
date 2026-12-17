@@ -9,7 +9,6 @@ honest generic Ecrio-compatible attribution, safety locks and field workflows.
 from __future__ import annotations
 
 import os
-from typing import Any
 
 import streamlit as st
 
@@ -20,6 +19,8 @@ from gridmind.dashboard.charts import (
     build_microgrid_dispatch_figure,
     build_microgrid_forecast_figure,
     build_microgrid_soc_figure,
+    build_ntl_accounting_waterfall_figure,
+    build_ntl_dt_zone_residual_figure,
     build_ntl_energy_balance_figure,
     build_ntl_suspicious_accounts_figure,
     build_transformer_thermal_figure,
@@ -1041,52 +1042,395 @@ def _render_ems_tab(
         )
 
 
-def _render_ntl_tab(trace: ScenarioTracePayload | None) -> None:
-    st.error(NTL_AUDIT_NOTICE)
-    if trace is None or trace.ntl_audit is None:
-        st.info("Run a scenario with Module 5 auditing to populate NTL reconciliation.")
-        return
-    audit = trace.ntl_audit
-    cols = st.columns(3)
-    with cols[0]:
-        st.metric(
-            "Unexplained NTL Residual (kWh)",
-            f"{audit.unexplained_residual_kwh:.2f}",
-        )
-    with cols[1]:
-        st.metric("Unexplained Loss (%)", f"{audit.unexplained_loss_pct:.3f}")
-    with cols[2]:
-        st.metric(
-            "Suspicious Accounts",
-            str(len(audit.suspicious_accounts)),
-        )
-    st.plotly_chart(
-        build_ntl_energy_balance_figure(audit),
-        width="stretch",
-        key="ntl_energy_balance_figure",
-    )
-    st.plotly_chart(
-        build_ntl_suspicious_accounts_figure(audit),
-        width="stretch",
-        key="ntl_accounts_figure",
-    )
-    if audit.suspicious_accounts:
-        rows: list[dict[str, Any]] = [
-            {
-                "meter_id": account.meter_id,
-                "bus_id": account.bus_id,
-                "classification": account.classification.value,
-                "anomaly_score": round(account.anomaly_score, 4),
-                "estimated_missing_kwh": round(account.estimated_missing_kwh, 2),
-                "audit_action": account.recommended_audit_action,
-            }
-            for account in audit.suspicious_accounts
-        ]
-        st.dataframe(rows, width="stretch", hide_index=True)
-    else:
-        st.info("No suspicious accounts flagged in the latest energy-balance window.")
-    st.caption("Safety lock: " + NTL_AUDIT_NOTICE)
+def _render_ntl_tab(
+    client: DashboardClient, trace: ScenarioTracePayload | None
+) -> None:
+    """Upgraded Module 5 energy accounting, AT&C/NTL separation and cases."""
+    st.error(f"{NTL_AUDIT_NOTICE} \u2014 AUTO-DISCONNECT: DISABLED (AUDIT ONLY)")
+    try:
+        accounting = client.get_ntl_accounting()
+        all_cases = client.list_ntl_cases(limit=200)
+    except Exception as exc:
+        st.error(f"Failed to fetch Module 5 energy accounting: {exc}")
+        accounting = None
+        all_cases = None
 
+    if accounting is not None:
+        waterfall = accounting.waterfall
+        summary = all_cases.summary if all_cases is not None else None
+        st.subheader(
+            "Energy Accounting & NTL \u2014 Theft, Metering & Billing Separation (M5)"
+        )
+        st.caption(
+            f"Feeder {accounting.feeder_id or 'n/a'} | step {accounting.step} | "
+            f"integration_mode={accounting.integration_mode} | "
+            f"proprietary_sdk_used: {accounting.proprietary_sdk_used} | "
+            "AT&C losses are separated from suspected NTL theft."
+        )
+        kpi_columns = st.columns(6)
+        with kpi_columns[0]:
+            st.metric(
+                "Energy Supplied vs Metered (kWh)",
+                f"{waterfall.energy_supplied_kwh:.1f}",
+                f"metered {waterfall.energy_metered_kwh:.1f} kWh",
+            )
+        with kpi_columns[1]:
+            st.metric(
+                "Technical Loss (%)",
+                f"{waterfall.technical_loss_pct:.2f}%",
+                f"{waterfall.technical_loss_kwh:.1f} kWh (OpenDSS physics)",
+            )
+        with kpi_columns[2]:
+            st.metric(
+                "AT&C Loss (%) vs Suspected NTL (%)",
+                f"{waterfall.atc_loss_pct:.2f}%",
+                f"Suspected NTL {waterfall.suspected_ntl_pct:.2f}%",
+            )
+        with kpi_columns[3]:
+            st.metric(
+                "Estimated Revenue-at-Risk ($)",
+                f"${waterfall.estimated_revenue_at_risk_usd:.2f}",
+                f"tariff ${waterfall.tariff_usd_per_kwh:.2f}/kWh",
+            )
+        with kpi_columns[4]:
+            st.metric(
+                "Open Investigation Cases",
+                str(summary.open_cases if summary is not None else 0),
+                (
+                    f"{(summary.total_cases if summary is not None else 0)} total | "
+                    f"{(summary.dispatched_cases if summary is not None else 0)} "
+                    "dispatched | "
+                    f"{(summary.closed_cases if summary is not None else 0)} closed"
+                ),
+            )
+        with kpi_columns[5]:
+            st.metric(
+                "Collection Efficiency (%)",
+                f"{waterfall.collection_efficiency_pct:.1f}%",
+                f"billing eff {waterfall.billing_efficiency_pct:.2f}%",
+            )
+        st.plotly_chart(
+            build_ntl_accounting_waterfall_figure(waterfall),
+            width="stretch",
+            key="ntl_accounting_waterfall_figure",
+        )
+        st.plotly_chart(
+            build_ntl_dt_zone_residual_figure(accounting.dt_zones),
+            width="stretch",
+            key="ntl_dt_zone_residual_figure",
+        )
+        if accounting.dt_zones:
+            ranked_zones = sorted(
+                accounting.dt_zones,
+                key=lambda zone: -zone.residual_unaccounted_kwh,
+            )[:12]
+            st.dataframe(
+                [
+                    {
+                        "zone_id": zone.zone_id,
+                        "upstream_transformer": zone.upstream_transformer_id,
+                        "meters": ", ".join(zone.meter_ids),
+                        "supplied_kwh": round(zone.energy_supplied_kwh, 2),
+                        "metered_kwh": round(zone.energy_metered_kwh, 2),
+                        "technical_loss_kwh": round(zone.technical_loss_kwh, 2),
+                        "residual_kwh": round(zone.residual_unaccounted_kwh, 2),
+                        "attributed_ntl_kwh": round(
+                            zone.attributed_suspected_ntl_kwh, 2
+                        ),
+                        "attributed_drift_kwh": round(
+                            zone.attributed_meter_drift_kwh, 2
+                        ),
+                        "suspected_ntl_pct": round(zone.suspected_ntl_pct, 2),
+                        "revenue_at_risk_usd": round(
+                            zone.estimated_revenue_at_risk_usd, 2
+                        ),
+                    }
+                    for zone in ranked_zones
+                ],
+                width="stretch",
+                hide_index=True,
+            )
+
+    if trace is not None and trace.ntl_audit is not None:
+        audit = trace.ntl_audit
+        st.markdown("#### Legacy NTL Audit & Suspicious Account Detail")
+        legacy_cols = st.columns(3)
+        with legacy_cols[0]:
+            st.metric(
+                "Unexplained NTL Residual (kWh)",
+                f"{audit.unexplained_residual_kwh:.2f}",
+            )
+        with legacy_cols[1]:
+            st.metric("Unexplained Loss (%)", f"{audit.unexplained_loss_pct:.3f}")
+        with legacy_cols[2]:
+            st.metric("Suspicious Accounts", str(len(audit.suspicious_accounts)))
+        st.plotly_chart(
+            build_ntl_suspicious_accounts_figure(audit),
+            width="stretch",
+            key="ntl_accounts_figure",
+        )
+        if audit.suspicious_accounts:
+            st.dataframe(
+                [
+                    {
+                        "meter_id": account.meter_id,
+                        "bus_id": account.bus_id,
+                        "classification": account.classification.value,
+                        "root_cause_class": account.root_cause_class.value,
+                        "recommended_team": account.recommended_team.value,
+                        "priority_score": round(account.priority_score, 2),
+                        "anomaly_score": round(account.anomaly_score, 4),
+                        "attributed_kwh": round(account.attributed_kwh, 2),
+                        "estimated_missing_kwh": round(
+                            account.estimated_missing_kwh, 2
+                        ),
+                        "audit_action": account.recommended_audit_action,
+                    }
+                    for account in audit.suspicious_accounts
+                ],
+                width="stretch",
+                hide_index=True,
+            )
+        else:
+            st.info("No suspicious accounts flagged in the latest energy-balance window.")
+        st.caption("Legacy residual waterfall chart retained for audit continuity.")
+        st.plotly_chart(
+            build_ntl_energy_balance_figure(audit),
+            width="stretch",
+            key="ntl_energy_balance_figure",
+        )
+
+    st.subheader("Prioritized Investigation Queue & Field-Crew Dispatch Panel")
+    st.caption(
+        "Four-way attribution routes NTL theft to Revenue Protection, meter "
+        "drift to Metering Lab and billing gaps to Billing Audit. "
+        "AUTO-DISCONNECT: DISABLED (AUDIT ONLY) \u2014 no remote consumer disconnect."
+    )
+    filter_columns = st.columns(2)
+    with filter_columns[0]:
+        root_cause_filter = str(
+            st.selectbox(
+                "Root Cause Filter",
+                options=[
+                    "ALL",
+                    "SUSPECTED_NTL_THEFT",
+                    "METER_DRIFT",
+                    "COMMERCIAL_BILLING_DISCREPANCY",
+                ],
+                key="ntl_root_cause_filter",
+            )
+        )
+    with filter_columns[1]:
+        status_filter = str(
+            st.selectbox(
+                "Case Status Filter",
+                options=[
+                    "ALL",
+                    "OPEN_FOR_INVESTIGATION",
+                    "DISPATCHED_TO_FIELD",
+                    "CLOSED",
+                ],
+                key="ntl_status_filter",
+            )
+        )
+    try:
+        filtered = client.list_ntl_cases(
+            root_cause=root_cause_filter,
+            status=status_filter,
+            limit=200,
+        )
+    except Exception as exc:
+        st.error(f"Failed to fetch NTL inspection cases: {exc}")
+        filtered = None
+    if filtered is not None:
+        if not filtered.cases:
+            st.info("No NTL inspection cases match the current filter.")
+        else:
+            st.dataframe(
+                [
+                    {
+                        "case_id": case.case_id,
+                        "meter_id": case.meter_id,
+                        "dt_zone_id": case.dt_zone_id,
+                        "root_cause_class": case.root_cause_class.value,
+                        "priority_score": round(case.priority_score, 2),
+                        "attributed_kwh": round(case.attributed_kwh, 2),
+                        "revenue_at_risk_usd": round(
+                            case.estimated_revenue_at_risk_usd, 2
+                        ),
+                        "recommended_team": case.recommended_team.value,
+                        "status": case.status.value,
+                        "auto_disconnect": case.auto_disconnect,
+                    }
+                    for case in filtered.cases
+                ],
+                width="stretch",
+                hide_index=True,
+            )
+            case_ids = [case.case_id for case in filtered.cases]
+            by_case = {case.case_id: case for case in filtered.cases}
+            if (
+                "ntl_case_select" in st.session_state
+                and st.session_state.get("ntl_case_select") not in by_case
+            ):
+                del st.session_state["ntl_case_select"]
+            selected_case_id = str(
+                st.selectbox(
+                    "Select NTL Inspection Case",
+                    options=case_ids,
+                    format_func=lambda case_id: (
+                        f"{by_case[case_id].meter_id} | "
+                        f"{by_case[case_id].root_cause_class.value} | "
+                        f"{by_case[case_id].status.value} | "
+                        f"priority {by_case[case_id].priority_score:.1f}"
+                    ),
+                    key="ntl_case_select",
+                )
+            )
+            selected_case = by_case[selected_case_id]
+            st.markdown(
+                f"**Case** `{selected_case.case_id}` | **Meter** "
+                f"`{selected_case.meter_id}` | **Zone** `{selected_case.dt_zone_id}` | "
+                f"**Root cause** `{selected_case.root_cause_class.value}` | "
+                f"**Team** `{selected_case.recommended_team.value}` | **Status** "
+                f"`{selected_case.status.value}`"
+            )
+            st.caption(
+                f"auto_disconnect={selected_case.auto_disconnect} | "
+                f"plugin_id={selected_case.plugin_id} | "
+                f"action: {selected_case.recommended_action}"
+            )
+            st.dataframe(
+                [
+                    {
+                        "class": class_name,
+                        "probability": round(probability, 4),
+                    }
+                    for class_name, probability in (
+                        selected_case.class_probabilities.items()
+                    )
+                ],
+                width="stretch",
+                hide_index=True,
+            )
+            dispatch_cols = st.columns(3)
+            with dispatch_cols[0]:
+                dispatcher_id = str(
+                    st.text_input(
+                        "Dispatcher ID",
+                        value="op-dispatch",
+                        key="ntl_dispatcher_id",
+                    )
+                )
+            with dispatch_cols[1]:
+                crew_id = str(
+                    st.text_input(
+                        "Field Crew ID",
+                        value="crew-7",
+                        key="ntl_crew_id",
+                    )
+                )
+            with dispatch_cols[2]:
+                dispatch_notes = str(
+                    st.text_input(
+                        "Dispatch Notes",
+                        value="",
+                        key="ntl_dispatch_notes",
+                    )
+                )
+            if st.button(
+                "Dispatch Field Crew", key="ntl_dispatch_button", type="primary"
+            ):
+                try:
+                    dispatched = client.dispatch_ntl_case(
+                        selected_case.case_id,
+                        dispatcher_id,
+                        crew_id,
+                        dispatch_notes,
+                    )
+                    st.success(
+                        f"Case {dispatched.case_id} dispatched: "
+                        f"status={dispatched.status.value}; "
+                        f"transcript[{dispatched.transcript.channel_type}]="
+                        f"{dispatched.transcript.message_text}"
+                    )
+                except Exception as exc:
+                    st.error(f"Dispatch failed: {exc}")
+            close_cols = st.columns(3)
+            with close_cols[0]:
+                inspector_id = str(
+                    st.text_input(
+                        "Inspector ID",
+                        value="inspector-1",
+                        key="ntl_inspector_id",
+                    )
+                )
+            with close_cols[1]:
+                outcome = str(
+                    st.selectbox(
+                        "Field Outcome",
+                        options=[
+                            "CONFIRMED_THEFT",
+                            "CONFIRMED_METER_FAULT",
+                            "CONFIRMED_BILLING_ERROR",
+                            "CLEARED_NO_ISSUE",
+                        ],
+                        key="ntl_close_outcome",
+                    )
+                )
+            with close_cols[2]:
+                close_notes = str(
+                    st.text_input(
+                        "Closure Notes",
+                        value="",
+                        key="ntl_close_notes",
+                    )
+                )
+            if st.button("Close Inspection Case", key="ntl_close_button"):
+                try:
+                    closed = client.close_ntl_case(
+                        selected_case.case_id,
+                        inspector_id,
+                        outcome,
+                        close_notes,
+                    )
+                    st.success(
+                        f"Case {closed.case_id} closed: status={closed.status.value}; "
+                        f"transcript[{closed.transcript.channel_type}]="
+                        f"{closed.transcript.message_text}"
+                    )
+                except Exception as exc:
+                    st.error(f"Close failed: {exc}")
+            try:
+                case_transcripts = client.list_escalations(
+                    alert_id=selected_case.case_id, limit=50
+                )
+            except Exception as exc:
+                st.error(f"Failed to fetch field-crew transcripts: {exc}")
+                case_transcripts = []
+            if case_transcripts:
+                st.markdown("#### Live MCPTT Field-Worker Transcripts")
+                st.dataframe(
+                    [
+                        {
+                            "timestamp_utc": item.timestamp_utc.isoformat(),
+                            "sender_role": item.sender_role,
+                            "recipient_roles": ", ".join(item.recipient_roles),
+                            "channel_type": item.channel_type,
+                            "delivery_status": item.delivery_status,
+                            "auto_disconnect": item.auto_disconnect,
+                            "message_text": item.message_text,
+                        }
+                        for item in case_transcripts
+                    ],
+                    width="stretch",
+                    hide_index=True,
+                )
+            else:
+                st.info(
+                    "No field-crew MCPTT transcripts recorded for this case yet."
+                )
+    st.caption("Safety lock: " + NTL_AUDIT_NOTICE)
 
 def _render_field_console_tab(
     client: DashboardClient,
@@ -1507,7 +1851,7 @@ def render_app(client: DashboardClient) -> None:
     with tab_ems:
         _render_ems_tab(client, trace, selected_step, selected_trace)
     with tab_ntl:
-        _render_ntl_tab(trace)
+        _render_ntl_tab(client, trace)
     with tab_field:
         _render_field_console_tab(
             client, plugins, alerts, escalations, connectivity

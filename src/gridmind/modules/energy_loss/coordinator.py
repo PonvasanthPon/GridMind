@@ -401,6 +401,8 @@ class NtlCoordinator:
                     commercial_gap_kwh=commercial_gap,
                 )
             )
+            if root_cause is NtlRootCauseClass.NORMAL:
+                continue
             pending_candidates.append(
                 _PendingCandidate(
                     record_index=len(records) - 1,

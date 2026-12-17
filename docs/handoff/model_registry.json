@@ -25,8 +25,8 @@
         }
       ],
       "manifest_path": "data/models/transformer_risk.manifest.json",
-      "measured_p50_ms": 0.052609500000000003,
-      "measured_p95_ms": 0.09948754999999998,
+      "measured_p50_ms": 0.021996500000000002,
+      "measured_p95_ms": 0.04961304999999999,
       "model_path": "data/models/transformer_risk.onnx",
       "module_owner": "transformer_intel",
       "name": "transformer_risk",
@@ -80,8 +80,8 @@
         }
       ],
       "manifest_path": "data/models/transformer_fault_mode.manifest.json",
-      "measured_p50_ms": 0.034655000000000005,
-      "measured_p95_ms": 0.05571259999999995,
+      "measured_p50_ms": 0.015384,
+      "measured_p95_ms": 0.026647099999999955,
       "model_path": "data/models/transformer_fault_mode.onnx",
       "module_owner": "transformer_intel",
       "name": "transformer_fault_mode",
@@ -137,8 +137,8 @@
         }
       ],
       "manifest_path": "data/models/fault_classifier.manifest.json",
-      "measured_p50_ms": 0.055089,
-      "measured_p95_ms": 0.06724149999999998,
+      "measured_p50_ms": 0.056827,
+      "measured_p95_ms": 0.0756682,
       "model_path": "data/models/fault_classifier.onnx",
       "module_owner": "fault_flisr",
       "name": "fault_classifier",
@@ -194,8 +194,8 @@
         }
       ],
       "manifest_path": "data/models/pv_load_forecast.manifest.json",
-      "measured_p50_ms": 0.09105150000000001,
-      "measured_p95_ms": 0.11947725000000001,
+      "measured_p50_ms": 0.0984755,
+      "measured_p95_ms": 0.14086725,
       "model_path": "data/models/pv_load_forecast.onnx",
       "module_owner": "renewable_ems",
       "name": "pv_load_forecast",
@@ -247,8 +247,8 @@
         }
       ],
       "manifest_path": "data/models/microgrid_renewable_forecast.manifest.json",
-      "measured_p50_ms": 0.017984,
-      "measured_p95_ms": 0.0286235,
+      "measured_p50_ms": 0.0188755,
+      "measured_p95_ms": 0.0326815,
       "model_path": "data/models/microgrid_renewable_forecast.onnx",
       "module_owner": "renewable_ems",
       "name": "microgrid_renewable_forecast",
@@ -298,8 +298,8 @@
         }
       ],
       "manifest_path": "data/models/grid_anomaly_detector.manifest.json",
-      "measured_p50_ms": 0.090666,
-      "measured_p95_ms": 0.1036405,
+      "measured_p50_ms": 0.0956195,
+      "measured_p95_ms": 0.12161079999999998,
       "model_path": "data/models/grid_anomaly_detector.onnx",
       "module_owner": "state_estimation",
       "name": "grid_anomaly_detector",
@@ -351,7 +351,7 @@
         }
       ],
       "manifest_path": "data/models/ntl_ranker.manifest.json",
-      "measured_p50_ms": 0.171393,
+      "measured_p50_ms": 0.222008,
       "measured_p95_ms": null,
       "model_path": "data/models/ntl_ranker.onnx",
       "module_owner": "energy_loss",
@@ -378,6 +378,63 @@
       "plugin_id": "ntl_ranker",
       "sha256": "5d95f242491d0dfff61aaf475c6661734c1bae1e77f0abd1289ebd016d668ffb",
       "size_bytes": 23172,
+      "version": "1.0.0"
+    },
+    {
+      "checksum_verified": true,
+      "description": "Energy-accounting 4-class root-cause classifier (NORMAL, METER_DRIFT, COMMERCIAL_BILLING_DISCREPANCY, SUSPECTED_NTL_THEFT)",
+      "inputs": [
+        {
+          "dtype": "float32",
+          "feature_names": [
+            "consumption_ratio_vs_baseline",
+            "step_drop_magnitude",
+            "linear_drift_slope",
+            "day_night_ratio_shift",
+            "peer_group_zscore",
+            "dt_zone_residual_pct",
+            "zero_or_flat_read_fraction",
+            "billing_metered_gap_ratio",
+            "load_factor_drop",
+            "voltage_current_correlation_drop",
+            "phase_unbalance_proxy",
+            "weekday_weekend_anomaly"
+          ],
+          "name": "features",
+          "shape": [
+            null,
+            12
+          ]
+        }
+      ],
+      "manifest_path": "data/models/ntl_root_cause_classifier.manifest.json",
+      "measured_p50_ms": 0.008877,
+      "measured_p95_ms": 0.042871,
+      "model_path": "data/models/ntl_root_cause_classifier.onnx",
+      "module_owner": "energy_loss",
+      "name": "ntl_root_cause_classifier",
+      "outputs": [
+        {
+          "dtype": "int64",
+          "feature_names": null,
+          "name": "label",
+          "shape": [
+            null
+          ]
+        },
+        {
+          "dtype": "float32",
+          "feature_names": null,
+          "name": "probabilities",
+          "shape": [
+            null,
+            4
+          ]
+        }
+      ],
+      "plugin_id": "ntl_root_cause_classifier",
+      "sha256": "3e2434a60791310826a50a6a34ef509cf94f4a6032cb674b1aaa8899dfd057c1",
+      "size_bytes": 235467,
       "version": "1.0.0"
     }
   ],

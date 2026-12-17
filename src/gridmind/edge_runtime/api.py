@@ -38,6 +38,7 @@ from gridmind.edge_runtime.ecrio_adapter import (
     MicrogridModeRequest,
     MicrogridScheduleResponse,
     MicrogridStatusResponse,
+    NtlCaseActionResponse,
     PluginInferenceRequest,
     PluginInferenceResponse,
     PluginRegistryEntry,
@@ -55,9 +56,13 @@ from gridmind.edge_runtime.onnx_plugin_host import (
 )
 from gridmind.schemas import (
     EcrioAlertEnvelope,
+    EnergyAccountingResponse,
     FlisrIncidentRecord,
     FlisrIncidentStatus,
     GridMindModel,
+    NtlCaseCloseRequest,
+    NtlCaseDispatchRequest,
+    NtlCaseListResponse,
     SeverityLevel,
     SyncStatus,
     TransformerFleetSummary,
@@ -73,8 +78,10 @@ _DESCRIPTION = (
     "binaries or closed-source libraries are executed. The gateway unifies all five "
     "coupled distribution-grid modules: Module 1 transformer intelligence, Module 2 "
     "fault detection / FLISR, Module 3 renewable EMS forecasting and MILP optimization, "
-    "Module 4 three-phase WLS state estimation, and Module 5 energy-loss / NTL "
-    "detection. ONNX Runtime plug-ins are loaded through the SHA-256 verified "
+    "Module 4 three-phase WLS state estimation, and Module 5 energy accounting / "
+    "NTL detection with hierarchical DT-zone accounting, AT&C and theft "
+    "separation, and audit-only field inspection cases. ONNX Runtime plug-ins "
+    "are loaded through the SHA-256 verified "
     "OnnxPluginHost lifecycle with latency telemetry, while alerts and fused decisions "
     "are durably persisted through a SQLite WAL store-and-forward offline resilience "
     "outbox with human-in-the-loop safety guardrails."
@@ -183,6 +190,14 @@ def create_app(
                 "description": (
                     "Three-phase WLS state monitoring, observability/uncertainty map "
                     "and read-only topology consistency / bad-data audit."
+                ),
+            },
+            {
+                "name": "Energy Accounting & NTL (Module 5)",
+                "description": (
+                    "Hierarchical feeder/DT energy accounting, AT&C vs. suspected "
+                    "NTL decomposition, four-way root-cause attribution and "
+                    "audit-only field-inspection case dispatch/closure."
                 ),
             },
             {
@@ -504,6 +519,72 @@ def create_app(
     )
     def audit_grid_topology(request: TopologyAuditRequest) -> TopologyAuditResponse:
         return ensure_adapter().run_topology_audit(request)
+
+    @app.get(
+        "/api/v1/ntl/accounting",
+        response_model=EnergyAccountingResponse,
+        tags=["Energy Accounting & NTL (Module 5)"],
+        responses={400: {"model": ErrorDetailResponse}, 422: {"model": ErrorDetailResponse}},
+    )
+    def get_ntl_accounting(
+        collection_efficiency_pct: float = Query(default=96.5, gt=0.0, le=100.0),
+        tariff_usd_per_kwh: float = Query(default=0.14, gt=0.0, le=5.0),
+    ) -> EnergyAccountingResponse:
+        return ensure_adapter().get_ntl_accounting(
+            collection_efficiency_pct=collection_efficiency_pct,
+            tariff_usd_per_kwh=tariff_usd_per_kwh,
+        )
+
+    @app.get(
+        "/api/v1/ntl/cases",
+        response_model=NtlCaseListResponse,
+        tags=["Energy Accounting & NTL (Module 5)"],
+    )
+    def list_ntl_cases(
+        root_cause: Literal[
+            "ALL",
+            "SUSPECTED_NTL_THEFT",
+            "METER_DRIFT",
+            "COMMERCIAL_BILLING_DISCREPANCY",
+        ] = "ALL",
+        status: Literal[
+            "ALL", "OPEN_FOR_INVESTIGATION", "DISPATCHED_TO_FIELD", "CLOSED"
+        ] = "ALL",
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> NtlCaseListResponse:
+        return ensure_adapter().list_ntl_cases(
+            root_cause=root_cause, status=status, limit=limit
+        )
+
+    @app.post(
+        "/api/v1/ntl/cases/{case_id}/dispatch",
+        response_model=NtlCaseActionResponse,
+        tags=["Energy Accounting & NTL (Module 5)"],
+        responses={400: {"model": ErrorDetailResponse}, 404: {"model": ErrorDetailResponse}},
+    )
+    def dispatch_ntl_case(
+        case_id: str, request: NtlCaseDispatchRequest
+    ) -> NtlCaseActionResponse:
+        return ensure_adapter().dispatch_ntl_case(
+            case_id, request.dispatcher_id, request.crew_id, request.notes
+        )
+
+    @app.post(
+        "/api/v1/ntl/cases/{case_id}/close",
+        response_model=NtlCaseActionResponse,
+        tags=["Energy Accounting & NTL (Module 5)"],
+        responses={
+            400: {"model": ErrorDetailResponse},
+            404: {"model": ErrorDetailResponse},
+            422: {"model": ErrorDetailResponse},
+        },
+    )
+    def close_ntl_case(
+        case_id: str, request: NtlCaseCloseRequest
+    ) -> NtlCaseActionResponse:
+        return ensure_adapter().close_ntl_case(
+            case_id, request.inspector_id, request.outcome, request.notes
+        )
 
     @app.post(
         "/api/v1/scenarios/run",
