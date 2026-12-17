@@ -98,6 +98,10 @@ class EmsOptimizationInput:
     offline_autonomy: bool = False
     offline_soc_reserve_pct: float | None = None
     peak_event_active: bool = False
+    thermal_relief_urgency: Literal["ADVISORY", "HIGH", "CRITICAL"] | None = None
+    voltage_guard_active: bool = False
+    reverse_flow_kw: float = 0.0
+    fault_hold_active: bool = False
 
 
 @dataclass(frozen=True)
@@ -442,6 +446,18 @@ class RollingHorizonOptimizer:
             optimization_input.voltage_min_pu,
             cons,
         )
+        if (
+            optimization_input.voltage_guard_active
+            and regime == "NORMAL"
+            and (
+                optimization_input.reverse_flow_kw > 0.0
+                or (
+                    optimization_input.voltage_max_pu is not None
+                    and optimization_input.voltage_max_pu > cons.voltage_high_margin_pu
+                )
+            )
+        ):
+            regime = "HIGH"
         thermal_limit_kw = thermal_import_limit_kw(
             optimization_input.thermal_limit, cons, load_step0_kw=float(load[0])
         )

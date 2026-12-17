@@ -103,6 +103,14 @@ class EnergyAccountingWaterfall(GridMindModel):
     suspected_ntl_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     estimated_revenue_at_risk_usd: float = Field(default=0.0, ge=0.0)
     tariff_usd_per_kwh: float = Field(default=0.14, gt=0.0, le=5.0)
+    der_pv_generation_kwh: float = Field(default=0.0, ge=0.0)
+    der_wind_generation_kwh: float = Field(default=0.0, ge=0.0)
+    bess_charge_kwh: float = Field(default=0.0, ge=0.0)
+    bess_discharge_kwh: float = Field(default=0.0, ge=0.0)
+    bess_net_discharge_kwh: float = 0.0
+    flexible_load_shifted_kwh: float = Field(default=0.0, ge=0.0)
+    der_export_kwh: float = Field(default=0.0, ge=0.0)
+    der_accounting_sync_applied: bool = False
     auto_disconnect: Literal[False] = False
 
     @model_validator(mode="after")
@@ -159,6 +167,7 @@ class NtlInvestigationCandidate(GridMindModel):
     anomaly_score: float = Field(default=0.0, ge=0.0, le=1.0)
     evidence: dict[str, float] = Field(default_factory=dict)
     plugin_id: Literal["ntl_root_cause_classifier"] = "ntl_root_cause_classifier"
+    bad_data_guard_applied: bool = False
     auto_disconnect: Literal[False] = False
 
     @field_validator("class_probabilities")

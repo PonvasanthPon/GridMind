@@ -37,6 +37,7 @@ from gridmind.edge_runtime.decision_engine import (
     OfflineSyncConfig,
 )
 from gridmind.schemas import (
+    CrossModuleDirective,
     EcrioAlertEnvelope,
     FlisrIncidentRecord,
     FlisrIncidentStatus,
@@ -179,6 +180,7 @@ class EdgeStoreStats(GridMindModel):
     microgrid_advisories_pending: int = Field(default=0, ge=0)
     microgrid_advisories_synced: int = Field(default=0, ge=0)
     ntl_inspection_cases: int = Field(default=0, ge=0)
+    cross_module_directives: int = Field(default=0, ge=0)
 
     @property
     def telemetry_snapshots(self) -> int:
@@ -423,6 +425,21 @@ class OfflineEdgeStore:
                 ON ntl_inspection_cases(root_cause_class);
             CREATE INDEX IF NOT EXISTS idx_ntl_cases_priority
                 ON ntl_inspection_cases(priority_score DESC);
+
+            CREATE TABLE IF NOT EXISTS cross_module_directives (
+                directive_id TEXT PRIMARY KEY,
+                feeder_id TEXT NOT NULL,
+                sim_step INTEGER NOT NULL,
+                loop_code TEXT NOT NULL,
+                source_module TEXT NOT NULL,
+                target_module TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_cross_module_directives_loop
+                ON cross_module_directives(loop_code);
+            CREATE INDEX IF NOT EXISTS idx_cross_module_directives_step
+                ON cross_module_directives(feeder_id, sim_step);
             """
         )
 
@@ -813,7 +830,64 @@ class OfflineEdgeStore:
             ntl_inspection_cases=scalar(
                 "SELECT COUNT(*) FROM ntl_inspection_cases"
             ),
+            cross_module_directives=scalar(
+                "SELECT COUNT(*) FROM cross_module_directives"
+            ),
         )
+
+    # ----------------------- cross-module directives ------------------------ #
+    def save_cross_module_directive(self, directive: CrossModuleDirective) -> bool:
+        """Persist one cross-module directive idempotently (UUIDv5 key)."""
+        self._require_open()
+        with self._transaction() as conn:
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO cross_module_directives (
+                    directive_id, feeder_id, sim_step, loop_code,
+                    source_module, target_module, payload_json, created_at_utc
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    directive.directive_id,
+                    directive.feeder_id,
+                    int(directive.step),
+                    str(directive.loop_code),
+                    str(directive.source_module),
+                    str(directive.target_module),
+                    directive.model_dump_json(),
+                    utc_now().isoformat(),
+                ),
+            )
+            return cursor.rowcount > 0
+
+    def list_cross_module_directives(
+        self,
+        *,
+        loop_code: str | None = None,
+        source_module: str | None = None,
+        limit: int = 10_000,
+    ) -> list[CrossModuleDirective]:
+        """Return persisted directives ordered by step, then insertion order."""
+        self._require_open()
+        clauses: list[str] = []
+        params: list[object] = []
+        if loop_code is not None:
+            clauses.append("loop_code = ?")
+            params.append(loop_code)
+        if source_module is not None:
+            clauses.append("source_module = ?")
+            params.append(source_module)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(int(limit))
+        rows = self._conn.execute(
+            f"SELECT payload_json FROM cross_module_directives{where} "
+            "ORDER BY sim_step ASC, rowid ASC LIMIT ?",
+            params,
+        ).fetchall()
+        return [
+            CrossModuleDirective.model_validate_json(str(row["payload_json"]))
+            for row in rows
+        ]
 
     # -------------------------- FLISR incident lifecycle -------------------- #
     @staticmethod

@@ -21,6 +21,7 @@ present); ``recommended_headroom_kva`` is the remaining kVA before that limit.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -547,9 +548,19 @@ class TransformerIntelligenceMonitor:
         self,
         frame: TelemetryFrame,
         state_estimate: StateEstimateResult | None = None,
+        *,
+        untrusted_sensor_assets: Sequence[str] = (),
     ) -> list[TransformerRiskEvent]:
-        """Score every transformer reading in ``frame`` and emit risk events."""
+        """Score every transformer reading in ``frame`` and emit risk events.
+
+        ``untrusted_sensor_assets`` is the Module 4 -> Module 1 sensor-trust
+        signal: transformer assets whose substation/transformer voltage or
+        current measurement is flagged as bad data are annotated and any
+        HIGH/CRITICAL thermal risk is capped at ELEVATED for manual sensor
+        verification instead of triggering emergency load rejection.
+        """
         del state_estimate
+        untrusted = {str(asset).strip().lower() for asset in untrusted_sensor_assets}
         dt_s = frame.dt_seconds
         dt_min = dt_s / 60.0
         dt_hours = dt_s / 3600.0
@@ -708,6 +719,17 @@ class TransformerIntelligenceMonitor:
                 f"{cumulative_lol_pct:.5f}%; unbalance {reading.phase_unbalance_pct:.1f}% "
                 f"(I2/I1 {reading.neg_seq_ratio:.2f})"
             )
+            sensor_trust_guarded = asset_id.strip().lower() in untrusted
+            sensor_trust_note = ""
+            if sensor_trust_guarded:
+                if risk_level in (RiskLevel.HIGH, RiskLevel.CRITICAL):
+                    risk_level = RiskLevel.ELEVATED
+                sensor_trust_note = (
+                    "M4 sensor-trust guard: substation/transformer sensor flagged "
+                    "bad data; thermal decision annotated and risk capped at "
+                    "ELEVATED pending sensor verification"
+                )
+                rationale = f"{rationale}; {sensor_trust_note}"
 
             event = TransformerRiskEvent(
                 timestamp_utc=frame.timestamp_utc,
@@ -737,6 +759,8 @@ class TransformerIntelligenceMonitor:
                 estimated_minutes_to_120c=forecast.estimated_minutes_to_120c,
                 estimated_minutes_to_140c=forecast.estimated_minutes_to_140c,
                 diagnostic_rationale=rationale,
+                sensor_trust_guarded=sensor_trust_guarded,
+                sensor_trust_note=sensor_trust_note,
             )
             events.append(event)
             self._latest_events[asset_id] = event
@@ -746,9 +770,19 @@ class TransformerIntelligenceMonitor:
 
         return events
 
-    def evaluate_mapping(self, frame: TelemetryFrame) -> dict[str, TransformerRiskEvent]:
+    def evaluate_mapping(
+        self,
+        frame: TelemetryFrame,
+        *,
+        untrusted_sensor_assets: Sequence[str] = (),
+    ) -> dict[str, TransformerRiskEvent]:
         """Convenience helper returning ``{asset_id: event}``."""
-        return {event.asset_id: event for event in self.evaluate(frame)}
+        return {
+            event.asset_id: event
+            for event in self.evaluate(
+                frame, untrusted_sensor_assets=untrusted_sensor_assets
+            )
+        }
 
     def get_fleet_summary(self) -> TransformerFleetSummary:
         """Rank all monitored transformers by ascending health index (worst first)."""

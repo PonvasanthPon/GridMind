@@ -90,6 +90,8 @@ class TransformerRiskEvent(GridMindModel):
     estimated_minutes_to_120c: float | None = Field(default=None, ge=0.0)
     estimated_minutes_to_140c: float | None = Field(default=None, ge=0.0)
     diagnostic_rationale: str = ""
+    sensor_trust_guarded: bool = False
+    sensor_trust_note: str = ""
 
 
 class TransformerFleetSummary(GridMindModel):
@@ -353,6 +355,7 @@ class SuspiciousAccountRecord(GridMindModel):
     priority_score: float = Field(default=0.0, ge=0.0, le=100.0)
     class_probabilities: dict[str, float] = Field(default_factory=dict)
     dt_zone_id: str = ""
+    bad_data_guard_applied: bool = False
     auto_disconnect: Literal[False] = False
 
 
@@ -383,6 +386,8 @@ class NtlAuditEvent(GridMindModel):
     commercial_billing_gap_kwh: float = Field(default=0.0, ge=0.0)
     attributed_meter_drift_kwh: float = Field(default=0.0, ge=0.0)
     attributed_suspected_ntl_kwh: float = Field(default=0.0, ge=0.0)
+    bad_data_guarded_meters: list[str] = Field(default_factory=list)
+    der_accounting_sync_applied: bool = False
 
     @model_validator(mode="after")
     def _check_window(self) -> "NtlAuditEvent":

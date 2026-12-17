@@ -31,6 +31,7 @@ from pathlib import Path
 from gridmind.edge_runtime import OnnxPluginHost
 from gridmind.modules.energy_loss.accounting import (
     AccountAccountingResolution,
+    DerAccountingRollup,
     build_energy_accounting,
 )
 from gridmind.modules.energy_loss.config import (
@@ -58,6 +59,7 @@ from gridmind.modules.energy_loss.root_cause_classifier import (
 )
 from gridmind.schemas import (
     NTL_ROOT_CAUSE_FEATURE_NAMES,
+    DerAccountingSync,
     DtZoneEnergyBalance,
     EnergyAccountingWaterfall,
     LossClassification,
@@ -123,6 +125,8 @@ class NtlStepDiagnostics:
     attributed_suspected_ntl_kwh: float = 0.0
     commercial_billing_gap_kwh: float = 0.0
     root_cause_classifier_latency_ms: float = 0.0
+    bad_data_guarded_accounts: int = 0
+    der_accounting_sync_applied: bool = False
 
 
 class NtlCoordinator:
@@ -152,6 +156,12 @@ class NtlCoordinator:
         )
         self._source_bus = source_bus
         self._buffer: deque[TelemetryFrame] = deque(maxlen=config.window_steps)
+        self._buffer_bad_data_buses: deque[frozenset[str]] = deque(
+            maxlen=config.window_steps
+        )
+        self._buffer_der_syncs: deque[DerAccountingSync | None] = deque(
+            maxlen=config.window_steps
+        )
         self._since_emit = 0
         self._last_balance: EnergyBalanceSummary | None = None
         self._last_features: AccountFeatureSet | None = None
@@ -273,9 +283,26 @@ class NtlCoordinator:
         return LossClassification.NORMAL
 
     # --------------------------------- audit ------------------------------- #
-    def audit(self, frames: Sequence[TelemetryFrame]) -> NtlAuditEvent:
-        """Reconcile one window and emit the ranked ``NtlAuditEvent``."""
+    def audit(
+        self,
+        frames: Sequence[TelemetryFrame],
+        *,
+        bad_data_buses: Sequence[str] = (),
+        der_syncs: Sequence[DerAccountingSync] = (),
+    ) -> NtlAuditEvent:
+        """Reconcile one window and emit the ranked ``NtlAuditEvent``.
+
+        Optional cross-module signals let M4 flag bad-data buses (preventing
+        corrupted SCADA/AMI voltage bias from escalating as suspected theft)
+        and M3 share exact DER generation/BESS/flexible-load accounting totals.
+        """
         balance = self._reconciler.reconcile(frames)
+        bad_data_tokens = {
+            str(token).strip().lower()
+            for token in bad_data_buses
+            if str(token).strip()
+        }
+        der_sync_list = [item for item in der_syncs if item is not None]
         feature_set = extract_account_features(
             frames,
             self._config.feature_extraction,
@@ -310,6 +337,7 @@ class NtlCoordinator:
             LossClassification.COMMERCIAL_BILLING_DISCREPANCY: 0,
         }
         root_cause_counts = {item: 0 for item in NtlRootCauseClass}
+        guarded_meters: list[str] = []
         self._last_scores = {}
 
         for row, meter_id in enumerate(feature_set.meter_ids):
@@ -343,10 +371,22 @@ class NtlCoordinator:
                 classifier_probabilities=probabilities,
                 classifier_config=root_rules,
             )
-            root_cause_counts[root_cause] += 1
             classification = self._legacy_classification_for_root_cause(
                 root_cause, legacy
             )
+            meter_bus = str(feature_set.bus_ids.get(meter_id, "")).strip().lower()
+            bad_data_guard = (
+                meter_id.strip().lower() in bad_data_tokens
+                or (bool(meter_bus) and meter_bus in bad_data_tokens)
+            ) and (
+                root_cause is not NtlRootCauseClass.NORMAL
+                or classification is LossClassification.SUSPECTED_NTL
+            )
+            if bad_data_guard:
+                root_cause = NtlRootCauseClass.NORMAL
+                classification = LossClassification.TECHNICAL_LOSS_VARIANCE
+                guarded_meters.append(meter_id)
+            root_cause_counts[root_cause] += 1
             if classification is LossClassification.NORMAL:
                 continue
             counts[classification] += 1
@@ -371,6 +411,12 @@ class NtlCoordinator:
             team, action = ROOT_CAUSE_ACTIONS[root_cause]
             if classification is LossClassification.TECHNICAL_LOSS_VARIANCE:
                 action = _LEGACY_AUDIT_ACTIONS[classification]
+                if bad_data_guard:
+                    action = (
+                        f"{action} (M4 bad-data guard: flagged SCADA/AMI bus "
+                        f"'{meter_bus or meter_id}' excluded from theft escalation; "
+                        "auto_disconnect=False)"
+                    )
             revenue_at_risk = (
                 attributed_kwh * tariff
                 if root_cause is NtlRootCauseClass.SUSPECTED_NTL_THEFT
@@ -390,6 +436,7 @@ class NtlCoordinator:
                 priority_score=0.0,
                 class_probabilities=probabilities,
                 dt_zone_id=zone_id,
+                bad_data_guard_applied=bad_data_guard,
                 auto_disconnect=False,
             )
             records.append(record)
@@ -399,6 +446,7 @@ class NtlCoordinator:
                     root_cause_class=root_cause,
                     attributed_kwh=attributed_kwh,
                     commercial_gap_kwh=commercial_gap,
+                    bad_data_guard_applied=bad_data_guard,
                 )
             )
             if root_cause is NtlRootCauseClass.NORMAL:
@@ -423,6 +471,19 @@ class NtlCoordinator:
                 )
             )
 
+        der_rollup = DerAccountingRollup(
+            pv_generation_kwh=balance.pv_generation_kwh,
+            wind_generation_kwh=balance.wind_generation_kwh,
+            bess_charge_kwh=balance.bess_charge_kwh,
+            bess_discharge_kwh=balance.bess_discharge_kwh,
+            bess_net_discharge_kwh=balance.bess_net_discharge_kwh,
+            flexible_load_shifted_kwh=sum(
+                abs(float(sync.flexible_load_shifted_kwh))
+                for sync in der_sync_list
+            ),
+            der_export_kwh=balance.substation_export_kwh,
+            sync_applied=bool(der_sync_list),
+        )
         waterfall, dt_zones = build_energy_accounting(
             feeder_id=frames[0].feeder_id,
             balance=balance,
@@ -433,6 +494,7 @@ class NtlCoordinator:
             resolutions=resolutions,
             collection_efficiency_pct=collection,
             tariff_usd_per_kwh=tariff,
+            der=der_rollup,
         )
 
         # Compute bounded 0-100 investigation priority scores.
@@ -538,6 +600,8 @@ class NtlCoordinator:
             commercial_billing_gap_kwh=waterfall.commercial_billing_gap_kwh,
             attributed_meter_drift_kwh=waterfall.attributed_meter_drift_kwh,
             attributed_suspected_ntl_kwh=waterfall.attributed_suspected_ntl_kwh,
+            bad_data_guarded_meters=sorted(set(guarded_meters)),
+            der_accounting_sync_applied=bool(der_sync_list),
         )
 
         self._last_balance = balance
@@ -562,12 +626,28 @@ class NtlCoordinator:
             attributed_suspected_ntl_kwh=waterfall.attributed_suspected_ntl_kwh,
             commercial_billing_gap_kwh=waterfall.commercial_billing_gap_kwh,
             root_cause_classifier_latency_ms=float(classifier_latency_ms),
+            bad_data_guarded_accounts=len(guarded_meters),
+            der_accounting_sync_applied=bool(der_sync_list),
         )
         return event
 
-    def ingest(self, frame: TelemetryFrame) -> NtlAuditEvent | None:
+    def ingest(
+        self,
+        frame: TelemetryFrame,
+        *,
+        bad_data_buses: Sequence[str] = (),
+        der_sync: DerAccountingSync | None = None,
+    ) -> NtlAuditEvent | None:
         """Streaming API: buffer frames and emit a tumbling-window audit."""
         self._buffer.append(frame)
+        self._buffer_bad_data_buses.append(
+            frozenset(
+                str(token).strip().lower()
+                for token in bad_data_buses
+                if str(token).strip()
+            )
+        )
+        self._buffer_der_syncs.append(der_sync)
         self._since_emit += 1
         if (
             self._since_emit < self._config.window_steps
@@ -575,5 +655,13 @@ class NtlCoordinator:
         ):
             return None
         self._since_emit = 0
-        return self.audit(list(self._buffer))
+        bad_union = sorted(
+            {token for entry in self._buffer_bad_data_buses for token in entry}
+        )
+        sync_list = [entry for entry in self._buffer_der_syncs if entry is not None]
+        return self.audit(
+            list(self._buffer),
+            bad_data_buses=bad_union,
+            der_syncs=sync_list,
+        )
 

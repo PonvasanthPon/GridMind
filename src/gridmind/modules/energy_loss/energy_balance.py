@@ -40,6 +40,13 @@ class EnergyBalanceSummary:
     ntl_ratio_pct: float
     feeder_alert_triggered: bool
     technical_loss_source: str
+    pv_generation_kwh: float = 0.0
+    wind_generation_kwh: float = 0.0
+    bess_charge_kwh: float = 0.0
+    bess_discharge_kwh: float = 0.0
+    bess_net_discharge_kwh: float = 0.0
+    substation_import_kwh: float = 0.0
+    substation_export_kwh: float = 0.0
 
 
 class EnergyBalanceReconciler:
@@ -64,12 +71,20 @@ class EnergyBalanceReconciler:
         energy_metered = 0.0
         e_tech_present = 0.0
         supply_without_losses = 0.0
+        pv_generation = 0.0
+        wind_generation = 0.0
+        bess_charge = 0.0
+        bess_discharge = 0.0
+        bess_net_discharge = 0.0
+        substation_import = 0.0
+        substation_export = 0.0
 
         for frame in frames:
             dt_h = frame.dt_seconds / 3600.0
             if dt_h <= 0.0:
                 raise ValueError(f"frame '{frame.frame_id}' has non-positive dt_seconds")
             pv_kw = float(sum(frame.pv_outputs_kw.values()))
+            wind_kw = float(sum(frame.wind_outputs_kw.values()))
             bess_kw = float(sum(frame.bess_power_kw.values()))
             p_supply_kw = frame.substation_p_kw + pv_kw + bess_kw
             energy_supplied += p_supply_kw * dt_h
@@ -78,6 +93,13 @@ class EnergyBalanceReconciler:
                 for meter in frame.smart_meters.values()
                 if meter.observed
             )
+            pv_generation += pv_kw * dt_h
+            wind_generation += wind_kw * dt_h
+            bess_charge += max(0.0, -bess_kw) * dt_h
+            bess_discharge += max(0.0, bess_kw) * dt_h
+            bess_net_discharge += bess_kw * dt_h
+            substation_import += max(0.0, frame.substation_p_kw) * dt_h
+            substation_export += max(0.0, -frame.substation_p_kw) * dt_h
             if frame.technical_losses_kw > 0.0:
                 e_tech_present += frame.technical_losses_kw * dt_h
             else:
@@ -109,4 +131,11 @@ class EnergyBalanceReconciler:
             ntl_ratio_pct=float(ntl_ratio_pct),
             feeder_alert_triggered=bool(alert),
             technical_loss_source=source,
+            pv_generation_kwh=float(pv_generation),
+            wind_generation_kwh=float(wind_generation),
+            bess_charge_kwh=float(bess_charge),
+            bess_discharge_kwh=float(bess_discharge),
+            bess_net_discharge_kwh=float(bess_net_discharge),
+            substation_import_kwh=float(substation_import),
+            substation_export_kwh=float(substation_export),
         )

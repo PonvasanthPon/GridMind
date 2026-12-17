@@ -58,11 +58,14 @@ from gridmind.modules.renewable_ems.optimizer import (
 )
 from gridmind.schemas import (
     DispatchPlanEvent,
+    FaultHoldDirective,
     RiskLevel,
     StateEstimateResult,
     TelemetryFrame,
+    ThermalReliefDirective,
     TransformerRiskEvent,
     TransformerSensorReading,
+    VoltageGuardDirective,
 )
 from gridmind.simulation.opendss_engine import (
     FeederConfig,
@@ -195,6 +198,12 @@ class EmsStepDiagnostics:
     solver_used_binary_fallback: bool = False
     forecast_plugin_id: str = "microgrid_renewable_forecast"
     microgrid_forecast_latency_ms: float = 0.0
+    thermal_relief_active: bool = False
+    thermal_relief_suppressed_charge_kw: float = 0.0
+    voltage_guard_active: bool = False
+    fault_hold_active: bool = False
+    fault_hold_suppressed_charge_kw: float = 0.0
+    fault_hold_held_flexible_kw: float = 0.0
 
 
 class RenewableEmsCoordinator:
@@ -522,6 +531,83 @@ class RenewableEmsCoordinator:
             return solution
         return replace(solution, charge_kw=charge, bess_setpoints_kw=setpoints)
 
+    def _apply_thermal_relief_guard(
+        self, solution: EmsOptimizationSolution
+    ) -> tuple[EmsOptimizationSolution, float]:
+        """Suppress step-0 BESS charging while M1 reports thermal stress."""
+        charge = dict(solution.charge_kw)
+        setpoints = dict(solution.bess_setpoints_kw)
+        suppressed = 0.0
+        changed = False
+        for name, values in charge.items():
+            if not values:
+                continue
+            charging_kw = max(0.0, float(values[0]))
+            if charging_kw <= 0.0:
+                continue
+            suppressed += charging_kw
+            charge[name] = (0.0, *values[1:])
+            discharge0 = float(solution.discharge_kw.get(name, (0.0,))[0])
+            if setpoints.get(name):
+                setpoints[name] = (discharge0, *setpoints[name][1:])
+            changed = True
+        if not changed:
+            return solution, 0.0
+        return (
+            replace(solution, charge_kw=charge, bess_setpoints_kw=setpoints),
+            float(suppressed),
+        )
+
+    def _apply_fault_hold(
+        self, solution: EmsOptimizationSolution
+    ) -> tuple[EmsOptimizationSolution, float, float]:
+        """Hold step-0 BESS and flexible-load ramp-up during an active fault."""
+        suppressed_charge = sum(
+            max(0.0, float(values[0]))
+            for values in solution.charge_kw.values()
+            if values
+        )
+        charge = {
+            name: (0.0, *values[1:]) for name, values in solution.charge_kw.items()
+        }
+        discharge = {
+            name: (0.0, *values[1:])
+            for name, values in solution.discharge_kw.items()
+        }
+        setpoints = {
+            name: (0.0, *values[1:])
+            for name, values in solution.bess_setpoints_kw.items()
+        }
+        scheduled = dict(solution.flexible_load_scheduled_kw)
+        shifted = dict(solution.flexible_load_shifted_kw)
+        held_flexible = 0.0
+        baselines = solution.flexible_load_baseline_kw
+        for load_id, values in scheduled.items():
+            shifted_values = shifted.get(load_id, ())
+            if shifted_values:
+                held_flexible += abs(float(shifted_values[0]))
+            baseline_values = baselines.get(load_id, ())
+            baseline0 = float(baseline_values[0]) if baseline_values else float(values[0])
+            scheduled[load_id] = (baseline0, *values[1:])
+            if shifted_values:
+                shifted[load_id] = (0.0, *shifted_values[1:])
+        shed = list(solution.flexible_load_shed_kw)
+        if shed:
+            shed[0] = 0.0
+        return (
+            replace(
+                solution,
+                charge_kw=charge,
+                discharge_kw=discharge,
+                bess_setpoints_kw=setpoints,
+                flexible_load_shed_kw=tuple(shed),
+                flexible_load_scheduled_kw=scheduled,
+                flexible_load_shifted_kw=shifted,
+            ),
+            float(suppressed_charge),
+            float(held_flexible),
+        )
+
     def _charge_headroom_kw(self, frame: TelemetryFrame) -> float:
         dt_h = self._config.step_hours
         soc_max = self._config.bess.soc_max_pct
@@ -628,8 +714,19 @@ class RenewableEmsCoordinator:
         frame: TelemetryFrame,
         state_estimate: StateEstimateResult,
         transformer_risks: Sequence[TransformerRiskEvent],
+        *,
+        thermal_relief: ThermalReliefDirective | None = None,
+        voltage_guard: VoltageGuardDirective | None = None,
+        fault_hold: FaultHoldDirective | None = None,
     ) -> DispatchPlanEvent:
-        """Produce the optimal ``DispatchPlanEvent`` for one telemetry step."""
+        """Produce the optimal ``DispatchPlanEvent`` for one telemetry step.
+
+        Optional cross-module directives from :class:`DecisionFusionEngine`
+        steer the rolling-horizon MILP: M1 thermal relief penalises near-term
+        import/charging, M4 voltage guard tightens the high-voltage regime from
+        WLS limits/reverse flow, and M2 fault hold suppresses non-essential
+        step-0 BESS charging and flexible-load ramp-up during active faults.
+        """
         dt = self._config.step_hours
         h = self._config.horizon_steps
         legacy_forecast: ForecastHorizonResult = self._forecaster.forecast(frame)
@@ -649,8 +746,16 @@ class RenewableEmsCoordinator:
             predicted_load_kw = legacy_forecast.predicted_load_kw
         thermal_limit = self._thermal_limit(frame, transformer_risks)
         voltage_max, voltage_min = self._voltage_extremes(state_estimate)
+        voltage_guard_active = bool(voltage_guard and voltage_guard.guard_active)
+        if voltage_guard_active and voltage_guard is not None:
+            voltage_max = max(float(voltage_max or 0.0), float(voltage_guard.v_max_pu))
+            voltage_min = min(
+                float(voltage_min) if voltage_min is not None else 2.0,
+                float(voltage_guard.v_min_pu),
+            )
         units = self._bess_specs(frame)
         baselines = self._flexible_load_baselines()
+        fault_hold_active = bool(fault_hold and fault_hold.active)
 
         optimization_input = EmsOptimizationInput(
             timestamp_utc=frame.timestamp_utc,
@@ -667,10 +772,31 @@ class RenewableEmsCoordinator:
             offline_autonomy=not self._cloud_connected,
             offline_soc_reserve_pct=self._offline_reserve_override_pct,
             peak_event_active=self._tariff_override_mode == "PEAK_EVENT",
+            thermal_relief_urgency=(
+                thermal_relief.urgency if thermal_relief is not None else None
+            ),
+            voltage_guard_active=voltage_guard_active,
+            reverse_flow_kw=(
+                float(voltage_guard.reverse_flow_kw)
+                if voltage_guard is not None
+                else 0.0
+            ),
+            fault_hold_active=fault_hold_active,
         )
         solution = self._guard_step0_soc(
             frame, self._optimizer.solve(optimization_input)
         )
+        suppressed_charge_kw = 0.0
+        held_flexible_kw = 0.0
+        thermal_suppressed_charge_kw = 0.0
+        if thermal_relief is not None:
+            solution, thermal_suppressed_charge_kw = (
+                self._apply_thermal_relief_guard(solution)
+            )
+        if fault_hold_active:
+            solution, suppressed_charge_kw, held_flexible_kw = (
+                self._apply_fault_hold(solution)
+            )
         self._last_solution = solution
         self._last_frame = frame
         self._last_schedule = self._build_schedule(frame, solution, units)
@@ -903,6 +1029,12 @@ class RenewableEmsCoordinator:
             solver_used_binary_fallback=bool(solution.solver_used_binary_fallback),
             forecast_plugin_id="microgrid_renewable_forecast",
             microgrid_forecast_latency_ms=float(microgrid_forecast.inference_latency_ms),
+            thermal_relief_active=thermal_relief is not None,
+            thermal_relief_suppressed_charge_kw=float(thermal_suppressed_charge_kw),
+            voltage_guard_active=voltage_guard_active,
+            fault_hold_active=fault_hold_active,
+            fault_hold_suppressed_charge_kw=float(suppressed_charge_kw),
+            fault_hold_held_flexible_kw=float(held_flexible_kw),
         )
 
         plan = DispatchPlanEvent(

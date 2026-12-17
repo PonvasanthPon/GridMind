@@ -48,6 +48,21 @@ class AccountAccountingResolution:
     root_cause_class: NtlRootCauseClass
     attributed_kwh: float
     commercial_gap_kwh: float = 0.0
+    bad_data_guard_applied: bool = False
+
+
+@dataclass(frozen=True)
+class DerAccountingRollup:
+    """M3 DER net-flow rollup merged into the feeder RDSS waterfall."""
+
+    pv_generation_kwh: float = 0.0
+    wind_generation_kwh: float = 0.0
+    bess_charge_kwh: float = 0.0
+    bess_discharge_kwh: float = 0.0
+    bess_net_discharge_kwh: float = 0.0
+    flexible_load_shifted_kwh: float = 0.0
+    der_export_kwh: float = 0.0
+    sync_applied: bool = False
 
 
 def _fallback_zone_for_bus(bus_id: str) -> str:
@@ -309,6 +324,7 @@ def build_energy_accounting(
     resolutions: Sequence[AccountAccountingResolution],
     collection_efficiency_pct: float,
     tariff_usd_per_kwh: float,
+    der: DerAccountingRollup | None = None,
 ) -> tuple[EnergyAccountingWaterfall, tuple[DtZoneEnergyBalance, ...]]:
     """Build the feeder waterfall and reconciled DT/lateral-zone balances."""
     water = max(_EPS, float(balance.energy_supplied_kwh))
@@ -337,6 +353,7 @@ def build_energy_accounting(
     billed_total = max(0.0, metered_total - commercial_gap_total)
     residual_total = max(0.0, float(balance.unexplained_residual_kwh))
     technical_total = max(0.0, float(balance.technical_loss_kwh))
+    der_rollup = der if der is not None else DerAccountingRollup()
 
     waterfall = EnergyAccountingWaterfall(
         feeder_id=feeder_id,
@@ -360,6 +377,14 @@ def build_energy_accounting(
         suspected_ntl_pct=0.0,
         estimated_revenue_at_risk_usd=0.0,
         tariff_usd_per_kwh=tariff_usd_per_kwh,
+        der_pv_generation_kwh=max(0.0, float(der_rollup.pv_generation_kwh)),
+        der_wind_generation_kwh=max(0.0, float(der_rollup.wind_generation_kwh)),
+        bess_charge_kwh=max(0.0, float(der_rollup.bess_charge_kwh)),
+        bess_discharge_kwh=max(0.0, float(der_rollup.bess_discharge_kwh)),
+        bess_net_discharge_kwh=float(der_rollup.bess_net_discharge_kwh),
+        flexible_load_shifted_kwh=max(0.0, float(der_rollup.flexible_load_shifted_kwh)),
+        der_export_kwh=max(0.0, float(der_rollup.der_export_kwh)),
+        der_accounting_sync_applied=bool(der_rollup.sync_applied),
     )
     waterfall = recompute_accounting_kpis(
         waterfall,

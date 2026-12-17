@@ -68,6 +68,8 @@ from gridmind.modules.transformer_intel import (
     load_transformer_intel_config,
 )
 from gridmind.schemas import (
+    CrossModuleDirective,
+    DerAccountingSync,
     DispatchPlanEvent,
     FlisrIncidentRecord,
     FlisrIncidentStatus,
@@ -78,9 +80,11 @@ from gridmind.schemas import (
     MicrogridAdvisory,
     MicrogridAdvisorySyncStatus,
     NtlAuditEvent,
+    NtlInspectionStatus,
     StateEstimateResult,
     TelemetryFrame,
     TransformerRiskEvent,
+    UnifiedPlatformHealthSnapshot,
 )
 from gridmind.simulation import load_c5791_config
 from gridmind.simulation.scenario_runner import ScenarioRunner
@@ -102,6 +106,8 @@ class EdgeStepOutput(GridMindModel):
     microgrid_advisories_duplicate: int = Field(default=0, ge=0)
     grid_audit: GridConstraintAudit | None = None
     grid_anomaly: GridAnomalyClassification | None = None
+    cross_module_directives: tuple[CrossModuleDirective, ...] = ()
+    unified_health: UnifiedPlatformHealthSnapshot | None = None
 
 
 class GridMindEdgePipeline:
@@ -146,10 +152,44 @@ class GridMindEdgePipeline:
         self._resilience = resilience
         self._ntl_window_steps = max(2, ntl_window_steps)
         self._ntl_frames: deque[TelemetryFrame] = deque(maxlen=self._ntl_window_steps)
+        self._ntl_bad_data_buses: deque[tuple[str, ...]] = deque(
+            maxlen=self._ntl_window_steps
+        )
+        self._ntl_der_syncs: deque[DerAccountingSync] = deque(
+            maxlen=self._ntl_window_steps
+        )
+        self._transformer_bus_map: dict[str, tuple[str, ...]] = (
+            self._build_transformer_bus_map(runner)
+        )
         self._active_flisr_incidents: set[tuple[str, str]] = set()
+        self._flisr_incident_ids: set[str] = set()
+        self._active_feedback_loops: set[str] = set()
+        self._total_cross_module_directives = 0
+        self._latest_cross_module_directives: tuple[CrossModuleDirective, ...] = ()
+        self._latest_unified_health: UnifiedPlatformHealthSnapshot | None = None
         self._latest_grid_audit: GridConstraintAudit | None = None
         self._latest_grid_anomaly: GridAnomalyClassification | None = None
         self._closed = False
+
+    @staticmethod
+    def _build_transformer_bus_map(
+        runner: ScenarioRunner,
+    ) -> dict[str, tuple[str, ...]]:
+        """Map transformer asset ids to their OpenDSS terminal buses."""
+        mapping: dict[str, list[str]] = {}
+        for edge in runner.engine.get_topology_edges():
+            if edge.element_type != "transformer":
+                continue
+            asset_id = edge.element_name.split(".")[-1].strip().lower()
+            buses = mapping.setdefault(asset_id, [])
+            for bus in (edge.bus1, edge.bus2):
+                cleaned = str(bus).strip().lower()
+                if cleaned and cleaned not in buses:
+                    buses.append(cleaned)
+        return {
+            asset_id: tuple(sorted(buses))
+            for asset_id, buses in sorted(mapping.items())
+        }
 
     @classmethod
     def from_scenario_runner(
@@ -307,6 +347,26 @@ class GridMindEdgePipeline:
         return self._latest_grid_anomaly
 
     @property
+    def latest_unified_health(self) -> UnifiedPlatformHealthSnapshot | None:
+        return self._latest_unified_health
+
+    @property
+    def latest_cross_module_directives(self) -> tuple[CrossModuleDirective, ...]:
+        return self._latest_cross_module_directives
+
+    @property
+    def active_feedback_loops(self) -> tuple[str, ...]:
+        return tuple(sorted(self._active_feedback_loops))
+
+    @property
+    def total_cross_module_directives(self) -> int:
+        return self._total_cross_module_directives
+
+    @property
+    def transformer_bus_map(self) -> dict[str, tuple[str, ...]]:
+        return dict(self._transformer_bus_map)
+
+    @property
     def decision_engine(self) -> DecisionFusionEngine:
         return self._fusion_engine
 
@@ -423,8 +483,19 @@ class GridMindEdgePipeline:
         )
         self._latest_grid_audit = grid_audit
         self._latest_grid_anomaly = grid_anomaly
+        cross_context = self._fusion_engine.analyze_m4_feedback(
+            frame,
+            state_estimate=state_estimate,
+            grid_audit=grid_audit,
+            grid_anomaly=grid_anomaly,
+            transformer_bus_map=self._transformer_bus_map,
+        )
         transformer_risks = tuple(
-            self._transformer_monitor.evaluate(frame, state_estimate)
+            self._transformer_monitor.evaluate(
+                frame,
+                state_estimate,
+                untrusted_sensor_assets=cross_context.m1_sensor_trust_assets,
+            )
         )
         flisr_plan = self._flisr_coordinator.process(frame, state_estimate)
         if flisr_plan.fault_detected:
@@ -448,14 +519,38 @@ class GridMindEdgePipeline:
                         switching_authorized=False,
                     )
                 )
+                self._flisr_incident_ids.add(incident_id)
                 self._active_flisr_incidents.add(incident_key)
         else:
             self._active_flisr_incidents.clear()
+        cross_context = self._fusion_engine.plan_cross_module_steering(
+            cross_context,
+            frame=frame,
+            state_estimate=state_estimate,
+            transformer_risks=transformer_risks,
+            flisr_plan=flisr_plan,
+            grid_audit=grid_audit,
+            grid_anomaly=grid_anomaly,
+            meter_bus_by_id={
+                meter_id: reading.bus_id
+                for meter_id, reading in frame.smart_meters.items()
+            },
+        )
         offline_now = self._resilience.mode is ConnectivityMode.OFFLINE
         self._ems_coordinator.set_connectivity(cloud_connected=not offline_now)
         dispatch_plan = self._ems_coordinator.process(
-            frame, state_estimate, transformer_risks
+            frame,
+            state_estimate,
+            transformer_risks,
+            thermal_relief=cross_context.thermal_relief,
+            voltage_guard=cross_context.voltage_guard,
+            fault_hold=cross_context.fault_hold,
         )
+        ems_diagnostics = self._ems_coordinator.last_diagnostics
+        der_sync = self._fusion_engine.build_der_accounting_sync(
+            frame, dispatch_plan, ems_diagnostics
+        )
+        cross_context = cross_context.model_copy(update={"der_sync": der_sync})
         microgrid_snapshot = self._ems_coordinator.status_snapshot()
         advisories_queued = 0
         advisories_duplicate = 0
@@ -465,9 +560,25 @@ class GridMindEdgePipeline:
             )
 
         self._ntl_frames.append(frame)
-        ntl_audit = self._ntl_coordinator.ingest(frame)
+        self._ntl_bad_data_buses.append(cross_context.bad_data_buses)
+        self._ntl_der_syncs.append(der_sync)
+        ntl_audit = self._ntl_coordinator.ingest(
+            frame,
+            bad_data_buses=cross_context.bad_data_buses,
+            der_sync=der_sync,
+        )
         if run_ntl_audit and ntl_audit is None and len(self._ntl_frames) >= 2:
-            ntl_audit = self._ntl_coordinator.audit(list(self._ntl_frames))
+            ntl_audit = self._ntl_coordinator.audit(
+                list(self._ntl_frames),
+                bad_data_buses=sorted(
+                    {
+                        bus
+                        for entry in self._ntl_bad_data_buses
+                        for bus in entry
+                    }
+                ),
+                der_syncs=list(self._ntl_der_syncs),
+            )
         if ntl_audit is not None:
             for candidate in ntl_audit.investigation_candidates:
                 self._store.save_ntl_inspection_case(
@@ -477,6 +588,32 @@ class GridMindEdgePipeline:
                         created_at_utc=frame.timestamp_utc,
                     )
                 )
+            if ntl_audit.bad_data_guarded_meters:
+                cross_context = cross_context.model_copy(
+                    update={
+                        "m5_bad_data_guarded_meters": tuple(
+                            ntl_audit.bad_data_guarded_meters
+                        )
+                    }
+                )
+
+        directives = self._fusion_engine.build_cross_module_directives(
+            cross_context,
+            frame=frame,
+            transformer_risks=transformer_risks,
+            flisr_plan=flisr_plan,
+            dispatch_plan=dispatch_plan,
+            ems_diagnostics=ems_diagnostics,
+            ntl_audit=ntl_audit,
+            state_estimate=state_estimate,
+            grid_audit=grid_audit,
+            grid_anomaly=grid_anomaly,
+        )
+        for directive in directives:
+            self._store.save_cross_module_directive(directive)
+            self._active_feedback_loops.add(directive.loop_code)
+            self._total_cross_module_directives += 1
+        self._latest_cross_module_directives = directives
 
         decision = self._fusion_engine.evaluate(
             frame=frame,
@@ -487,6 +624,36 @@ class GridMindEdgePipeline:
             ntl_audit=ntl_audit,
         )
         persistence = self._resilience.ingest_step(frame, decision)
+        ntl_cases = self._store.list_ntl_inspection_cases(limit=10_000)
+        open_cases = sum(
+            1
+            for case in ntl_cases
+            if case.status is NtlInspectionStatus.OPEN_FOR_INVESTIGATION
+        )
+        store_stats = self._store.get_store_stats()
+        health = self._fusion_engine.build_platform_health_snapshot(
+            feeder_id=frame.feeder_id,
+            scenario_id=self._runner.config.scenario_id,
+            frame=frame,
+            fleet=self._transformer_monitor.get_fleet_summary(),
+            flisr_plan=flisr_plan,
+            flisr_incidents_total=len(self._flisr_incident_ids),
+            microgrid=microgrid_snapshot,
+            ems_diagnostics=ems_diagnostics,
+            state_estimate=state_estimate,
+            grid_audit=grid_audit,
+            grid_anomaly=grid_anomaly,
+            ntl_accounting=self._ntl_coordinator.last_accounting,
+            ntl_audit=ntl_audit,
+            open_ntl_cases=open_cases,
+            total_ntl_cases=len(ntl_cases),
+            active_feedback_loops=tuple(self._active_feedback_loops),
+            total_directives=self._total_cross_module_directives,
+            registered_onnx_plugins=len(self._host.list_plugins()),
+            offline_wal_pending=store_stats.pending_outbox,
+            cloud_connected=self._resilience.mode is not ConnectivityMode.OFFLINE,
+        )
+        self._latest_unified_health = health
         latency_ms = (time.perf_counter() - started) * 1000.0
         return EdgeStepOutput(
             frame=frame,
@@ -502,6 +669,8 @@ class GridMindEdgePipeline:
             microgrid_advisories_duplicate=advisories_duplicate,
             grid_audit=grid_audit,
             grid_anomaly=grid_anomaly,
+            cross_module_directives=directives,
+            unified_health=health,
         )
 
     # ------------------------------- lifecycle ------------------------------ #
