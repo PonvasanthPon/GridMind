@@ -1,9 +1,11 @@
 """Module 2 - Fault detection, NetworkX zone localisation and FLISR restoration."""
 
 from gridmind.modules.fault_flisr.detector import (
+    CustomerImpactConfig,
     FaultDetectionConfig,
     FaultDetectionResult,
     FaultDetector,
+    FaultLocalizationConfig,
     FlisrConfig,
     LoadPriorityConfig,
     PowerFlowLimitsConfig,
@@ -20,9 +22,11 @@ from gridmind.modules.fault_flisr.locator import (
 from gridmind.modules.fault_flisr.restorer import FlisrCoordinator, FlisrRestorer
 
 __all__ = [
+    "CustomerImpactConfig",
     "FaultDetectionConfig",
     "FaultDetectionResult",
     "FaultDetector",
+    "FaultLocalizationConfig",
     "FaultZoneIsolation",
     "FaultZoneLocator",
     "FeederTopologyGraph",

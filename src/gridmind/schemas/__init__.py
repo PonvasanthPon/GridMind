@@ -26,10 +26,14 @@ from gridmind.schemas.common import (
     validate_utc_timestamp,
 )
 from gridmind.schemas.events import (
+    CustomerImpactSummary,
     DispatchPlanEvent,
+    FaultLocationCandidate,
+    FlisrCandidateEvaluation,
     FlisrPlanEvent,
     LossClassification,
     NtlAuditEvent,
+    ProtectionSafetyReport,
     StateEstimateResult,
     SuspiciousAccountRecord,
     SwitchingStep,
@@ -47,9 +51,12 @@ from gridmind.schemas.telemetry import (
 
 __all__ = [
     "BusVoltageMeasurement",
+    "CustomerImpactSummary",
     "DispatchPlanEvent",
     "EcrioAlertEnvelope",
+    "FaultLocationCandidate",
     "FaultType",
+    "FlisrCandidateEvaluation",
     "FlisrPlanEvent",
     "GlassOverlayStep",
     "GlassOverlaySteps",
@@ -58,6 +65,7 @@ __all__ = [
     "MobileAlertCard",
     "NtlAuditEvent",
     "PhaseVoltages",
+    "ProtectionSafetyReport",
     "RiskLevel",
     "SensorQualityFlag",
     "SeverityLevel",

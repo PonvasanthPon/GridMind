@@ -77,3 +77,15 @@ tie_switches:
     phases: 1
     r_ohm: 0.001
     x_ohm: 0.001
+# Pillar 2 - deterministic customer & critical-load impact census and modeled SAIDI assumptions.
+# Critical buses are verified active IEEE 123 load buses (47, 65, 76 and 94).
+customer_impact:
+  customers_per_10kw: 1.0
+  min_customers_per_active_load_bus: 1
+  commercial_load_threshold_kw: 100.0
+  critical_bus_ids: ["47", "65", "76", "94"]
+  manual_restoration_assumed_min: 90.0
+  flisr_switching_assumed_min: 5.0
+
+fault_localization:
+  top_candidates: 3

@@ -17,7 +17,7 @@ below the sag threshold (or within ``phase_sag_window_pu`` of the minimum):
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from gridmind.schemas import (
     FaultType,
@@ -74,6 +74,43 @@ class LoadPriorityConfig(BaseModel):
         return self.bus_weights.get(bus.lower(), self.default_weight)
 
 
+class CustomerImpactConfig(BaseModel):
+    """Deterministic customer census, critical buses and modeled SAIDI inputs."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    customers_per_10kw: float = Field(default=1.0, gt=0.0)
+    min_customers_per_active_load_bus: int = Field(default=1, ge=1)
+    commercial_load_threshold_kw: float = Field(default=100.0, ge=0.0)
+    critical_bus_ids: list[str] = Field(default_factory=list)
+    manual_restoration_assumed_min: float = Field(default=90.0, ge=0.0)
+    flisr_switching_assumed_min: float = Field(default=5.0, ge=0.0)
+
+    @field_validator("critical_bus_ids")
+    @classmethod
+    def _normalise_critical_buses(cls, value: list[str]) -> list[str]:
+        cleaned = [bus.strip().lower() for bus in value if bus.strip()]
+        if len(cleaned) != len(set(cleaned)):
+            raise ValueError("critical_bus_ids must not contain duplicates")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _check_assumptions(self) -> "CustomerImpactConfig":
+        if self.manual_restoration_assumed_min < self.flisr_switching_assumed_min:
+            raise ValueError(
+                "manual_restoration_assumed_min must be >= flisr_switching_assumed_min"
+            )
+        return self
+
+
+class FaultLocalizationConfig(BaseModel):
+    """Probable faulted line-segment ranking settings."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    top_candidates: int = Field(default=3, ge=1, le=10)
+
+
 class TieSwitchConfig(BaseModel):
     """Declaration of an in-memory normally-open tie line (see flisr.yaml)."""
 
@@ -97,6 +134,10 @@ class FlisrConfig(BaseModel):
     load_priority: LoadPriorityConfig = Field(default_factory=LoadPriorityConfig)
     switch_penalty_kw: float = Field(default=1.0, ge=0.0)
     tie_switches: list[TieSwitchConfig] = Field(default_factory=list)
+    customer_impact: CustomerImpactConfig = Field(default_factory=CustomerImpactConfig)
+    fault_localization: FaultLocalizationConfig = Field(
+        default_factory=FaultLocalizationConfig
+    )
 
 
 def load_flisr_config(config_path: str | Path) -> FlisrConfig:
@@ -128,6 +169,7 @@ class FaultDetectionResult(GridMindModel):
     max_current_ratio: float
     sagged_phases: list[int]
     surged_branches: dict[str, float] = Field(default_factory=dict)
+    onnx_fault_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class FaultDetector:

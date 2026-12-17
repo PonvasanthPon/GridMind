@@ -83,6 +83,76 @@ class TransformerFleetSummary(GridMindModel):
     assets: tuple[TransformerRiskEvent, ...] = ()
 
 
+class FaultLocationCandidate(GridMindModel):
+    """One ranked probable faulted line segment inside an isolated zone."""
+
+    line_name: str
+    from_bus: str
+    to_bus: str
+    zone_id: str
+    confidence: float = Field(ge=0.0, le=1.0)
+    surge_ratio: float = Field(ge=0.0)
+    evidence: str
+
+
+class CustomerImpactSummary(GridMindModel):
+    """Deterministic customer / critical-load census and modeled SAIDI benefit."""
+
+    affected_customers: int = Field(ge=0)
+    restored_customers: int = Field(ge=0)
+    isolated_customers: int = Field(ge=0)
+    critical_loads_affected: int = Field(ge=0)
+    critical_loads_restored: int = Field(ge=0)
+    manual_restoration_assumed_min: float = Field(default=90.0, ge=0.0)
+    flisr_switching_assumed_min: float = Field(default=5.0, ge=0.0)
+    estimated_saidi_minutes_saved: float = Field(default=0.0, ge=0.0)
+
+    @model_validator(mode="after")
+    def _check_census_consistency(self) -> "CustomerImpactSummary":
+        if self.affected_customers != self.restored_customers + self.isolated_customers:
+            raise ValueError(
+                "affected_customers must equal restored_customers + isolated_customers"
+            )
+        if self.critical_loads_restored > self.critical_loads_affected:
+            raise ValueError(
+                "critical_loads_restored must not exceed critical_loads_affected"
+            )
+        if self.manual_restoration_assumed_min < self.flisr_switching_assumed_min:
+            raise ValueError(
+                "manual_restoration_assumed_min must be >= flisr_switching_assumed_min"
+            )
+        return self
+
+
+class FlisrCandidateEvaluation(GridMindModel):
+    """Audit record of one candidate tie-switch restoration evaluation."""
+
+    tie_switch_name: str
+    from_bus: str
+    to_bus: str
+    isolation_passed: bool
+    radiality_passed: bool
+    powerflow_passed: bool
+    min_voltage_pu: float | None = None
+    max_voltage_pu: float | None = None
+    max_loading_pct: float | None = None
+    restored_kw: float = Field(default=0.0, ge=0.0)
+    switching_steps_count: int = Field(default=0, ge=0)
+    selected: bool = False
+    rejection_reason: str | None = None
+
+
+class ProtectionSafetyReport(GridMindModel):
+    """Four-point protection-system safety pre-check for a FLISR plan."""
+
+    fault_zone_fully_isolated: bool
+    open_before_close_ordered: bool
+    radiality_tree_verified: bool
+    opendss_limits_verified: bool
+    all_checks_passed: bool
+    notes: tuple[str, ...] = ()
+
+
 class SwitchingStep(GridMindModel):
     """One operator-approved switching action inside a FLISR plan."""
 
@@ -115,6 +185,11 @@ class FlisrPlanEvent(GridMindModel):
     powerflow_verified: bool = False
     requires_operator_approval: Literal[True] = True
     solve_time_ms: float = Field(ge=0.0)
+    candidate_fault_locations: tuple[FaultLocationCandidate, ...] = ()
+    customer_impact: CustomerImpactSummary | None = None
+    candidate_plans_evaluated: tuple[FlisrCandidateEvaluation, ...] = ()
+    protection_safety: ProtectionSafetyReport | None = None
+    onnx_fault_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class DispatchPlanEvent(GridMindModel):

@@ -1,5 +1,111 @@
 {
   "$defs": {
+    "CustomerImpactSummary": {
+      "additionalProperties": false,
+      "description": "Deterministic customer / critical-load census and modeled SAIDI benefit.",
+      "properties": {
+        "affected_customers": {
+          "minimum": 0,
+          "title": "Affected Customers",
+          "type": "integer"
+        },
+        "critical_loads_affected": {
+          "minimum": 0,
+          "title": "Critical Loads Affected",
+          "type": "integer"
+        },
+        "critical_loads_restored": {
+          "minimum": 0,
+          "title": "Critical Loads Restored",
+          "type": "integer"
+        },
+        "estimated_saidi_minutes_saved": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Estimated Saidi Minutes Saved",
+          "type": "number"
+        },
+        "flisr_switching_assumed_min": {
+          "default": 5.0,
+          "minimum": 0.0,
+          "title": "Flisr Switching Assumed Min",
+          "type": "number"
+        },
+        "isolated_customers": {
+          "minimum": 0,
+          "title": "Isolated Customers",
+          "type": "integer"
+        },
+        "manual_restoration_assumed_min": {
+          "default": 90.0,
+          "minimum": 0.0,
+          "title": "Manual Restoration Assumed Min",
+          "type": "number"
+        },
+        "restored_customers": {
+          "minimum": 0,
+          "title": "Restored Customers",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "affected_customers",
+        "restored_customers",
+        "isolated_customers",
+        "critical_loads_affected",
+        "critical_loads_restored"
+      ],
+      "title": "CustomerImpactSummary",
+      "type": "object"
+    },
+    "FaultLocationCandidate": {
+      "additionalProperties": false,
+      "description": "One ranked probable faulted line segment inside an isolated zone.",
+      "properties": {
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "evidence": {
+          "title": "Evidence",
+          "type": "string"
+        },
+        "from_bus": {
+          "title": "From Bus",
+          "type": "string"
+        },
+        "line_name": {
+          "title": "Line Name",
+          "type": "string"
+        },
+        "surge_ratio": {
+          "minimum": 0.0,
+          "title": "Surge Ratio",
+          "type": "number"
+        },
+        "to_bus": {
+          "title": "To Bus",
+          "type": "string"
+        },
+        "zone_id": {
+          "title": "Zone Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "line_name",
+        "from_bus",
+        "to_bus",
+        "zone_id",
+        "confidence",
+        "surge_ratio",
+        "evidence"
+      ],
+      "title": "FaultLocationCandidate",
+      "type": "object"
+    },
     "FaultType": {
       "description": "Fault classification shared by Module 2 and the simulation layer.",
       "enum": [
@@ -10,6 +116,154 @@
       ],
       "title": "FaultType",
       "type": "string"
+    },
+    "FlisrCandidateEvaluation": {
+      "additionalProperties": false,
+      "description": "Audit record of one candidate tie-switch restoration evaluation.",
+      "properties": {
+        "from_bus": {
+          "title": "From Bus",
+          "type": "string"
+        },
+        "isolation_passed": {
+          "title": "Isolation Passed",
+          "type": "boolean"
+        },
+        "max_loading_pct": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Loading Pct"
+        },
+        "max_voltage_pu": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Voltage Pu"
+        },
+        "min_voltage_pu": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Voltage Pu"
+        },
+        "powerflow_passed": {
+          "title": "Powerflow Passed",
+          "type": "boolean"
+        },
+        "radiality_passed": {
+          "title": "Radiality Passed",
+          "type": "boolean"
+        },
+        "rejection_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rejection Reason"
+        },
+        "restored_kw": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Restored Kw",
+          "type": "number"
+        },
+        "selected": {
+          "default": false,
+          "title": "Selected",
+          "type": "boolean"
+        },
+        "switching_steps_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Switching Steps Count",
+          "type": "integer"
+        },
+        "tie_switch_name": {
+          "title": "Tie Switch Name",
+          "type": "string"
+        },
+        "to_bus": {
+          "title": "To Bus",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tie_switch_name",
+        "from_bus",
+        "to_bus",
+        "isolation_passed",
+        "radiality_passed",
+        "powerflow_passed"
+      ],
+      "title": "FlisrCandidateEvaluation",
+      "type": "object"
+    },
+    "ProtectionSafetyReport": {
+      "additionalProperties": false,
+      "description": "Four-point protection-system safety pre-check for a FLISR plan.",
+      "properties": {
+        "all_checks_passed": {
+          "title": "All Checks Passed",
+          "type": "boolean"
+        },
+        "fault_zone_fully_isolated": {
+          "title": "Fault Zone Fully Isolated",
+          "type": "boolean"
+        },
+        "notes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        },
+        "open_before_close_ordered": {
+          "title": "Open Before Close Ordered",
+          "type": "boolean"
+        },
+        "opendss_limits_verified": {
+          "title": "Opendss Limits Verified",
+          "type": "boolean"
+        },
+        "radiality_tree_verified": {
+          "title": "Radiality Tree Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "fault_zone_fully_isolated",
+        "open_before_close_ordered",
+        "radiality_tree_verified",
+        "opendss_limits_verified",
+        "all_checks_passed"
+      ],
+      "title": "ProtectionSafetyReport",
+      "type": "object"
     },
     "SwitchingStep": {
       "additionalProperties": false,
@@ -57,6 +311,33 @@
       "title": "Affected Buses",
       "type": "array"
     },
+    "candidate_fault_locations": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FaultLocationCandidate"
+      },
+      "title": "Candidate Fault Locations",
+      "type": "array"
+    },
+    "candidate_plans_evaluated": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FlisrCandidateEvaluation"
+      },
+      "title": "Candidate Plans Evaluated",
+      "type": "array"
+    },
+    "customer_impact": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CustomerImpactSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "fault_detected": {
       "title": "Fault Detected",
       "type": "boolean"
@@ -68,10 +349,35 @@
       "title": "Feeder Id",
       "type": "string"
     },
+    "onnx_fault_confidence": {
+      "anyOf": [
+        {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Onnx Fault Confidence"
+    },
     "powerflow_verified": {
       "default": false,
       "title": "Powerflow Verified",
       "type": "boolean"
+    },
+    "protection_safety": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProtectionSafetyReport"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "radiality_verified": {
       "default": false,

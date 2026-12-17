@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 import networkx as nx
 
 from gridmind.modules.fault_flisr.detector import FaultDetectionResult
-from gridmind.schemas import GridMindModel
+from gridmind.schemas import FaultLocationCandidate, GridMindModel
 from gridmind.simulation.opendss_engine import OpenDSSEngine
 
 
@@ -310,6 +310,116 @@ class FaultZoneLocator:
             return None
         downstream_bus = best[2]
         return downstream_bus, self._graph.zone_of(downstream_bus)
+
+    def rank_fault_location_candidates(
+        self,
+        detection: FaultDetectionResult,
+        isolation: FaultZoneIsolation,
+        *,
+        switch_states: Mapping[str, bool],
+        top_k: int = 3,
+    ) -> tuple[FaultLocationCandidate, ...]:
+        """Rank probable faulted line spans inside the isolated zone.
+
+        Evidence combines the measured branch-current surge ratio, adjacency to
+        the deepest surged/sagged bus, and graph distance to that fault bus.
+        Confidences are normalized across the returned top candidates and sum
+        to at most 1.0.
+        """
+        del switch_states
+        zone = self._graph.zone(isolation.faulted_zone_id)
+        zone_buses = set(zone.buses)
+        fault_bus = isolation.fault_bus.lower()
+        subgraph = self._graph.graph.subgraph(zone_buses)
+        distances: dict[str, int] = {}
+        if fault_bus in subgraph:
+            distances[fault_bus] = 0
+            queue: deque[str] = deque([fault_bus])
+            while queue:
+                node = queue.popleft()
+                for neighbor in subgraph.neighbors(node):
+                    key = str(neighbor)
+                    if key not in distances:
+                        distances[key] = distances[node] + 1
+                        queue.append(key)
+        surged = {
+            str(key).lower(): float(value)
+            for key, value in detection.surged_branches.items()
+        }
+        sagged = {str(bus).lower() for bus in detection.candidate_fault_buses}
+        ranked: list[tuple[float, str, str, str, float, int, bool]] = []
+        for bus1, bus2, data in self._graph.graph.edges(data=True):
+            if bool(data["is_switch"]):
+                continue
+            element_name = str(data["element_name"])
+            if not element_name.lower().startswith("line."):
+                continue
+            key1, key2 = str(bus1).lower(), str(bus2).lower()
+            if key1 not in zone_buses or key2 not in zone_buses:
+                continue
+            short_name = element_name.lower().split(".", 1)[-1]
+            surge_ratio = surged.get(short_name, 0.0)
+            dist1 = distances.get(key1, 999)
+            dist2 = distances.get(key2, 999)
+            distance = min(dist1, dist2)
+            incident = fault_bus in (key1, key2)
+            has_sag_evidence = key1 in sagged or key2 in sagged
+            raw_score = (
+                0.55 * surge_ratio
+                + (2.5 if incident else 0.0)
+                + (1.0 if has_sag_evidence else 0.0)
+                + 1.0 / (1.0 + min(distance, 999))
+            )
+            ranked.append((raw_score, element_name, key1, key2, surge_ratio, distance, incident))
+        ranked.sort(key=lambda item: (-item[0], item[1]))
+        top = ranked[: max(1, top_k)]
+        if not top:
+            return ()
+        total_raw = sum(item[0] for item in top)
+        if total_raw <= 0.0:
+            return ()
+        confidences = [item[0] / total_raw for item in top]
+        # Guarantee the normalized confidence sum is <= 1.0 despite float rounding.
+        running = sum(confidences[:-1])
+        if confidences:
+            confidences[-1] = max(0.0, min(confidences[-1], 1.0 - running))
+        candidates: list[FaultLocationCandidate] = []
+        for index, (
+            _score,
+            element_name,
+            bus1,
+            bus2,
+            surge_ratio,
+            distance,
+            incident,
+        ) in enumerate(top):
+            if incident and surge_ratio > 0.0:
+                evidence = (
+                    f"Deepest surged branch endpoint in {isolation.faulted_zone_id} "
+                    f"(surge {surge_ratio:.1f}x)"
+                )
+            elif incident:
+                evidence = (
+                    f"Incident to deepest-sag fault bus {fault_bus} "
+                    f"in {isolation.faulted_zone_id}"
+                )
+            else:
+                evidence = (
+                    f"Graph distance {distance} from fault bus {fault_bus} "
+                    f"in {isolation.faulted_zone_id} (surge {surge_ratio:.1f}x)"
+                )
+            candidates.append(
+                FaultLocationCandidate(
+                    line_name=element_name,
+                    from_bus=bus1,
+                    to_bus=bus2,
+                    zone_id=isolation.faulted_zone_id,
+                    confidence=float(min(1.0, max(0.0, confidences[index]))),
+                    surge_ratio=float(surge_ratio),
+                    evidence=evidence,
+                )
+            )
+        return tuple(candidates)
 
     def locate(
         self,

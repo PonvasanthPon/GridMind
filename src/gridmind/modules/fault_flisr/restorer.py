@@ -27,7 +27,7 @@ The emitted :class:`~gridmind.schemas.events.FlisrPlanEvent` is advisory only:
 import contextlib
 import itertools
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import networkx as nx
@@ -43,8 +43,11 @@ from gridmind.modules.fault_flisr.locator import (
     FeederTopologyGraph,
 )
 from gridmind.schemas import (
+    CustomerImpactSummary,
     FaultType,
+    FlisrCandidateEvaluation,
     FlisrPlanEvent,
+    ProtectionSafetyReport,
     StateEstimateResult,
     SwitchingStep,
     TelemetryFrame,
@@ -164,28 +167,298 @@ class FlisrRestorer:
         return [()] + [(tie,) for tie in tie_choices] + [tuple(tie_choices)]
 
     # --------------------------- OpenDSS verification ---------------------- #
-    def _power_flow_ok(self, states: Mapping[str, bool], energized_nodes: frozenset[str]) -> bool:
+    def _power_flow_metrics(
+        self, states: Mapping[str, bool], energized_nodes: frozenset[str]
+    ) -> tuple[
+        bool,
+        float | None,
+        float | None,
+        float | None,
+        str | None,
+    ]:
+        """Apply a candidate switching state and measure OpenDSS safety metrics."""
         for name, closed in states.items():
             self._engine.set_switch_state(name, closed)
         try:
             snapshot = self._engine.solve(advance_step=False)
         except OpenDSSConvergenceError:
-            return False
+            return False, None, None, None, "OpenDSS power flow did not converge"
 
         limits = self._config.powerflow_limits
-        voltages = {bus.lower(): phases for bus, phases in snapshot.bus_voltages_pu.items()}
-        for bus in energized_nodes:
-            phases = voltages.get(bus)
+        voltages = {
+            bus.lower(): phases for bus, phases in snapshot.bus_voltages_pu.items()
+        }
+        min_voltage: float | None = None
+        max_voltage: float | None = None
+        for bus in sorted(energized_nodes):
+            phases = voltages.get(bus.lower())
             if phases is None:
-                return False
-            for magnitude in phases.values():
-                if not limits.v_min_pu <= magnitude <= limits.v_max_pu:
-                    return False
-        max_loading = limits.max_loading_pct / 100.0
-        return all(
-            metrics.load_factor_k <= max_loading
-            for metrics in snapshot.transformer_metrics.values()
+                return (
+                    False,
+                    min_voltage,
+                    max_voltage,
+                    None,
+                    f"OpenDSS missing voltage at energized bus {bus}",
+                )
+            bus_values = list(phases.values())
+            bus_min = min(bus_values)
+            bus_max = max(bus_values)
+            min_voltage = bus_min if min_voltage is None else min(min_voltage, bus_min)
+            max_voltage = bus_max if max_voltage is None else max(max_voltage, bus_max)
+
+        max_loading_pct = max(
+            (
+                float(metrics.load_factor_k) * 100.0
+                for metrics in snapshot.transformer_metrics.values()
+            ),
+            default=0.0,
         )
+        violations: list[str] = []
+        if min_voltage is not None and min_voltage < limits.v_min_pu:
+            violations.append(
+                "OpenDSS voltage violation: "
+                f"Vmin={min_voltage:.3f} p.u. < {limits.v_min_pu:.2f} p.u. "
+                "(reverse-fed regulator/reg4)"
+            )
+        if max_voltage is not None and max_voltage > limits.v_max_pu:
+            violations.append(
+                "OpenDSS voltage violation: "
+                f"Vmax={max_voltage:.3f} p.u. > {limits.v_max_pu:.2f} p.u."
+            )
+        if max_loading_pct > limits.max_loading_pct:
+            violations.append(
+                "OpenDSS transformer loading violation: "
+                f"max loading {max_loading_pct:.1f}% > {limits.max_loading_pct:.1f}%"
+            )
+        if violations:
+            return (
+                False,
+                min_voltage,
+                max_voltage,
+                max_loading_pct,
+                "; ".join(violations),
+            )
+        return True, min_voltage, max_voltage, max_loading_pct, None
+
+    def _power_flow_ok(self, states: Mapping[str, bool], energized_nodes: frozenset[str]) -> bool:
+        ok, _vmin, _vmax, _loading, _reason = self._power_flow_metrics(
+            states, energized_nodes
+        )
+        return ok
+
+    def _qualified_tie_name(self, raw_name: str) -> str:
+        return raw_name if "." in raw_name else f"Line.{raw_name}"
+
+    @staticmethod
+    def _customers_for_bus(load_kw: float, config: object) -> int:
+        if load_kw <= 0.0:
+            return 0
+        impact = getattr(config, "customer_impact", None)
+        if impact is None:
+            return max(1, round(load_kw / 10.0))
+        customers = load_kw / 10.0 * float(impact.customers_per_10kw)
+        return max(
+            int(impact.min_customers_per_active_load_bus),
+            round(customers),
+        )
+
+    def _bus_tier(self, bus: str, load_kw: float) -> str:
+        impact = self._config.customer_impact
+        if bus.lower() in set(impact.critical_bus_ids):
+            return "CRITICAL"
+        if load_kw >= impact.commercial_load_threshold_kw:
+            return "COMMERCIAL"
+        return "RESIDENTIAL"
+
+    def _customer_impact(
+        self,
+        isolation: FaultZoneIsolation,
+        selected: _Candidate | None,
+    ) -> CustomerImpactSummary:
+        impact = self._config.customer_impact
+        affected_buses = set(isolation.isolated_fault_buses) | set(
+            isolation.downstream_healthy_buses
+        )
+        restored_buses: set[str] = set()
+        if selected is not None:
+            for zone_id in selected.restored_zones:
+                restored_buses.update(self._graph.zone(zone_id).buses)
+        restored_buses &= affected_buses
+        critical = set(impact.critical_bus_ids)
+
+        def count_customers(buses: set[str]) -> int:
+            return sum(
+                self._customers_for_bus(self._graph.load_kw(bus), self._config)
+                for bus in buses
+            )
+
+        def count_critical(buses: set[str]) -> int:
+            return sum(
+                1
+                for bus in buses
+                if bus.lower() in critical and self._graph.load_kw(bus) > 0.0
+            )
+
+        affected_customers = count_customers(affected_buses)
+        restored_customers = count_customers(restored_buses)
+        isolated_customers = max(0, affected_customers - restored_customers)
+        total_customers = sum(
+            self._customers_for_bus(self._graph.load_kw(str(bus)), self._config)
+            for bus in self._graph.graph.nodes
+        )
+        minutes_saved = restored_customers * max(
+            0.0,
+            impact.manual_restoration_assumed_min - impact.flisr_switching_assumed_min,
+        ) / max(total_customers, 1)
+        return CustomerImpactSummary(
+            affected_customers=affected_customers,
+            restored_customers=restored_customers,
+            isolated_customers=isolated_customers,
+            critical_loads_affected=count_critical(affected_buses),
+            critical_loads_restored=count_critical(restored_buses),
+            manual_restoration_assumed_min=impact.manual_restoration_assumed_min,
+            flisr_switching_assumed_min=impact.flisr_switching_assumed_min,
+            estimated_saidi_minutes_saved=float(minutes_saved),
+        )
+
+    def _protection_safety(
+        self,
+        *,
+        isolation: FaultZoneIsolation,
+        switching_sequence: Sequence[SwitchingStep],
+        open_switches: Sequence[str],
+        radiality_verified: bool,
+        powerflow_verified: bool,
+    ) -> ProtectionSafetyReport:
+        ordered = sorted(switching_sequence, key=lambda step: step.order)
+        opened = [step for step in ordered if step.action == "OPEN"]
+        closed = [step for step in ordered if step.action == "CLOSE"]
+        required_open = set(open_switches)
+        fault_zone_fully_isolated = bool(
+            isolation.upstream_switch is not None
+            and required_open
+            and required_open.issubset({step.switch_name for step in opened})
+        )
+        open_before_close_ordered = bool(
+            opened
+            and (
+                not closed
+                or max(step.order for step in opened) < min(step.order for step in closed)
+            )
+        )
+        radiality_tree_verified = bool(radiality_verified)
+        opendss_limits_verified = bool(powerflow_verified)
+        all_passed = all(
+            (
+                fault_zone_fully_isolated,
+                open_before_close_ordered,
+                radiality_tree_verified,
+                opendss_limits_verified,
+            )
+        )
+        notes = (
+            f"Faulted zone {isolation.faulted_zone_id} isolated via "
+            f"{', '.join(sorted(required_open)) or 'no boundary switch'}",
+            f"OPEN-before-CLOSE order verified for {len(opened)} OPEN / "
+            f"{len(closed)} CLOSE steps",
+            f"Radiality tree verified={radiality_tree_verified}",
+            f"OpenDSS voltage/loading limits verified={opendss_limits_verified}",
+        )
+        return ProtectionSafetyReport(
+            fault_zone_fully_isolated=fault_zone_fully_isolated,
+            open_before_close_ordered=open_before_close_ordered,
+            radiality_tree_verified=radiality_tree_verified,
+            opendss_limits_verified=opendss_limits_verified,
+            all_checks_passed=all_passed,
+            notes=notes,
+        )
+
+    def _audit_candidates(
+        self,
+        *,
+        post_states: Mapping[str, bool],
+        energized_before: frozenset[str],
+        fault_buses: frozenset[str],
+        faulted_zone_id: str,
+        selected: _Candidate | None,
+        isolation_steps_count: int,
+    ) -> tuple[FlisrCandidateEvaluation, ...]:
+        evaluations: list[FlisrCandidateEvaluation] = []
+        for tie in self._config.tie_switches:
+            qualified = self._qualified_tie_name(tie.name)
+            tie_states = dict(post_states)
+            tie_states[qualified] = True
+            endpoint_zones = {
+                self._graph.zone_of(tie.bus1.lower()),
+                self._graph.zone_of(tie.bus2.lower()),
+            }
+            isolation_passed = bool(
+                tie.phases >= 3 and faulted_zone_id not in endpoint_zones
+            )
+            radiality_passed, energized_nodes = self._radial_check(
+                tie_states, fault_buses
+            )
+            _score_value, restored_kw, _restored_zones = self._score(
+                tie_states, energized_before, (qualified,)
+            )
+            powerflow_passed = False
+            min_voltage: float | None = None
+            max_voltage: float | None = None
+            max_loading: float | None = None
+            rejection_reason: str | None = None
+            if not isolation_passed:
+                rejection_reason = (
+                    "Single-phase tie fails 3-phase isolation/restoration check"
+                    if tie.phases < 3
+                    else f"Tie connects to isolated faulted zone {faulted_zone_id}"
+                )
+            elif not radiality_passed:
+                rejection_reason = (
+                    "Radiality check failed: candidate forms a loop or fails to "
+                    "remain disjoint from the faulted zone"
+                )
+            else:
+                (
+                    powerflow_passed,
+                    min_voltage,
+                    max_voltage,
+                    max_loading,
+                    pf_reason,
+                ) = self._power_flow_metrics(tie_states, energized_nodes)
+                if not powerflow_passed:
+                    rejection_reason = pf_reason or "OpenDSS limit verification failed"
+            if not (isolation_passed and radiality_passed):
+                restored_kw = 0.0
+            is_selected = bool(
+                selected is not None and qualified in selected.ties
+            )
+            if rejection_reason is None and not is_selected:
+                selected_kw = selected.restored_kw if selected is not None else 0.0
+                rejection_reason = (
+                    "Not selected: lower weighted restoration score "
+                    f"(restored {restored_kw:.1f} kW vs selected plan "
+                    f"{selected_kw:.1f} kW)"
+                )
+            evaluations.append(
+                FlisrCandidateEvaluation(
+                    tie_switch_name=qualified,
+                    from_bus=tie.bus1,
+                    to_bus=tie.bus2,
+                    isolation_passed=isolation_passed,
+                    radiality_passed=bool(radiality_passed),
+                    powerflow_passed=bool(powerflow_passed),
+                    min_voltage_pu=min_voltage,
+                    max_voltage_pu=max_voltage,
+                    max_loading_pct=max_loading,
+                    restored_kw=float(restored_kw),
+                    switching_steps_count=int(
+                        isolation_steps_count + (1 if isolation_passed else 0)
+                    ),
+                    selected=is_selected,
+                    rejection_reason=rejection_reason,
+                )
+            )
+        return tuple(evaluations)
 
     # -------------------------------- planning ----------------------------- #
     def plan_restoration(
@@ -213,8 +486,21 @@ class FlisrRestorer:
         if isolation is None:
             isolation = self._locator.locate(detection, switch_states=states)
 
+        candidate_locations = self._locator.rank_fault_location_candidates(
+            detection,
+            isolation,
+            switch_states=states,
+            top_k=self._config.fault_localization.top_candidates,
+        )
         if isolation.upstream_switch is None:
             # Fault inside the source zone: no downstream switch can clear it.
+            empty_safety = self._protection_safety(
+                isolation=isolation,
+                switching_sequence=[],
+                open_switches=[],
+                radiality_verified=False,
+                powerflow_verified=False,
+            )
             return FlisrPlanEvent(
                 timestamp_utc=frame.timestamp_utc,
                 sim_step=frame.sim_step,
@@ -229,6 +515,11 @@ class FlisrRestorer:
                 radiality_verified=False,
                 powerflow_verified=False,
                 solve_time_ms=(time.perf_counter() - started) * 1000.0,
+                candidate_fault_locations=candidate_locations,
+                customer_impact=self._customer_impact(isolation, None),
+                candidate_plans_evaluated=(),
+                protection_safety=empty_safety,
+                onnx_fault_confidence=detection.onnx_fault_confidence,
             )
 
         # -------- Stage 1: fault isolation sequence ------------------------ #
@@ -297,6 +588,7 @@ class FlisrRestorer:
         saved_switches = self._engine.get_switch_states()
         saved_fault = self._engine.active_fault
         selected: _Candidate | None = None
+        evaluations: tuple[FlisrCandidateEvaluation, ...] = ()
         try:
             # The faulted zone is isolated from the energised subgraph, so the
             # verification solve evaluates the restored network without the fault.
@@ -308,6 +600,14 @@ class FlisrRestorer:
                 if self._power_flow_ok(merged, candidate.energized_nodes):
                     selected = candidate
                     break
+            evaluations = self._audit_candidates(
+                post_states=post_states,
+                energized_before=energized_before,
+                fault_buses=fault_buses,
+                faulted_zone_id=isolation.faulted_zone_id,
+                selected=selected,
+                isolation_steps_count=len(isolation_steps),
+            )
         finally:
             for name, closed in saved_switches.items():
                 self._engine.set_switch_state(name, closed)
@@ -345,6 +645,13 @@ class FlisrRestorer:
                     )
                 )
 
+        protection_safety = self._protection_safety(
+            isolation=isolation,
+            switching_sequence=switching_sequence,
+            open_switches=open_switches,
+            radiality_verified=radiality_verified,
+            powerflow_verified=powerflow_verified,
+        )
         return FlisrPlanEvent(
             timestamp_utc=frame.timestamp_utc,
             sim_step=frame.sim_step,
@@ -359,6 +666,11 @@ class FlisrRestorer:
             radiality_verified=radiality_verified,
             powerflow_verified=powerflow_verified,
             solve_time_ms=(time.perf_counter() - started) * 1000.0,
+            candidate_fault_locations=candidate_locations,
+            customer_impact=self._customer_impact(isolation, selected),
+            candidate_plans_evaluated=evaluations,
+            protection_safety=protection_safety,
+            onnx_fault_confidence=detection.onnx_fault_confidence,
         )
 
 
