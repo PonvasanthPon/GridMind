@@ -129,6 +129,7 @@ class GridMindEdgePipeline:
         resilience: OfflineResilienceManager,
         ntl_window_steps: int,
         grid_monitor: GridMonitoringService | None = None,
+        owns_store: bool = True,
     ) -> None:
         self._runner = runner
         self._config = config
@@ -150,6 +151,7 @@ class GridMindEdgePipeline:
         self._fusion_engine = fusion_engine
         self._store = store
         self._resilience = resilience
+        self._owns_store = bool(owns_store)
         self._ntl_window_steps = max(2, ntl_window_steps)
         self._ntl_frames: deque[TelemetryFrame] = deque(maxlen=self._ntl_window_steps)
         self._ntl_bad_data_buses: deque[tuple[str, ...]] = deque(
@@ -567,7 +569,7 @@ class GridMindEdgePipeline:
             bad_data_buses=cross_context.bad_data_buses,
             der_sync=der_sync,
         )
-        if run_ntl_audit and ntl_audit is None and len(self._ntl_frames) >= 2:
+        if run_ntl_audit and ntl_audit is None and len(self._ntl_frames) >= 1:
             ntl_audit = self._ntl_coordinator.audit(
                 list(self._ntl_frames),
                 bad_data_buses=sorted(
@@ -675,9 +677,10 @@ class GridMindEdgePipeline:
 
     # ------------------------------- lifecycle ------------------------------ #
     def close(self) -> None:
-        """Close the underlying SQLite edge store."""
+        """Close the underlying SQLite edge store when owned by this pipeline."""
         if not self._closed:
-            self._store.close()
+            if self._owns_store:
+                self._store.close()
             self._closed = True
 
     def __enter__(self) -> "GridMindEdgePipeline":

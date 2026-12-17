@@ -225,6 +225,11 @@ class ScenarioRunner:
         self._wind_kw_profile: list[float] = []
         self._last_wind_speed_ms = 0.0
         self._last_wind_kw = 0.0
+        self._load_multiplier_scale = 1.0
+        self._load_scales: dict[str, float] = {}
+        self._pv_scale = 1.0
+        self._pv_floor_fraction: float | None = None
+        self._wind_scale = 1.0
         if config.wind_enabled:
             self.enable_microgrid_wind(
                 bus=config.wind_bus, kv=config.wind_kv, rated_kw=config.wind_rated_kw
@@ -277,6 +282,57 @@ class ScenarioRunner:
     @property
     def wind_enabled(self) -> bool:
         return self._wind_enabled
+
+    def set_runtime_disturbance(
+        self,
+        *,
+        load_multiplier_scale: float = 1.0,
+        load_scales: Mapping[str, float] | None = None,
+        pv_scale: float = 1.0,
+        pv_floor_fraction: float | None = None,
+        wind_scale: float = 1.0,
+    ) -> None:
+        """Apply an in-memory disturbance overlay without editing any feeder file."""
+        values = {
+            "load_multiplier_scale": float(load_multiplier_scale),
+            "pv_scale": float(pv_scale),
+            "wind_scale": float(wind_scale),
+        }
+        for name, value in values.items():
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative: {value}")
+        if pv_floor_fraction is not None:
+            floor_value = float(pv_floor_fraction)
+            if not math.isfinite(floor_value) or not 0.0 <= floor_value <= 1.0:
+                raise ValueError(
+                    "pv_floor_fraction must lie in [0, 1]: " f"{pv_floor_fraction}"
+                )
+            self._pv_floor_fraction = floor_value
+        else:
+            self._pv_floor_fraction = None
+        scales: dict[str, float] = {}
+        known_loads = {name.lower() for name in self._engine.load_names}
+        for raw_name, raw_factor in (load_scales or {}).items():
+            factor = float(raw_factor)
+            if not math.isfinite(factor) or factor < 0.0:
+                raise ValueError(
+                    f"load scale for '{raw_name}' must be finite and non-negative: {factor}"
+                )
+            if raw_name.lower() not in known_loads:
+                raise KeyError(f"unknown load '{raw_name}'")
+            scales[raw_name.lower()] = factor
+        self._load_multiplier_scale = float(load_multiplier_scale)
+        self._pv_scale = float(pv_scale)
+        self._wind_scale = float(wind_scale)
+        self._load_scales = scales
+
+    def clear_runtime_disturbance(self) -> None:
+        """Remove every in-memory disturbance overlay (base scenario restored)."""
+        self._load_multiplier_scale = 1.0
+        self._load_scales = {}
+        self._pv_scale = 1.0
+        self._pv_floor_fraction = None
+        self._wind_scale = 1.0
 
     def enable_microgrid_wind(
         self,
@@ -372,19 +428,32 @@ class ScenarioRunner:
 
     # ---------------------------------- run -------------------------------- #
     def _apply_controls(self, step: int) -> tuple[dict[str, float], dict[str, float]]:
-        self._engine.set_load_multiplier(self.load_multiplier(step))
+        base_multiplier = self.load_multiplier(step) * self._load_multiplier_scale
+        self._engine.set_load_multiplier(base_multiplier)
+        for load_name, factor in sorted(self._load_scales.items()):
+            self._engine.set_load_multiplier(
+                base_multiplier * factor, [load_name]
+            )
 
         irradiance = self.pv_irradiance(step)
+        if self._pv_floor_fraction is not None:
+            irradiance = max(irradiance, self._pv_floor_fraction)
         pv_outputs_kw: dict[str, float] = {}
         for pv in self._feeder_config.pv_units:
-            output_kw = irradiance * pv.rated_kw
+            output_kw = min(
+                float(pv.rated_kw),
+                max(0.0, irradiance * pv.rated_kw * self._pv_scale),
+            )
             self._engine.set_pv_output(pv.name, output_kw)
             pv_outputs_kw[pv.name] = output_kw
 
         if self._wind_enabled:
             if step < len(self._wind_speed_profile):
                 self._last_wind_speed_ms = self._wind_speed_profile[step]
-                self._last_wind_kw = self._wind_kw_profile[step]
+                self._last_wind_kw = min(
+                    self._wind_rated_kw,
+                    self._wind_kw_profile[step] * self._wind_scale,
+                )
             else:
                 self._last_wind_speed_ms = 0.0
                 self._last_wind_kw = 0.0
@@ -459,6 +528,14 @@ class ScenarioRunner:
                 }
             )
         return frame
+
+    def run_single_step(self, step: int) -> TelemetryFrame:
+        """Execute one deterministic scenario step (used by the interactive controller)."""
+        if step < 0 or step >= self._config.num_steps:
+            raise ValueError(
+                f"step {step} outside configured scenario range 0..{self._config.num_steps - 1}"
+            )
+        return self._run_step(step)
 
     def run(self) -> ScenarioRunResult:
         """Replay every configured step and return the collected frames."""

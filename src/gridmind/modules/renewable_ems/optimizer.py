@@ -102,6 +102,7 @@ class EmsOptimizationInput:
     voltage_guard_active: bool = False
     reverse_flow_kw: float = 0.0
     fault_hold_active: bool = False
+    soc_max_pct: float | None = None
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,7 @@ class EmsOptimizationSolution:
     flex_energy_obligation_ok: bool = True
     no_simultaneous_charge_discharge: bool = True
     effective_soc_min_pct: float = 15.0
+    effective_soc_max_pct: float = 90.0
     solver_used_binary_fallback: bool = False
 
 
@@ -495,13 +497,19 @@ class RollingHorizonOptimizer:
             cloud_connected=not optimization_input.offline_autonomy,
             offline_reserve_pct=optimization_input.offline_soc_reserve_pct,
         )
+        requested_soc_max = (
+            cfg.bess.soc_max_pct
+            if optimization_input.soc_max_pct is None
+            else min(cfg.bess.soc_max_pct, float(optimization_input.soc_max_pct))
+        )
+        soc_max_eff = max(soc_min_eff, requested_soc_max)
         degradation = dt * cfg.bess.degradation_cost_per_kwh
         for b, unit in enumerate(units):
             if unit.max_kw <= 0.0 or unit.energy_kwh <= 0.0:
                 raise ValueError(f"BESS '{unit.name}' must have positive power and energy rating")
             e_min = soc_min_eff / 100.0 * unit.energy_kwh
-            e_max = cfg.bess.soc_max_pct / 100.0 * unit.energy_kwh
-            raw_soc = max(0.0, min(cfg.bess.soc_max_pct, unit.soc_pct))
+            e_max = soc_max_eff / 100.0 * unit.energy_kwh
+            raw_soc = max(0.0, min(soc_max_eff, unit.soc_pct))
             e_init = raw_soc / 100.0 * unit.energy_kwh
             charge_cap = self._unit_charge_cap(unit)
             discharge_cap = self._unit_discharge_cap(unit)
@@ -657,7 +665,7 @@ class RollingHorizonOptimizer:
                 max(0.0, min(100.0, last_energy / unit.energy_kwh * 100.0))
             )
             if not (
-                soc_min_eff - 1e-4 <= end_soc[unit.name] <= cfg.bess.soc_max_pct + 1e-4
+                soc_min_eff - 1e-4 <= end_soc[unit.name] <= soc_max_eff + 1e-4
             ):
                 soc_ok = False
 
@@ -832,6 +840,7 @@ class RollingHorizonOptimizer:
             flex_energy_obligation_ok=bool(obligation_met),
             no_simultaneous_charge_discharge=bool(no_simultaneous),
             effective_soc_min_pct=float(soc_min_eff),
+            effective_soc_max_pct=float(soc_max_eff),
             solver_used_binary_fallback=solver_used_binary_fallback,
         )
 

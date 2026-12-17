@@ -190,6 +190,7 @@ class EmsStepDiagnostics:
     grid_export_kw: float = 0.0
     tou_price_usd_per_kwh: float = 0.0
     effective_soc_min_pct: float = 15.0
+    effective_soc_max_pct: float = 90.0
     operating_condition: str = "NORMAL_GRID_CONNECTED"
     active_conditions: tuple[str, ...] = ()
     recommendations: tuple[str, ...] = ()
@@ -243,6 +244,8 @@ class RenewableEmsCoordinator:
         self._offline_reserve_override_pct: float | None = None
         self._wind_enabled = bool(config.wind.default_enabled)
         self._tariff_override_mode: TariffOverrideMode = "STANDARD_TOU"
+        self._bess_soc_max_override_pct: float | None = None
+        self._inverter_derate_factor: float = 1.0
 
         # Abnormal-condition detection and rolling battery health state
         self._classifier = MicrogridConditionClassifier()
@@ -398,6 +401,44 @@ class RenewableEmsCoordinator:
             raise ValueError(f"unsupported tariff_override_mode: {mode}")
         self._tariff_override_mode = mode
 
+    def set_bess_constraints(
+        self,
+        *,
+        soc_max_pct: float | None = None,
+        inverter_derate_factor: float = 1.0,
+    ) -> None:
+        """Tighten physical BESS upper-SoC / inverter bounds for what-if drills."""
+        if not 0.0 < inverter_derate_factor <= 1.0:
+            raise ValueError("inverter_derate_factor must lie in (0, 1]")
+        if soc_max_pct is not None and not (
+            self._config.bess.soc_min_pct
+            <= soc_max_pct
+            <= self._config.bess.soc_max_pct
+        ):
+            raise ValueError(
+                "soc_max_pct must lie within configured BESS SoC bounds "
+                f"[{self._config.bess.soc_min_pct}, {self._config.bess.soc_max_pct}]"
+            )
+        self._bess_soc_max_override_pct = (
+            None if soc_max_pct is None else float(soc_max_pct)
+        )
+        self._inverter_derate_factor = float(inverter_derate_factor)
+
+    def clear_bess_constraints(self) -> None:
+        self._bess_soc_max_override_pct = None
+        self._inverter_derate_factor = 1.0
+
+    def effective_soc_max_pct(self) -> float:
+        if self._bess_soc_max_override_pct is None:
+            return float(self._config.bess.soc_max_pct)
+        return float(
+            min(self._config.bess.soc_max_pct, self._bess_soc_max_override_pct)
+        )
+
+    @property
+    def inverter_derate_factor(self) -> float:
+        return float(self._inverter_derate_factor)
+
     def effective_soc_min_pct(self) -> float:
         return self._config.bess.effective_soc_min_pct(
             cloud_connected=self._cloud_connected,
@@ -455,12 +496,15 @@ class RenewableEmsCoordinator:
             soc = float(
                 frame.bess_soc_pct.get(bess.name, self._config.bess.default_initial_soc_pct)
             )
+            derived_max_kw = float(bess.max_kw) * self._inverter_derate_factor
             units.append(
                 BessUnitSpec(
                     name=bess.name,
-                    max_kw=float(bess.max_kw),
+                    max_kw=derived_max_kw,
                     energy_kwh=float(bess.energy_kwh),
                     soc_pct=soc,
+                    p_charge_max_kw=derived_max_kw,
+                    p_discharge_max_kw=derived_max_kw,
                 )
             )
         return tuple(units)
@@ -504,7 +548,7 @@ class RenewableEmsCoordinator:
     ) -> EmsOptimizationSolution:
         """Clamp step-0 charging so telemetry SoC cannot exceed ``soc_max_pct``."""
         dt_h = self._config.step_hours
-        soc_max = self._config.bess.soc_max_pct
+        soc_max = self.effective_soc_max_pct()
         units = {unit.name: unit for unit in self._feeder_config.bess_units}
         charge = dict(solution.charge_kw)
         setpoints = dict(solution.bess_setpoints_kw)
@@ -610,7 +654,7 @@ class RenewableEmsCoordinator:
 
     def _charge_headroom_kw(self, frame: TelemetryFrame) -> float:
         dt_h = self._config.step_hours
-        soc_max = self._config.bess.soc_max_pct
+        soc_max = self.effective_soc_max_pct()
         total = 0.0
         for unit in self._feeder_config.bess_units:
             soc = float(
@@ -630,10 +674,11 @@ class RenewableEmsCoordinator:
         dt_h = self._config.step_hours
         eta_c = self._config.bess.charge_efficiency
         eta_d = self._config.bess.discharge_efficiency
+        soc_max_effective = self.effective_soc_max_pct()
         soc_state = {
             unit.name: float(
                 min(
-                    self._config.bess.soc_max_pct,
+                    soc_max_effective,
                     max(
                         0.0,
                         frame.bess_soc_pct.get(
@@ -659,7 +704,7 @@ class RenewableEmsCoordinator:
                     * 100.0
                 )
                 soc_state[unit.name] = min(
-                    self._config.bess.soc_max_pct,
+                    soc_max_effective,
                     max(self._config.bess.soc_min_pct, soc_state[unit.name] + delta_pct),
                 )
             mean_soc = (
@@ -782,6 +827,7 @@ class RenewableEmsCoordinator:
                 else 0.0
             ),
             fault_hold_active=fault_hold_active,
+            soc_max_pct=self.effective_soc_max_pct(),
         )
         solution = self._guard_step0_soc(
             frame, self._optimizer.solve(optimization_input)
@@ -937,7 +983,7 @@ class RenewableEmsCoordinator:
                 if soc_values
                 else self._config.bess.default_initial_soc_pct
             ),
-            soc_max_pct=self._config.bess.soc_max_pct,
+            soc_max_pct=self.effective_soc_max_pct(),
             bess_charge_headroom_kw=self._charge_headroom_kw(frame),
             curtailment_kw=float(solution.curtailment_kw[0]),
         )
@@ -1021,6 +1067,7 @@ class RenewableEmsCoordinator:
             grid_export_kw=float(solution.export_kw[0]),
             tou_price_usd_per_kwh=float(price0),
             effective_soc_min_pct=float(effective_soc_min),
+            effective_soc_max_pct=float(solution.effective_soc_max_pct),
             operating_condition=primary_condition.value,
             active_conditions=active_conditions,
             recommendations=recommendations,
