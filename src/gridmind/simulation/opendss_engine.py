@@ -269,6 +269,8 @@ class TransformerElectricalState(BaseModel):
     load_factor_k: float
     phase_currents_a: list[float]
     phase_unbalance_pct: float
+    neg_seq_ratio: float = 0.0
+    neutral_current_a: float = 0.0
 
 
 class PowerFlowSnapshot(BaseModel):
@@ -891,20 +893,39 @@ class OpenDSSEngine:
                 critical_kvar = kvar
 
         phase_offset = critical_winding * conductor_count * 2
-        phase_currents = [
-            math.hypot(currents[phase_offset + 2 * c], currents[phase_offset + 2 * c + 1])
+        phase_complex_currents = [
+            complex(
+                currents[phase_offset + 2 * c],
+                currents[phase_offset + 2 * c + 1],
+            )
             for c in range(phase_count)
         ]
+        phase_currents = [abs(value) for value in phase_complex_currents]
 
         rated_kva = self._transformer_rated_kva[name]
         mean_current = sum(phase_currents) / len(phase_currents) if phase_currents else 0.0
         # Below 1e-6 A the phase currents are solver noise, so no unbalance is reported.
         if phase_count >= 2 and mean_current > 1e-6:
             unbalance_pct = (
-                max(abs(value - mean_current) for value in phase_currents) / mean_current * 100.0
+                max(abs(value - mean_current) for value in phase_currents)
+                / max(mean_current, 1e-6)
+                * 100.0
             )
         else:
             unbalance_pct = 0.0
+
+        neg_seq_ratio = 0.0
+        neutral_current_a = 0.0
+        if phase_count == 3 and mean_current > 1e-6:
+            alpha = complex(-0.5, math.sqrt(3.0) / 2.0)
+            ia, ib, ic = phase_complex_currents
+            i_zero = (ia + ib + ic) / 3.0
+            i_pos = (ia + alpha * ib + alpha * alpha * ic) / 3.0
+            i_neg = (ia + alpha * alpha * ib + alpha * ic) / 3.0
+            positive_magnitude = abs(i_pos)
+            if positive_magnitude > 1e-9:
+                neg_seq_ratio = min(1.0, abs(i_neg) / positive_magnitude)
+            neutral_current_a = abs(i_zero)
 
         return TransformerElectricalState(
             kva_total=critical_kva,
@@ -914,6 +935,8 @@ class OpenDSSEngine:
             load_factor_k=critical_kva / rated_kva if rated_kva > 0.0 else 0.0,
             phase_currents_a=phase_currents,
             phase_unbalance_pct=unbalance_pct,
+            neg_seq_ratio=neg_seq_ratio,
+            neutral_current_a=neutral_current_a,
         )
 
     def _read_active_fault(self) -> dict[str, Any] | None:

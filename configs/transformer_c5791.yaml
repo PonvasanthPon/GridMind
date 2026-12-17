@@ -45,3 +45,35 @@ planned_top_oil_limit_c: 110.0
 normal_hotspot_limit_c: 120.0
 planned_hotspot_limit_c: 130.0
 long_time_emergency_hotspot_limit_c: 140.0
+# ---------------------------------------------------------------------------
+# Pillar 1 - IEEE Std C57.91-2011 Clause 5 cumulative aging, short-horizon
+# thermal trajectory, 3-phase unbalance and Composite Health Index settings.
+# Normal insulation life is the Table 3 65 degC-rise / 110 degC-reference value
+# of 180,000 hours; %LoL is scoped to cumulative thermal stress consumed during
+# the observed operating window (never a multi-year RUL forecast).
+# ---------------------------------------------------------------------------
+forecast_horizon_steps: 8
+forecast_step_minutes: 15.0
+forecast_cooling_efficiency_min: 0.40
+
+phase_unbalance_watch_pct: 10.0
+phase_unbalance_severe_pct: 25.0
+
+health_thermal_penalty_max: 45.0
+health_thermal_start_c: 80.0
+health_thermal_full_c: 140.0
+health_cooling_penalty_max: 25.0
+health_cooling_residual_span_c: 15.0
+health_cooling_residual_weight: 0.75
+health_cooling_anomaly_weight: 0.25
+health_unbalance_penalty_max: 15.0
+health_unbalance_start_pct: 5.0
+health_unbalance_full_pct: 25.0
+health_aging_penalty_max: 15.0
+health_aging_feqa_reference: 20.0
+health_aging_lol_reference_pct: 0.5
+health_aging_feqa_weight: 0.75
+health_aging_lol_weight: 0.25
+health_good_min: 85.0
+health_fair_min: 70.0
+health_poor_min: 50.0

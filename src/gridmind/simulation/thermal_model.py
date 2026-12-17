@@ -24,6 +24,7 @@ multi-year remaining-useful-life forecast.
 import math
 from collections import deque
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
@@ -31,6 +32,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from gridmind.simulation.opendss_engine import PowerFlowSnapshot
+
+NORMAL_INSULATION_LIFE_HOURS = 180_000.0
 
 
 class ThermalRegime(StrEnum):
@@ -55,7 +58,7 @@ class C5791Config(BaseModel):
     tau_oil_min: float = 180.0
     tau_winding_min: float = 5.0
     ref_hotspot_c: float = 110.0
-    normal_life_hours: float = 180000.0
+    normal_life_hours: float = NORMAL_INSULATION_LIFE_HOURS
     cooling_efficiency_factor: float = 1.0
     max_substep_s: float = 30.0
     feqa_window_hours: float = 24.0
@@ -66,6 +69,29 @@ class C5791Config(BaseModel):
     normal_hotspot_limit_c: float = 120.0
     planned_hotspot_limit_c: float = 130.0
     long_time_emergency_hotspot_limit_c: float = 140.0
+    forecast_horizon_steps: int = 8
+    forecast_step_minutes: float = 15.0
+    forecast_cooling_efficiency_min: float = 0.40
+    phase_unbalance_watch_pct: float = 10.0
+    phase_unbalance_severe_pct: float = 25.0
+    health_thermal_penalty_max: float = 45.0
+    health_thermal_start_c: float = 80.0
+    health_thermal_full_c: float = 140.0
+    health_cooling_penalty_max: float = 25.0
+    health_cooling_residual_span_c: float = 15.0
+    health_cooling_residual_weight: float = 0.75
+    health_cooling_anomaly_weight: float = 0.25
+    health_unbalance_penalty_max: float = 15.0
+    health_unbalance_start_pct: float = 5.0
+    health_unbalance_full_pct: float = 25.0
+    health_aging_penalty_max: float = 15.0
+    health_aging_feqa_reference: float = 20.0
+    health_aging_lol_reference_pct: float = 0.5
+    health_aging_feqa_weight: float = 0.75
+    health_aging_lol_weight: float = 0.25
+    health_good_min: float = 85.0
+    health_fair_min: float = 70.0
+    health_poor_min: float = 50.0
 
     @field_validator(
         "rated_top_oil_rise_c",
@@ -77,6 +103,11 @@ class C5791Config(BaseModel):
         "max_substep_s",
         "feqa_window_hours",
         "arrhenius_constant",
+        "forecast_step_minutes",
+        "forecast_cooling_efficiency_min",
+        "health_cooling_residual_span_c",
+        "health_aging_feqa_reference",
+        "health_aging_lol_reference_pct",
     )
     @classmethod
     def _check_positive(cls, value: float) -> float:
@@ -84,11 +115,52 @@ class C5791Config(BaseModel):
             raise ValueError("C57.91 constants must be positive")
         return value
 
+    @field_validator("forecast_horizon_steps")
+    @classmethod
+    def _check_forecast_horizon(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("forecast_horizon_steps must be positive")
+        return value
+
     @field_validator("cooling_efficiency_factor")
     @classmethod
     def _check_cooling(cls, value: float) -> float:
         if not 0.0 < value <= 1.0:
             raise ValueError("cooling_efficiency_factor must lie in (0, 1]")
+        return value
+
+    @field_validator("forecast_cooling_efficiency_min")
+    @classmethod
+    def _check_forecast_cooling_min(cls, value: float) -> float:
+        if not 0.0 < value <= 1.0:
+            raise ValueError("forecast_cooling_efficiency_min must lie in (0, 1]")
+        return value
+
+    @field_validator(
+        "phase_unbalance_watch_pct",
+        "phase_unbalance_severe_pct",
+        "health_thermal_penalty_max",
+        "health_cooling_penalty_max",
+        "health_unbalance_penalty_max",
+        "health_aging_penalty_max",
+        "health_unbalance_start_pct",
+    )
+    @classmethod
+    def _check_non_negative(cls, value: float) -> float:
+        if value < 0.0:
+            raise ValueError("health-index and unbalance thresholds must be non-negative")
+        return value
+
+    @field_validator(
+        "health_cooling_residual_weight",
+        "health_cooling_anomaly_weight",
+        "health_aging_feqa_weight",
+        "health_aging_lol_weight",
+    )
+    @classmethod
+    def _check_weight(cls, value: float) -> float:
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("health-index weights must lie in [0, 1]")
         return value
 
     def model_post_init(self, __context: object) -> None:
@@ -100,6 +172,22 @@ class C5791Config(BaseModel):
             < self.long_time_emergency_hotspot_limit_c
         ):
             raise ValueError("thermal regime limits must be strictly increasing")
+        if self.phase_unbalance_severe_pct < self.phase_unbalance_watch_pct:
+            raise ValueError("phase_unbalance_severe_pct must be >= watch percentage")
+        if self.health_thermal_full_c <= self.health_thermal_start_c:
+            raise ValueError("health_thermal_full_c must exceed health_thermal_start_c")
+        if self.health_unbalance_full_pct <= self.health_unbalance_start_pct:
+            raise ValueError("health_unbalance_full_pct must exceed start percentage")
+        if not (
+            100.0 >= self.health_good_min > self.health_fair_min > self.health_poor_min >= 0.0
+        ):
+            raise ValueError("health-index bands must satisfy 100 >= GOOD > FAIR > POOR >= 0")
+        if abs(
+            self.health_cooling_residual_weight + self.health_cooling_anomaly_weight - 1.0
+        ) > 1e-9:
+            raise ValueError("cooling health weights must sum to 1.0")
+        if abs(self.health_aging_feqa_weight + self.health_aging_lol_weight - 1.0) > 1e-9:
+            raise ValueError("aging health weights must sum to 1.0")
 
 
 def load_c5791_config(config_path: str | Path) -> C5791Config:
@@ -157,6 +245,22 @@ def classify_thermal_regime(
     return ThermalRegime.NORMAL
 
 
+@dataclass(frozen=True)
+class ThermalForecastResult:
+    """Side-effect-free short-horizon IEEE C57.91 thermal forecast.
+
+    ``estimated_minutes_to_120c`` / ``estimated_minutes_to_140c`` are
+    physics-integrated short-horizon countdowns across the forecast window
+    (linear interpolation at the first crossing), never multi-year RUL claims.
+    """
+
+    projected_hotspot_c: tuple[float, ...]
+    predicted_hotspot_60m_c: float
+    predicted_hotspot_120m_c: float
+    estimated_minutes_to_120c: float | None
+    estimated_minutes_to_140c: float | None
+
+
 class TransformerThermalState(BaseModel):
     """Immutable thermal telemetry for one transformer after one step."""
 
@@ -177,6 +281,7 @@ class TransformerThermalState(BaseModel):
     rate_of_rise_c_per_min: float
     simulated_hours: float
     dt_seconds: float
+    loss_of_life_pct: float = 0.0
 
 
 class TransformerThermalModel:
@@ -234,6 +339,21 @@ class TransformerThermalModel:
         if total_hours <= 0.0:
             return 0.0
         return sum(hours * factor for hours, factor in self._window) / total_hours
+
+    @property
+    def equivalent_aging_factor(self) -> float:
+        """IEEE C57.91 Clause 5 Equivalent Aging Factor ``F_EQA`` alias."""
+        return self.interval_equivalent_aging_factor
+
+    @property
+    def cumulative_loss_of_life_pct(self) -> float:
+        """Cumulative thermal-stress loss-of-life percentage over observed steps."""
+        return (self._cumulative_aging_hours / self._config.normal_life_hours) * 100.0
+
+    @property
+    def loss_of_life_pct(self) -> float:
+        """Alias for :attr:`cumulative_loss_of_life_pct`."""
+        return self.cumulative_loss_of_life_pct
 
     # ------------------------------- physics ------------------------------- #
     @staticmethod
@@ -364,11 +484,164 @@ class TransformerThermalModel:
             interval_equivalent_aging_factor=self.interval_equivalent_aging_factor,
             cumulative_equivalent_aging_hours=self._cumulative_aging_hours,
             loss_of_life_fraction=self._cumulative_aging_hours / self._config.normal_life_hours,
+            loss_of_life_pct=self.cumulative_loss_of_life_pct,
             thermal_regime=classify_thermal_regime(self._top_oil_c, hot_spot_c, self._config),
             thermal_headroom_c=self._config.normal_hotspot_limit_c - hot_spot_c,
             rate_of_rise_c_per_min=(d_top_oil + d_gradient) * 60.0,
             simulated_hours=self.simulated_hours,
             dt_seconds=dt_seconds,
+        )
+
+    def forecast_thermal_trajectory(
+        self,
+        top_oil_c: float,
+        hot_spot_c: float,
+        ambient_c: float,
+        load_factor_k: float,
+        cooling_efficiency: float | None = None,
+        horizon_steps: int = 8,
+        step_minutes: float = 15.0,
+        load_factor_ramp_per_step: float = 0.0,
+    ) -> ThermalForecastResult:
+        """Integrate the C57.91 Clause 7 ODEs forward without mutating live state.
+
+        The forecast starts from the supplied measured thermal state and load
+        factor, uses the provided online-estimated ``cooling_efficiency`` and
+        advances ``horizon_steps`` intervals of ``step_minutes``.  It is a
+        physics-integrated short-horizon countdown, not a multi-year RUL.
+        """
+        if horizon_steps <= 0:
+            raise ValueError(f"horizon_steps must be positive: {horizon_steps}")
+        if not math.isfinite(step_minutes) or step_minutes <= 0.0:
+            raise ValueError(f"step_minutes must be finite and positive: {step_minutes}")
+        values = (top_oil_c, hot_spot_c, ambient_c, load_factor_k, load_factor_ramp_per_step)
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError("forecast inputs must all be finite")
+        if load_factor_k < 0.0:
+            raise ValueError(f"load factor must be non-negative: {load_factor_k}")
+        eta = (
+            self._config.cooling_efficiency_factor
+            if cooling_efficiency is None
+            else cooling_efficiency
+        )
+        minimum_eta = self._config.forecast_cooling_efficiency_min
+        if not math.isfinite(eta) or not minimum_eta <= eta <= 1.0:
+            raise ValueError(
+                f"cooling_efficiency must lie in [{minimum_eta:.2f}, 1.0]: {eta}"
+            )
+        cfg = self._config.model_copy(update={"cooling_efficiency_factor": float(eta)})
+        tau_oil_s = cfg.tau_oil_min * 60.0
+        tau_winding_s = cfg.tau_winding_min * 60.0
+
+        def ultimate_top_oil_rise(load_k: float) -> float:
+            ratio = (load_k * load_k * cfg.loss_ratio_r + 1.0) / (cfg.loss_ratio_r + 1.0)
+            return float(cfg.rated_top_oil_rise_c * ratio**cfg.oil_exp_n)
+
+        def ultimate_gradient(load_k: float) -> float:
+            return float(cfg.rated_hotspot_grad_c * load_k ** (2.0 * cfg.winding_exp_m))
+
+        def derivatives(
+            oil_c: float, gradient_c: float, load_k: float
+        ) -> tuple[float, float]:
+            d_oil = (
+                -(oil_c - ambient_c)
+                + ultimate_top_oil_rise(load_k) / cfg.cooling_efficiency_factor
+            ) / tau_oil_s
+            d_gradient = (ultimate_gradient(load_k) - gradient_c) / tau_winding_s
+            return d_oil, d_gradient
+
+        def rk4(
+            oil_c: float,
+            gradient_c: float,
+            load_k: float,
+            dt_s: float,
+        ) -> tuple[float, float]:
+            k1 = derivatives(oil_c, gradient_c, load_k)
+            k2 = derivatives(
+                oil_c + 0.5 * dt_s * k1[0],
+                gradient_c + 0.5 * dt_s * k1[1],
+                load_k,
+            )
+            k3 = derivatives(
+                oil_c + 0.5 * dt_s * k2[0],
+                gradient_c + 0.5 * dt_s * k2[1],
+                load_k,
+            )
+            k4 = derivatives(
+                oil_c + dt_s * k3[0], gradient_c + dt_s * k3[1], load_k
+            )
+            return (
+                oil_c + dt_s / 6.0 * (k1[0] + 2.0 * k2[0] + 2.0 * k3[0] + k4[0]),
+                gradient_c
+                + dt_s / 6.0 * (k1[1] + 2.0 * k2[1] + 2.0 * k3[1] + k4[1]),
+            )
+
+        oil_c = float(top_oil_c)
+        gradient_c = float(hot_spot_c) - oil_c
+        projected: list[float] = []
+        step_seconds = step_minutes * 60.0
+        for index in range(horizon_steps):
+            load_k = load_factor_k + load_factor_ramp_per_step * index
+            if load_k < 0.0:
+                raise ValueError(
+                    f"projected load factor at step {index} is negative: {load_k}"
+                )
+            substeps = max(1, math.ceil(step_seconds / cfg.max_substep_s))
+            substep_s = step_seconds / substeps
+            for _ in range(substeps):
+                oil_c, gradient_c = rk4(oil_c, gradient_c, load_k, substep_s)
+            projected.append(oil_c + gradient_c)
+
+        tuple_projected = tuple(projected)
+
+        def predicted_at(minutes: float) -> float:
+            exact_steps = minutes / step_minutes
+            rounded = round(exact_steps)
+            if abs(exact_steps - rounded) < 1e-9:
+                if rounded <= 0:
+                    return float(hot_spot_c)
+                if rounded <= len(tuple_projected):
+                    return tuple_projected[rounded - 1]
+                return tuple_projected[-1]
+            lower = max(0, math.floor(exact_steps))
+            upper = min(len(tuple_projected), lower + 1)
+            if upper <= 0:
+                return float(hot_spot_c)
+            lower_value = (
+                float(hot_spot_c) if lower == 0 else tuple_projected[lower - 1]
+            )
+            upper_value = tuple_projected[upper - 1]
+            fraction = exact_steps - lower
+            return lower_value + (upper_value - lower_value) * fraction
+
+        def minutes_to(threshold_c: float) -> float | None:
+            if hot_spot_c >= threshold_c:
+                return 0.0
+            previous_minutes = 0.0
+            previous_temp = float(hot_spot_c)
+            for index, projected_temp in enumerate(tuple_projected, start=1):
+                current_minutes = index * step_minutes
+                if projected_temp >= threshold_c:
+                    if projected_temp == previous_temp:
+                        return current_minutes
+                    fraction = (threshold_c - previous_temp) / (
+                        projected_temp - previous_temp
+                    )
+                    return previous_minutes + max(0.0, min(1.0, fraction)) * (
+                        current_minutes - previous_minutes
+                    )
+                previous_minutes = current_minutes
+                previous_temp = projected_temp
+            return None
+
+        return ThermalForecastResult(
+            projected_hotspot_c=tuple_projected,
+            predicted_hotspot_60m_c=float(predicted_at(60.0)),
+            predicted_hotspot_120m_c=float(predicted_at(120.0)),
+            estimated_minutes_to_120c=minutes_to(cfg.normal_hotspot_limit_c),
+            estimated_minutes_to_140c=minutes_to(
+                cfg.long_time_emergency_hotspot_limit_c
+            ),
         )
 
 

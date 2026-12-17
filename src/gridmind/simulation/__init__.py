@@ -20,7 +20,9 @@ from gridmind.simulation.opendss_engine import (
     load_feeder_config,
 )
 from gridmind.simulation.thermal_model import (
+    NORMAL_INSULATION_LIFE_HOURS,
     C5791Config,
+    ThermalForecastResult,
     ThermalRegime,
     TransformerThermalBank,
     TransformerThermalConfig,
@@ -32,6 +34,7 @@ from gridmind.simulation.thermal_model import (
 )
 
 __all__ = [
+    "NORMAL_INSULATION_LIFE_HOURS",
     "BESSUnitConfig",
     "C5791Config",
     "FeederConfig",
@@ -40,6 +43,7 @@ __all__ = [
     "PVUnitConfig",
     "PowerFlowSnapshot",
     "SwitchConfig",
+    "ThermalForecastResult",
     "ThermalRegime",
     "TopologyEdge",
     "TransformerElectricalState",

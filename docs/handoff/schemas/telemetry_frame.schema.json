@@ -144,6 +144,19 @@
           "title": "Load Kva",
           "type": "number"
         },
+        "neg_seq_ratio": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Neg Seq Ratio",
+          "type": "number"
+        },
+        "neutral_current_a": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Neutral Current A",
+          "type": "number"
+        },
         "phase_currents_a": {
           "items": {
             "type": "number"

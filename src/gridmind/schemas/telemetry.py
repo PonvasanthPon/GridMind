@@ -52,6 +52,8 @@ class TransformerSensorReading(GridMindModel):
     load_factor_k: float = Field(ge=0.0)
     phase_currents_a: list[float]
     phase_unbalance_pct: float = Field(ge=0.0)
+    neg_seq_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    neutral_current_a: float = Field(default=0.0, ge=0.0)
     ambient_temp_c: float
     top_oil_temp_c: float
     hot_spot_temp_c: float

@@ -238,6 +238,8 @@ class VirtualSensorEmulator:
                     for current in metrics.phase_currents_a
                 ],
                 phase_unbalance_pct=metrics.phase_unbalance_pct,
+                neg_seq_ratio=metrics.neg_seq_ratio,
+                neutral_current_a=metrics.neutral_current_a,
                 ambient_temp_c=ambient_temp_c,
                 top_oil_temp_c=thermal.top_oil_c + float(self._rng.normal(0.0, temp_sigma)),
                 hot_spot_temp_c=thermal.hot_spot_c + float(self._rng.normal(0.0, temp_sigma)),
