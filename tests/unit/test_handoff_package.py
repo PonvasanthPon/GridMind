@@ -51,6 +51,9 @@ EXPECTED_OPENAPI_PATHS = {
     "/api/v1/microgrid/status",
     "/api/v1/microgrid/schedule",
     "/api/v1/microgrid/mode",
+    "/api/v1/grid/state",
+    "/api/v1/grid/observability",
+    "/api/v1/grid/topology/audit",
 }
 
 EXPECTED_SCHEMA_FILES = (
@@ -68,6 +71,7 @@ EXPECTED_PLUGINS = {
     "transformer_fault_mode",
     "fault_classifier",
     "microgrid_renewable_forecast",
+    "grid_anomaly_detector",
     "pv_load_forecast",
     "ntl_ranker",
 }
@@ -126,10 +130,10 @@ def test_committed_openapi_bundle_has_24_paths_and_honest_attribution() -> None:
     assert str(spec["openapi"]).startswith("3.1")
     paths = spec["paths"]
     assert isinstance(paths, dict)
-    assert len(paths) == 24
+    assert len(paths) == 27
     assert set(paths) == EXPECTED_OPENAPI_PATHS
     operation_count = sum(len(methods) for methods in paths.values())
-    assert operation_count == 25
+    assert operation_count == 28
 
     info = spec["info"]
     assert isinstance(info, dict)
@@ -173,7 +177,7 @@ def test_model_registry_matches_live_onnx_checksums() -> None:
     assert registry["proprietary_sdk_used"] is False
     assert registry["execution_provider"] == "CPUExecutionProvider"
     models = registry["models"]
-    assert isinstance(models, list) and len(models) == 6
+    assert isinstance(models, list) and len(models) == 7
     assert {entry["name"] for entry in models} == EXPECTED_PLUGINS
 
     for entry in models:

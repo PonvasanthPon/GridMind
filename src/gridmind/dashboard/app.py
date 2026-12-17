@@ -16,13 +16,13 @@ import streamlit as st
 from gridmind.dashboard.charts import (
     build_ems_dispatch_figure,
     build_feeder_topology_figure,
+    build_grid_bus_voltage_figure,
     build_microgrid_dispatch_figure,
     build_microgrid_forecast_figure,
     build_microgrid_soc_figure,
     build_ntl_energy_balance_figure,
     build_ntl_suspicious_accounts_figure,
     build_transformer_thermal_figure,
-    build_voltage_profile_figure,
 )
 from gridmind.dashboard.client import DashboardClient
 from gridmind.edge_runtime.ecrio_adapter import (
@@ -31,6 +31,7 @@ from gridmind.edge_runtime.ecrio_adapter import (
     PluginRegistryEntry,
     ScenarioStepTrace,
     ScenarioTracePayload,
+    TopologyAuditResponse,
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode
 from gridmind.schemas import (
@@ -59,41 +60,349 @@ def _get_embedded_client(db_path: str) -> DashboardClient:
 
 
 def _render_topology_tab(
+    client: DashboardClient,
     trace: ScenarioTracePayload | None,
     selected_step: int,
     selected_trace: ScenarioStepTrace | None,
 ) -> None:
-    if trace is None or selected_trace is None:
-        st.info("Run a scenario to populate real M4 topology and voltage data.")
+    """Upgraded Module 4 grid monitoring, observability and audit tab."""
+    try:
+        grid_state = client.get_grid_state()
+        observability = client.get_grid_observability()
+    except Exception as exc:
+        st.error(f"Failed to fetch grid monitoring state: {exc}")
         return
-    highlighted = tuple(
-        step.split(" ", 1)[-1] for step in selected_trace.flisr_switching_steps
+
+    st.subheader("Intelligent Distribution Grid Monitoring & Three-Phase State Estimation (M4)")
+    st.caption(
+        f"Feeder {grid_state.feeder_id or 'n/a'} | step {grid_state.step} | "
+        "integration_mode=GENERIC_OPEN_API_EMULATION | "
+        f"proprietary_sdk_used: {grid_state.proprietary_sdk_used}"
     )
-    st.plotly_chart(
-        build_feeder_topology_figure(
-            trace.topology_edges,
-            selected_trace.bus_voltages_pu,
-            highlighted_switches=highlighted,
-        ),
-        width="stretch",
-        key="topology_figure",
-    )
-    st.plotly_chart(
-        build_voltage_profile_figure(trace.steps, selected_step),
-        width="stretch",
-        key="voltage_profile_figure",
-    )
-    col_rmse, col_obs, col_flags = st.columns(3)
-    with col_rmse:
-        st.metric("WLS Voltage RMSE (p.u.)", f"{selected_trace.voltage_rmse_pu:.5f}")
-    with col_obs:
-        st.metric("Observability (%)", f"{selected_trace.observability_pct:.1f}")
-    with col_flags:
-        st.metric("Bad-Data Flags", str(len(selected_trace.bad_data_flags)))
-    if selected_trace.bad_data_flags:
-        st.warning(
-            "Flagged measurements: " + ", ".join(selected_trace.bad_data_flags)
+    kpi_columns = st.columns(6)
+    with kpi_columns[0]:
+        st.metric(
+            "Direct Observability (%)",
+            f"{grid_state.observability_summary.direct_observability_pct:.1f}",
+            f"{grid_state.observability_summary.direct_sensor_buses} direct / "
+            f"{grid_state.observability_summary.pseudo_estimated_buses} pseudo",
         )
+    with kpi_columns[1]:
+        rmse_text = (
+            f"{grid_state.wls_metrics.rmse_pu:.5f}"
+            if grid_state.wls_metrics.rmse_pu is not None
+            else "N/A"
+        )
+        st.metric(
+            "WLS Solve Time & RMSE (p.u.)",
+            f"{grid_state.wls_metrics.solve_time_ms:.2f} ms",
+            f"RMSE {rmse_text}",
+        )
+    with kpi_columns[2]:
+        st.metric(
+            "Voltage Violations (Total / Unmetered Caught)",
+            f"{grid_state.voltage_summary.total_voltage_violations} / "
+            f"{grid_state.voltage_summary.unmetered_voltage_violations_caught}",
+            f"V {grid_state.voltage_summary.v_min_pu:.4f}-"
+            f"{grid_state.voltage_summary.v_max_pu:.4f} p.u.",
+        )
+    with kpi_columns[3]:
+        max_vuf = (
+            grid_state.top_unbalanced_buses[0].vuf_pct
+            if grid_state.top_unbalanced_buses
+            else 0.0
+        )
+        st.metric(
+            "Max Phase Unbalance (VUF %)",
+            f"{max_vuf:.2f}%",
+            f"chi2 J {grid_state.wls_metrics.chi_square_j:.2f}",
+        )
+    with kpi_columns[4]:
+        st.metric(
+            "Reverse Power Flow Branches",
+            str(len(grid_state.reverse_power_flow_branches)),
+            "threshold > 5.0 kW",
+        )
+    with kpi_columns[5]:
+        st.metric(
+            "7th ONNX Anomaly Status",
+            grid_state.anomaly_classification.mode,
+            f"{grid_state.anomaly_classification.confidence * 100.0:.1f}% "
+            f"({grid_state.anomaly_classification.plugin_id})",
+        )
+    st.caption(
+        f"WLS converged={grid_state.wls_metrics.converged} | "
+        f"chi_square_passed={grid_state.wls_metrics.chi_square_passed} | "
+        f"max_lnr={grid_state.wls_metrics.max_lnr:.2f} | "
+        f"topology_consistent={grid_state.topology_consistent}"
+    )
+
+    st.plotly_chart(
+        build_grid_bus_voltage_figure(observability),
+        width="stretch",
+        key="grid_bus_voltage_figure",
+    )
+    if trace is not None and selected_trace is not None:
+        highlighted = tuple(
+            step.split(" ", 1)[-1]
+            for step in selected_trace.flisr_switching_steps
+        )
+        st.plotly_chart(
+            build_feeder_topology_figure(
+                trace.topology_edges,
+                selected_trace.bus_voltages_pu,
+                highlighted_switches=highlighted,
+            ),
+            width="stretch",
+            key="topology_figure",
+        )
+    else:
+        st.info(
+            "Run a scenario to populate the live topology map; observability "
+            "and audit diagnostics remain available."
+        )
+
+    st.subheader("Constraint & Hotspot Tables")
+    hotspot_col, reverse_col = st.columns(2)
+    with hotspot_col:
+        st.markdown("#### Phase Unbalance Hotspots (Top 3-Phase Buses)")
+        if grid_state.top_unbalanced_buses:
+            st.dataframe(
+                [
+                    {
+                        "rank": item.rank,
+                        "bus_id": item.bus_id,
+                        "vuf_pct": round(item.vuf_pct, 3),
+                        "v2_v1_ratio": round(item.v2_v1_ratio, 5),
+                        "severity": item.severity,
+                        "exceeds_warning": item.exceeds_warning,
+                        "exceeds_critical": item.exceeds_critical,
+                    }
+                    for item in grid_state.top_unbalanced_buses
+                ],
+                width="stretch",
+                hide_index=True,
+                key="grid_unbalance_table",
+            )
+        else:
+            st.info("No three-phase bus unbalance ranking available yet.")
+    with reverse_col:
+        st.markdown("#### Reverse Power Flow Branches")
+        if grid_state.reverse_power_flow_branches:
+            st.dataframe(
+                [
+                    {
+                        "branch_name": item.branch_name,
+                        "from_bus": item.from_bus,
+                        "to_bus": item.to_bus,
+                        "p_reverse_kw": round(item.p_reverse_kw, 2),
+                        "local_voltage_rise_pu": round(
+                            item.local_voltage_rise_pu, 4
+                        ),
+                    }
+                    for item in grid_state.reverse_power_flow_branches
+                ],
+                width="stretch",
+                hide_index=True,
+                key="grid_reverse_flow_table",
+            )
+        else:
+            st.info("No reverse active power flow branches above 5 kW.")
+    st.markdown("#### Emerging Thermal / Loading Constraints")
+    if grid_state.emerging_constraints:
+        st.dataframe(
+            [
+                {
+                    "element_id": item.element_id,
+                    "element_type": item.element_type,
+                    "loading_pct": round(item.loading_pct, 2),
+                    "status": item.status,
+                    "rated_value": round(item.rated_value, 2),
+                    "measured_value": round(item.measured_value, 2),
+                    "phase": item.phase,
+                }
+                for item in grid_state.emerging_constraints
+            ],
+            width="stretch",
+            hide_index=True,
+            key="grid_constraint_table",
+        )
+    else:
+        st.info("No emerging thermal or loading constraints flagged.")
+
+    st.subheader("Bad-Data Localization & Switch Topology Consistency")
+    if grid_state.bad_data_candidates:
+        st.dataframe(
+            [
+                {
+                    "bus_id": item.bus_id,
+                    "phase": item.phase,
+                    "sensor_source": item.sensor_source,
+                    "measured_pu": round(item.measured_pu, 5),
+                    "estimated_pu": round(item.estimated_pu, 5),
+                    "normalized_residual": round(item.normalized_residual, 3),
+                    "is_bad_data": item.is_bad_data,
+                }
+                for item in grid_state.bad_data_candidates[:10]
+            ],
+            width="stretch",
+            hide_index=True,
+            key="grid_bad_data_table",
+        )
+    else:
+        st.info("No bad-data residual candidates recorded.")
+    if grid_state.topology_consistent:
+        st.success(
+            "Topology consistent: True — no unreported switch-state mismatch."
+        )
+    else:
+        st.warning("Topology consistent: False — mismatch candidates detected.")
+        st.dataframe(
+            [
+                {
+                    "switch_id": item.switch_id,
+                    "from_bus": item.from_bus,
+                    "to_bus": item.to_bus,
+                    "assumed_state": item.assumed_state,
+                    "inferred_state": item.inferred_state,
+                    "delta_v_pu": round(item.delta_v_pu, 4),
+                    "confidence": round(item.confidence, 3),
+                    "evidence": item.evidence,
+                }
+                for item in grid_state.topology_candidates
+            ],
+            width="stretch",
+            hide_index=True,
+            key="grid_topology_candidates_table",
+        )
+    if grid_state.ecrio_alerts:
+        st.markdown("#### Ecrio Monitoring Alerts (iota-e / iota-dm)")
+        for alert in grid_state.ecrio_alerts:
+            st.warning(
+                f"[{alert.interface_tag} | {alert.severity.value}] "
+                f"{alert.condition}: {alert.summary} — {alert.recommended_action}"
+            )
+
+    st.subheader("Interactive Topology & Bad-Data Audit (Read-Only)")
+    st.caption(
+        "Each audit runs WLS + LNR + TopologyConsistencyChecker + the 7th ONNX "
+        "grid_anomaly_detector on an isolated snapshot; no .dss files or live "
+        "pipeline state are modified."
+    )
+    control_cols = st.columns(4)
+    with control_cols[0]:
+        audit_mode = str(
+            st.selectbox(
+                "Audit Mode",
+                options=[
+                    "LIVE_CHECK",
+                    "INJECT_SENSOR_BIAS",
+                    "INJECT_SWITCH_MISMATCH",
+                ],
+                key="grid_audit_mode",
+            )
+        )
+    with control_cols[1]:
+        audit_target_bus = str(
+            st.text_input(
+                "Target Bus (optional)", value="", key="grid_audit_target_bus"
+            )
+        )
+    with control_cols[2]:
+        audit_target_switch = str(
+            st.text_input(
+                "Target Switch (optional)",
+                value="",
+                key="grid_audit_target_switch",
+            )
+        )
+    with control_cols[3]:
+        audit_bias = float(
+            st.number_input(
+                "Bias (p.u.)",
+                min_value=-0.25,
+                max_value=0.25,
+                value=0.10,
+                step=0.01,
+                key="grid_audit_bias_pu",
+            )
+        )
+    audit_result: TopologyAuditResponse | None = None
+    if st.button("Run Topology Audit", key="run_grid_topology_audit"):
+        try:
+            audit_result = client.run_topology_audit(
+                mode=audit_mode,
+                target_bus=audit_target_bus.strip() or None,
+                bias_pu=audit_bias,
+                target_switch=audit_target_switch.strip() or None,
+            )
+            st.success(
+                f"Audit {audit_result.audit_mode} completed: "
+                f"anomaly={audit_result.anomaly_mode} "
+                f"({audit_result.anomaly_confidence * 100.0:.1f}%)"
+            )
+        except Exception as exc:
+            st.error(f"Topology audit failed: {exc}")
+    if audit_result is not None:
+        result_cols = st.columns(4)
+        with result_cols[0]:
+            st.metric(
+                "Anomaly Mode",
+                audit_result.anomaly_mode,
+                f"{audit_result.anomaly_confidence * 100.0:.1f}% confidence",
+            )
+        with result_cols[1]:
+            st.metric(
+                "Chi-Square Passed",
+                str(audit_result.chi_square_passed),
+                f"J={audit_result.chi_square_j:.2f}",
+            )
+        with result_cols[2]:
+            st.metric("Max LNR", f"{audit_result.max_lnr:.2f}")
+        with result_cols[3]:
+            st.metric(
+                "Topology Consistent", str(audit_result.topology_consistent)
+            )
+        st.info(f"Recommended action: {audit_result.recommended_action}")
+        st.caption(
+            f"Ecrio alert payload: tag={audit_result.ecrio_alert_payload.interface_tag} "
+            f"severity={audit_result.ecrio_alert_payload.severity.value} "
+            f"condition={audit_result.ecrio_alert_payload.condition} "
+            f"proprietary_sdk_used={audit_result.ecrio_alert_payload.proprietary_sdk_used}"
+        )
+        if audit_result.bad_data_candidates:
+            st.dataframe(
+                [
+                    {
+                        "bus_id": item.bus_id,
+                        "phase": item.phase,
+                        "sensor_source": item.sensor_source,
+                        "normalized_residual": round(item.normalized_residual, 3),
+                        "is_bad_data": item.is_bad_data,
+                    }
+                    for item in audit_result.bad_data_candidates[:10]
+                ],
+                width="stretch",
+                hide_index=True,
+                key="grid_audit_bad_data_table",
+            )
+        if audit_result.topology_candidates:
+            st.dataframe(
+                [
+                    {
+                        "switch_id": item.switch_id,
+                        "assumed_state": item.assumed_state,
+                        "inferred_state": item.inferred_state,
+                        "delta_v_pu": round(item.delta_v_pu, 4),
+                        "confidence": round(item.confidence, 3),
+                        "evidence": item.evidence,
+                    }
+                    for item in audit_result.topology_candidates
+                ],
+                width="stretch",
+                hide_index=True,
+                key="grid_audit_topology_table",
+            )
 
 
 def _format_minutes(value: float | None) -> str:
@@ -1181,7 +1490,7 @@ def render_app(client: DashboardClient) -> None:
         tab_field,
     ) = st.tabs(
         [
-            "Topology & Visibility (M4)",
+            "Grid Monitoring & State Estimation (M4)",
             "Transformer Health (M1)",
             "Fault & FLISR (M2)",
             "Renewable EMS / Microgrid (M3)",
@@ -1190,7 +1499,7 @@ def render_app(client: DashboardClient) -> None:
         ]
     )
     with tab_topology:
-        _render_topology_tab(trace, selected_step, selected_trace)
+        _render_topology_tab(client, trace, selected_step, selected_trace)
     with tab_transformer:
         _render_transformer_tab(trace, selected_step, selected_trace, fleet)
     with tab_flisr:

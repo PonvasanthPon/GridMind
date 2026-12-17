@@ -52,9 +52,9 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     schema = schema_response.json()
     assert schema["openapi"].startswith("3.1")
     assert set(schema["paths"]) >= REQUIRED_PATHS
-    assert len(schema["paths"]) == 24
+    assert len(schema["paths"]) == 27
     operation_count = sum(len(methods) for methods in schema["paths"].values())
-    assert operation_count == 25
+    assert operation_count == 28
     assert schema["info"]["title"] == (
         "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)"
     )
@@ -88,7 +88,7 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     assert health_response.status_code == 200
     health = health_response.json()
     assert health["status"] == "HEALTHY"
-    assert health["loaded_plugins_count"] == 6
+    assert health["loaded_plugins_count"] == 7
     assert health["connectivity_mode"] == "ONLINE"
     assert health["sqlite_journal_mode"] == "wal"
     assert health["compatibility_profile"]["proprietary_sdk_used"] is False
@@ -105,6 +105,7 @@ def test_onnx_plugin_registry_and_live_inference_endpoints(client: TestClient) -
         "transformer_fault_mode",
         "fault_classifier",
         "microgrid_renewable_forecast",
+        "grid_anomaly_detector",
         "pv_load_forecast",
         "ntl_ranker",
     }

@@ -1,13 +1,852 @@
 {
+  "$defs": {
+    "BadDataCandidate": {
+      "additionalProperties": false,
+      "description": "Ranked per-measurement normalized residual candidate.",
+      "properties": {
+        "bus_id": {
+          "title": "Bus Id",
+          "type": "string"
+        },
+        "estimated_pu": {
+          "title": "Estimated Pu",
+          "type": "number"
+        },
+        "is_bad_data": {
+          "default": false,
+          "title": "Is Bad Data",
+          "type": "boolean"
+        },
+        "measured_pu": {
+          "title": "Measured Pu",
+          "type": "number"
+        },
+        "normalized_residual": {
+          "minimum": 0.0,
+          "title": "Normalized Residual",
+          "type": "number"
+        },
+        "phase": {
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Phase",
+          "type": "integer"
+        },
+        "sensor_source": {
+          "enum": [
+            "SUBSTATION_SCADA",
+            "TRANSFORMER_MONITOR",
+            "SMART_METER_AMI",
+            "PSEUDO_MEASUREMENT"
+          ],
+          "title": "Sensor Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bus_id",
+        "phase",
+        "sensor_source",
+        "measured_pu",
+        "estimated_pu",
+        "normalized_residual"
+      ],
+      "title": "BadDataCandidate",
+      "type": "object"
+    },
+    "BusObservabilityEntry": {
+      "additionalProperties": false,
+      "description": "Per-bus reconstructed state, uncertainty and visibility classification.",
+      "properties": {
+        "ansi_status": {
+          "enum": [
+            "NORMAL",
+            "RANGE_A_WARN",
+            "RANGE_B_VIOLATION"
+          ],
+          "title": "Ansi Status",
+          "type": "string"
+        },
+        "bus_id": {
+          "title": "Bus Id",
+          "type": "string"
+        },
+        "estimated_v_pu": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Estimated V Pu",
+          "type": "object"
+        },
+        "observability_tier": {
+          "enum": [
+            "DIRECT_SENSOR",
+            "PSEUDO_ESTIMATED"
+          ],
+          "title": "Observability Tier",
+          "type": "string"
+        },
+        "phases_present": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Phases Present",
+          "type": "array"
+        },
+        "posterior_sigma_pu": {
+          "minimum": 0.0,
+          "title": "Posterior Sigma Pu",
+          "type": "number"
+        },
+        "sensor_source": {
+          "enum": [
+            "SUBSTATION_SCADA",
+            "TRANSFORMER_MONITOR",
+            "SMART_METER_AMI",
+            "PSEUDO_MEASUREMENT"
+          ],
+          "title": "Sensor Source",
+          "type": "string"
+        },
+        "v2_v1_ratio": {
+          "minimum": 0.0,
+          "title": "V2 V1 Ratio",
+          "type": "number"
+        },
+        "vuf_pct": {
+          "minimum": 0.0,
+          "title": "Vuf Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bus_id",
+        "phases_present",
+        "observability_tier",
+        "sensor_source",
+        "estimated_v_pu",
+        "posterior_sigma_pu",
+        "ansi_status",
+        "vuf_pct",
+        "v2_v1_ratio"
+      ],
+      "title": "BusObservabilityEntry",
+      "type": "object"
+    },
+    "FeederObservabilityMap": {
+      "additionalProperties": false,
+      "description": "Full-feeder observability, posterior uncertainty and chi-square summary.",
+      "properties": {
+        "buses": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BusObservabilityEntry"
+          },
+          "title": "Buses",
+          "type": "array"
+        },
+        "chi_square_j": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Chi Square J",
+          "type": "number"
+        },
+        "chi_square_passed": {
+          "default": true,
+          "title": "Chi Square Passed",
+          "type": "boolean"
+        },
+        "chi_square_threshold": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Chi Square Threshold",
+          "type": "number"
+        },
+        "degrees_of_freedom": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Degrees Of Freedom",
+          "type": "integer"
+        },
+        "direct_observability_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Direct Observability Pct",
+          "type": "number"
+        },
+        "direct_sensor_buses": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Direct Sensor Buses",
+          "type": "integer"
+        },
+        "feeder_id": {
+          "title": "Feeder Id",
+          "type": "string"
+        },
+        "mean_posterior_sigma_direct_pu": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Mean Posterior Sigma Direct Pu",
+          "type": "number"
+        },
+        "mean_posterior_sigma_pseudo_pu": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Mean Posterior Sigma Pseudo Pu",
+          "type": "number"
+        },
+        "pseudo_estimated_buses": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Pseudo Estimated Buses",
+          "type": "integer"
+        },
+        "schema_version": {
+          "default": "1.0.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "sim_step": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Sim Step",
+          "type": "integer"
+        },
+        "source_counts": {
+          "$ref": "#/$defs/MeasurementSourceCounts"
+        },
+        "timestamp_utc": {
+          "format": "date-time",
+          "title": "Timestamp Utc",
+          "type": "string"
+        },
+        "total_buses": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total Buses",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "feeder_id",
+        "timestamp_utc"
+      ],
+      "title": "FeederObservabilityMap",
+      "type": "object"
+    },
+    "GridAnomalyClassification": {
+      "additionalProperties": false,
+      "description": "7th ONNX plugin classification with deterministic guardrail metadata.",
+      "properties": {
+        "class_index": {
+          "default": 0,
+          "maximum": 4,
+          "minimum": 0,
+          "title": "Class Index",
+          "type": "integer"
+        },
+        "class_probabilities": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Class Probabilities",
+          "type": "object"
+        },
+        "confidence": {
+          "default": 1.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "guardrail_applied": {
+          "default": false,
+          "title": "Guardrail Applied",
+          "type": "boolean"
+        },
+        "latency_ms": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Latency Ms",
+          "type": "number"
+        },
+        "mode": {
+          "default": "NORMAL_STATE",
+          "enum": [
+            "NORMAL_STATE",
+            "SENSOR_BAD_DATA_OR_BIAS",
+            "TOPOLOGY_MISMATCH",
+            "VOLTAGE_OR_REVERSE_FLOW_STRESS",
+            "PHASE_UNBALANCE_OR_OVERLOAD"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "plugin_id": {
+          "const": "grid_anomaly_detector",
+          "default": "grid_anomaly_detector",
+          "title": "Plugin Id",
+          "type": "string"
+        },
+        "raw_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "NORMAL_STATE",
+                "SENSOR_BAD_DATA_OR_BIAS",
+                "TOPOLOGY_MISMATCH",
+                "VOLTAGE_OR_REVERSE_FLOW_STRESS",
+                "PHASE_UNBALANCE_OR_OVERLOAD"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Mode"
+        }
+      },
+      "title": "GridAnomalyClassification",
+      "type": "object"
+    },
+    "GridConstraintAudit": {
+      "additionalProperties": false,
+      "description": "Six-category distribution-grid visibility and constraint audit.",
+      "properties": {
+        "bad_data_candidates": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/BadDataCandidate"
+          },
+          "title": "Bad Data Candidates",
+          "type": "array"
+        },
+        "chi_square_j": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Chi Square J",
+          "type": "number"
+        },
+        "chi_square_ratio": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Chi Square Ratio",
+          "type": "number"
+        },
+        "chi_square_threshold": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Chi Square Threshold",
+          "type": "number"
+        },
+        "coherent_zone_residual_ratio": {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Coherent Zone Residual Ratio",
+          "type": "number"
+        },
+        "direct_observability_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Direct Observability Pct",
+          "type": "number"
+        },
+        "emerging_constraints": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/LoadingConstraintRecord"
+          },
+          "title": "Emerging Constraints",
+          "type": "array"
+        },
+        "feature_vector": {
+          "default": [],
+          "items": {
+            "type": "number"
+          },
+          "title": "Feature Vector",
+          "type": "array"
+        },
+        "feeder_id": {
+          "default": "",
+          "title": "Feeder Id",
+          "type": "string"
+        },
+        "lnr_exceed_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Lnr Exceed Count",
+          "type": "integer"
+        },
+        "max_lnr": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Max Lnr",
+          "type": "number"
+        },
+        "max_loading_pct": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Max Loading Pct",
+          "type": "number"
+        },
+        "max_reverse_flow_kw": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Max Reverse Flow Kw",
+          "type": "number"
+        },
+        "max_switch_delta_v_pu": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Max Switch Delta V Pu",
+          "type": "number"
+        },
+        "max_v2_v1_ratio": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Max V2 V1 Ratio",
+          "type": "number"
+        },
+        "max_vuf_pct": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Max Vuf Pct",
+          "type": "number"
+        },
+        "phase_imbalance_hotspots": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PhaseImbalanceHotspot"
+          },
+          "title": "Phase Imbalance Hotspots",
+          "type": "array"
+        },
+        "reverse_power_flow_branches": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ReversePowerFlowBranch"
+          },
+          "title": "Reverse Power Flow Branches",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": "1.0.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "sim_step": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Sim Step",
+          "type": "integer"
+        },
+        "top_unbalanced_buses": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PhaseImbalanceHotspot"
+          },
+          "title": "Top Unbalanced Buses",
+          "type": "array"
+        },
+        "topology_candidates": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TopologyMismatchCandidate"
+          },
+          "title": "Topology Candidates",
+          "type": "array"
+        },
+        "topology_consistent": {
+          "default": true,
+          "title": "Topology Consistent",
+          "type": "boolean"
+        },
+        "total_voltage_violations": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Total Voltage Violations",
+          "type": "integer"
+        },
+        "unmetered_violation_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Unmetered Violation Count",
+          "type": "integer"
+        },
+        "unmetered_voltage_violations_caught": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Unmetered Voltage Violations Caught",
+          "type": "integer"
+        },
+        "voltage_violations": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/VoltageViolationRecord"
+          },
+          "title": "Voltage Violations",
+          "type": "array"
+        }
+      },
+      "title": "GridConstraintAudit",
+      "type": "object"
+    },
+    "LoadingConstraintRecord": {
+      "additionalProperties": false,
+      "description": "Transformer or line loading constraint evaluation.",
+      "properties": {
+        "element_id": {
+          "title": "Element Id",
+          "type": "string"
+        },
+        "element_type": {
+          "enum": [
+            "transformer",
+            "line"
+          ],
+          "title": "Element Type",
+          "type": "string"
+        },
+        "loading_pct": {
+          "minimum": 0.0,
+          "title": "Loading Pct",
+          "type": "number"
+        },
+        "measured_value": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Measured Value",
+          "type": "number"
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phase"
+        },
+        "rated_value": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Rated Value",
+          "type": "number"
+        },
+        "status": {
+          "enum": [
+            "NORMAL",
+            "EMERGING_CONSTRAINT",
+            "OVERLOAD"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "element_id",
+        "element_type",
+        "loading_pct",
+        "status"
+      ],
+      "title": "LoadingConstraintRecord",
+      "type": "object"
+    },
+    "MeasurementSourceCounts": {
+      "additionalProperties": false,
+      "description": "Per-source node measurement counts (direct sources + pseudo priors).",
+      "properties": {
+        "pseudo_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Pseudo Count",
+          "type": "integer"
+        },
+        "smart_meter_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Smart Meter Count",
+          "type": "integer"
+        },
+        "substation_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Substation Count",
+          "type": "integer"
+        },
+        "transformer_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Transformer Count",
+          "type": "integer"
+        }
+      },
+      "title": "MeasurementSourceCounts",
+      "type": "object"
+    },
+    "PhaseImbalanceHotspot": {
+      "additionalProperties": false,
+      "description": "One three-phase bus ranked by NEMA VUF and Fortescue V2/V1 ratio.",
+      "properties": {
+        "bus_id": {
+          "title": "Bus Id",
+          "type": "string"
+        },
+        "exceeds_critical": {
+          "default": false,
+          "title": "Exceeds Critical",
+          "type": "boolean"
+        },
+        "exceeds_warning": {
+          "default": false,
+          "title": "Exceeds Warning",
+          "type": "boolean"
+        },
+        "rank": {
+          "minimum": 1,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "severity": {
+          "default": "NORMAL",
+          "enum": [
+            "NORMAL",
+            "WARNING",
+            "CRITICAL"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "v2_v1_ratio": {
+          "minimum": 0.0,
+          "title": "V2 V1 Ratio",
+          "type": "number"
+        },
+        "vuf_pct": {
+          "minimum": 0.0,
+          "title": "Vuf Pct",
+          "type": "number"
+        }
+      },
+      "required": [
+        "rank",
+        "bus_id",
+        "vuf_pct",
+        "v2_v1_ratio"
+      ],
+      "title": "PhaseImbalanceHotspot",
+      "type": "object"
+    },
+    "ReversePowerFlowBranch": {
+      "additionalProperties": false,
+      "description": "Branch carrying sustained active power from downstream toward source.",
+      "properties": {
+        "branch_name": {
+          "title": "Branch Name",
+          "type": "string"
+        },
+        "downstream_voltage_pu": {
+          "title": "Downstream Voltage Pu",
+          "type": "number"
+        },
+        "from_bus": {
+          "title": "From Bus",
+          "type": "string"
+        },
+        "local_voltage_rise_pu": {
+          "title": "Local Voltage Rise Pu",
+          "type": "number"
+        },
+        "p_from_to_kw": {
+          "title": "P From To Kw",
+          "type": "number"
+        },
+        "p_reverse_kw": {
+          "minimum": 0.0,
+          "title": "P Reverse Kw",
+          "type": "number"
+        },
+        "to_bus": {
+          "title": "To Bus",
+          "type": "string"
+        },
+        "upstream_voltage_pu": {
+          "title": "Upstream Voltage Pu",
+          "type": "number"
+        }
+      },
+      "required": [
+        "branch_name",
+        "from_bus",
+        "to_bus",
+        "p_from_to_kw",
+        "p_reverse_kw",
+        "downstream_voltage_pu",
+        "upstream_voltage_pu",
+        "local_voltage_rise_pu"
+      ],
+      "title": "ReversePowerFlowBranch",
+      "type": "object"
+    },
+    "TopologyMismatchCandidate": {
+      "additionalProperties": false,
+      "description": "Ranked unreported switch-state mismatch evidence.",
+      "properties": {
+        "assumed_state": {
+          "enum": [
+            "OPEN",
+            "CLOSED"
+          ],
+          "title": "Assumed State",
+          "type": "string"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "delta_v_pu": {
+          "minimum": 0.0,
+          "title": "Delta V Pu",
+          "type": "number"
+        },
+        "evidence": {
+          "title": "Evidence",
+          "type": "string"
+        },
+        "from_bus": {
+          "title": "From Bus",
+          "type": "string"
+        },
+        "inferred_state": {
+          "enum": [
+            "OPEN",
+            "CLOSED"
+          ],
+          "title": "Inferred State",
+          "type": "string"
+        },
+        "switch_id": {
+          "title": "Switch Id",
+          "type": "string"
+        },
+        "to_bus": {
+          "title": "To Bus",
+          "type": "string"
+        }
+      },
+      "required": [
+        "switch_id",
+        "from_bus",
+        "to_bus",
+        "assumed_state",
+        "inferred_state",
+        "delta_v_pu",
+        "confidence",
+        "evidence"
+      ],
+      "title": "TopologyMismatchCandidate",
+      "type": "object"
+    },
+    "VoltageViolationRecord": {
+      "additionalProperties": false,
+      "description": "One bus-phase ANSI C84.1 voltage range warning or violation.",
+      "properties": {
+        "ansi_status": {
+          "enum": [
+            "RANGE_A_WARN",
+            "RANGE_B_VIOLATION"
+          ],
+          "title": "Ansi Status",
+          "type": "string"
+        },
+        "bus_id": {
+          "title": "Bus Id",
+          "type": "string"
+        },
+        "observability_tier": {
+          "enum": [
+            "DIRECT_SENSOR",
+            "PSEUDO_ESTIMATED"
+          ],
+          "title": "Observability Tier",
+          "type": "string"
+        },
+        "phase": {
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Phase",
+          "type": "integer"
+        },
+        "voltage_pu": {
+          "minimum": 0.0,
+          "title": "Voltage Pu",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bus_id",
+        "phase",
+        "voltage_pu",
+        "ansi_status",
+        "observability_tier"
+      ],
+      "title": "VoltageViolationRecord",
+      "type": "object"
+    }
+  },
   "additionalProperties": false,
   "description": "Contract 2 - Module 4 (3-phase WLS state estimation) -> all modules.",
   "properties": {
+    "anomaly_classification": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GridAnomalyClassification"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "bad_data_candidates": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/BadDataCandidate"
+      },
+      "title": "Bad Data Candidates",
+      "type": "array"
+    },
     "bad_data_flags": {
       "items": {
         "type": "string"
       },
       "title": "Bad Data Flags",
       "type": "array"
+    },
+    "constraint_audit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GridConstraintAudit"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "converged": {
       "title": "Converged",
@@ -42,6 +881,17 @@
       "title": "Max Normalized Residual",
       "type": "number"
     },
+    "observability_map": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FeederObservabilityMap"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "observability_pct": {
       "maximum": 100.0,
       "minimum": 0.0,
@@ -63,10 +913,34 @@
       "title": "Solve Time Ms",
       "type": "number"
     },
+    "source_counts": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MeasurementSourceCounts"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "timestamp_utc": {
       "format": "date-time",
       "title": "Timestamp Utc",
       "type": "string"
+    },
+    "topology_candidates": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/TopologyMismatchCandidate"
+      },
+      "title": "Topology Candidates",
+      "type": "array"
+    },
+    "topology_consistent": {
+      "default": true,
+      "title": "Topology Consistent",
+      "type": "boolean"
     },
     "voltage_rmse_pu": {
       "anyOf": [

@@ -241,6 +241,8 @@ class OfflineResilienceBenchmarkResult(GridMindModel):
     pipeline_ieee123_median_ms: float = Field(ge=0.0)
     onnx_plugins_loaded: int = Field(ge=0)
     onnx_total_errors: int = Field(ge=0)
+    grid_anomaly_detector_p50_ms: float = Field(default=0.0, ge=0.0)
+    grid_anomaly_detector_p95_ms: float = Field(default=0.0, ge=0.0)
 
 
 class ModuleComparisonRow(GridMindModel):

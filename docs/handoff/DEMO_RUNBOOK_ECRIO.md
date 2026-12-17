@@ -48,7 +48,7 @@ curl -s http://127.0.0.1:8000/health
 Expected key fields:
 
 - `"status": "HEALTHY"`
-- `"loaded_plugins_count": 6` (plug-in names include `transformer_risk`, `transformer_fault_mode`, `fault_classifier`, `microgrid_renewable_forecast`, `pv_load_forecast`, `ntl_ranker`)
+- `"loaded_plugins_count": 7` (plug-in names include `transformer_risk`, `transformer_fault_mode`, `fault_classifier`, `microgrid_renewable_forecast`, `grid_anomaly_detector`, `pv_load_forecast`, `ntl_ranker`)
 - `"sqlite_journal_mode": "wal"`
 - `"connectivity_mode": "ONLINE"`
 - `"compatibility_profile": {"mode": "GENERIC_OPEN_API_EMULATION", "proprietary_sdk_used": false, ...}` with disclaimer `"Generic open-API compatibility adapter modeled on Ecrio documented interfaces; no proprietary Ecrio SDK binaries are executed."`
@@ -75,14 +75,15 @@ Expected key fields:
 
 1. Open `http://127.0.0.1:8000/docs`. Point out:
    - Title **GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)**, OpenAPI `3.1.0`, version `0.1.0`.
-   - **24 paths / 25 operations** spanning health, `iota-e` ONNX plugins, alerts/field workflows, connectivity/offline sync, MCPTT escalations, FLISR incidents, microgrid EMS status/schedule/mode (`Module 3`), and scenario replay.
+   - **27 paths / 28 operations** spanning health, `iota-e` ONNX plugins, alerts/field workflows, connectivity/offline sync, MCPTT escalations, FLISR incidents, microgrid EMS status/schedule/mode (`Module 3`), grid monitoring state/observability/topology audit (`Module 4`), and scenario replay.
    - The OpenAPI description explicitly states `proprietary_sdk_used is False` and that it is a generic open-API compatibility adapter with **no proprietary Ecrio SDK binaries** executed.
-2. Expand `GET /health` → **Try it out** → **Execute**. Highlight `HEALTHY`, `loaded_plugins_count: 6`, `sqlite_journal_mode: "wal"`, `compatibility_profile.proprietary_sdk_used: false`.
-3. Expand `GET /api/v1/plugins` → **Execute**. Show each of the 6 registry entries has `checksum_verified: true`, `execution_providers: ["CPUExecutionProvider"]`, and SHA-256 prefixes:
+2. Expand `GET /health` → **Try it out** → **Execute**. Highlight `HEALTHY`, `loaded_plugins_count: 7`, `sqlite_journal_mode: "wal"`, `compatibility_profile.proprietary_sdk_used: false`.
+3. Expand `GET /api/v1/plugins` → **Execute**. Show each of the 7 registry entries has `checksum_verified: true`, `execution_providers: ["CPUExecutionProvider"]`, and SHA-256 prefixes:
    - `transformer_risk`: `62508bd889b8`
    - `transformer_fault_mode`: `aa68f68b7af0`
    - `fault_classifier`: `9d612bf9a0d4`
    - `microgrid_renewable_forecast`: `15fe9f4cf947`
+   - `grid_anomaly_detector`: `b15167b04e0f`
    - `pv_load_forecast`: `bd140e9e5f30`
    - `ntl_ranker`: `5d95f242491d`
 4. Expand `POST /api/v1/infer/transformer_risk` → **Try it out**, paste this live inference payload, and **Execute**:
@@ -97,6 +98,13 @@ Expected key fields:
 
    Feature order is `load_factor_k`, `top_oil_temp_c`, `hot_spot_temp_c`, `thermal_residual_c`, `oil_residual_c`, `rate_of_rise_c_per_min`, `phase_unbalance_pct`, `log1p_aging_faa` (float32 `[batch, 8]`).
 5. Highlight the response: `checksum_verified: true`, `outputs.probabilities` is a 1×2 distribution summing to 1, and `latency_ms` is measured live per request. The committed benchmark measures the ONNX core at p50 `0.0150 ms` / p95 `0.0866 ms`; the API `latency_ms` includes HTTP/serialization overhead. Reiterate the explicit `proprietary_sdk_used: false` attribution.
+
+### Module 4 Grid Monitoring Spotlight (Optional 60 seconds in Swagger)
+
+- `GET /api/v1/grid/state` → three-phase WLS status, observability summary (`direct_sensor_buses` vs `pseudo_estimated_buses`, posterior sigma means), WLS/chi-square metrics, ANSI voltage violations (including blind-spot `unmetered_voltage_violations_caught`), phase unbalance hotspots, reverse power flow branches, emerging loading constraints, topology status and the 7th ONNX `grid_anomaly_detector` classification.
+- `GET /api/v1/grid/observability` → per-bus `BusObservabilityEntry` with `DIRECT_SENSOR` / `PSEUDO_ESTIMATED` tier, sensor source, estimated per-phase voltages, posterior `sigma_pu`, ANSI status, NEMA VUF % and Fortescue `V2/V1` ratio; filter with `only_violations=true` or `tier=DIRECT_SENSOR`.
+- `POST /api/v1/grid/topology/audit` → isolated read-only checks: `LIVE_CHECK` (clean `NORMAL_STATE`), `INJECT_SENSOR_BIAS` (LNR localizes biased bus, `topology_consistent: true`, `SENSOR_BAD_DATA_OR_BIAS`) and `INJECT_SWITCH_MISMATCH` (coherent switch-boundary/zone evidence, `topology_consistent: false`, `TOPOLOGY_MISMATCH`); out-of-range `bias_pu` returns HTTP 422.
+- In the Streamlit console open **Grid Monitoring & State Estimation (M4)** to show the KPI strip, interactive three-phase voltage profile with `DIRECT_SENSOR` / `PSEUDO_ESTIMATED` markers and ANSI bands, hotspot/reverse-flow/constraint tables, bad-data flags and the read-only audit control panel. All responses keep `integration_mode: GENERIC_OPEN_API_EMULATION` and `proprietary_sdk_used: false`.
 
 ### 01:30–04:00 | Scenario A — Transformer Thermal Early Warning + M1→M3 Coupling + Live Cloud Outage
 

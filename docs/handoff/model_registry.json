@@ -25,8 +25,8 @@
         }
       ],
       "manifest_path": "data/models/transformer_risk.manifest.json",
-      "measured_p50_ms": 0.057899000000000006,
-      "measured_p95_ms": 0.13350764999999995,
+      "measured_p50_ms": 0.051943,
+      "measured_p95_ms": 0.10557154999999999,
       "model_path": "data/models/transformer_risk.onnx",
       "module_owner": "transformer_intel",
       "name": "transformer_risk",
@@ -80,8 +80,8 @@
         }
       ],
       "manifest_path": "data/models/transformer_fault_mode.manifest.json",
-      "measured_p50_ms": 0.0369795,
-      "measured_p95_ms": 0.06303799999999998,
+      "measured_p50_ms": 0.034769999999999995,
+      "measured_p95_ms": 0.06001349999999998,
       "model_path": "data/models/transformer_fault_mode.onnx",
       "module_owner": "transformer_intel",
       "name": "transformer_fault_mode",
@@ -137,8 +137,8 @@
         }
       ],
       "manifest_path": "data/models/fault_classifier.manifest.json",
-      "measured_p50_ms": 0.059577000000000005,
-      "measured_p95_ms": 0.11657239999999996,
+      "measured_p50_ms": 0.0551485,
+      "measured_p95_ms": 0.07335289999999998,
       "model_path": "data/models/fault_classifier.onnx",
       "module_owner": "fault_flisr",
       "name": "fault_classifier",
@@ -194,8 +194,8 @@
         }
       ],
       "manifest_path": "data/models/pv_load_forecast.manifest.json",
-      "measured_p50_ms": 0.108309,
-      "measured_p95_ms": 0.157011,
+      "measured_p50_ms": 0.095204,
+      "measured_p95_ms": 0.132261,
       "model_path": "data/models/pv_load_forecast.onnx",
       "module_owner": "renewable_ems",
       "name": "pv_load_forecast",
@@ -247,8 +247,8 @@
         }
       ],
       "manifest_path": "data/models/microgrid_renewable_forecast.manifest.json",
-      "measured_p50_ms": 0.0194365,
-      "measured_p95_ms": 0.04438375,
+      "measured_p50_ms": 0.0187205,
+      "measured_p95_ms": 0.026347250000000003,
       "model_path": "data/models/microgrid_renewable_forecast.onnx",
       "module_owner": "renewable_ems",
       "name": "microgrid_renewable_forecast",
@@ -266,6 +266,65 @@
       "plugin_id": "microgrid_renewable_forecast",
       "sha256": "15fe9f4cf947072dda128032527b4a8e6959b0352fb727a4526ce4c14a6051e0",
       "size_bytes": 4591,
+      "version": "1.0.0"
+    },
+    {
+      "checksum_verified": true,
+      "description": "Physics-calibrated 14-feature distribution grid anomaly classifier (NORMAL_STATE, SENSOR_BAD_DATA_OR_BIAS, TOPOLOGY_MISMATCH, VOLTAGE_OR_REVERSE_FLOW_STRESS, PHASE_UNBALANCE_OR_OVERLOAD)",
+      "inputs": [
+        {
+          "dtype": "float32",
+          "feature_names": [
+            "v_min_pu",
+            "v_max_pu",
+            "v_spread_pu",
+            "max_vuf_pct",
+            "max_v2_v1_ratio",
+            "max_lnr",
+            "lnr_exceed_count",
+            "chi_square_ratio",
+            "max_switch_delta_v_pu",
+            "coherent_zone_residual_ratio",
+            "max_reverse_flow_kw",
+            "max_loading_pct",
+            "direct_observability_pct",
+            "unmetered_violation_count"
+          ],
+          "name": "features",
+          "shape": [
+            null,
+            14
+          ]
+        }
+      ],
+      "manifest_path": "data/models/grid_anomaly_detector.manifest.json",
+      "measured_p50_ms": 0.089478,
+      "measured_p95_ms": 0.12351204999999998,
+      "model_path": "data/models/grid_anomaly_detector.onnx",
+      "module_owner": "state_estimation",
+      "name": "grid_anomaly_detector",
+      "outputs": [
+        {
+          "dtype": "int64",
+          "feature_names": null,
+          "name": "label",
+          "shape": [
+            null
+          ]
+        },
+        {
+          "dtype": "float32",
+          "feature_names": null,
+          "name": "probabilities",
+          "shape": [
+            null,
+            5
+          ]
+        }
+      ],
+      "plugin_id": "grid_anomaly_detector",
+      "sha256": "b15167b04e0f09e1193395cec37b40da9b5ac241ac3426436b5a0aaaf7954402",
+      "size_bytes": 270994,
       "version": "1.0.0"
     },
     {
@@ -292,7 +351,7 @@
         }
       ],
       "manifest_path": "data/models/ntl_ranker.manifest.json",
-      "measured_p50_ms": 0.162135,
+      "measured_p50_ms": 0.236534,
       "measured_p95_ms": null,
       "model_path": "data/models/ntl_ranker.onnx",
       "module_owner": "energy_loss",

@@ -20,6 +20,8 @@ from gridmind.edge_runtime.ecrio_adapter import (
     EcrioGlassPayload,
     EcrioMobilePayload,
     EdgeGatewayHeartbeat,
+    GridObservabilityResponse,
+    GridStateMonitoringResponse,
     McpttEscalationTranscript,
     MicrogridModeRequest,
     MicrogridScheduleResponse,
@@ -28,6 +30,8 @@ from gridmind.edge_runtime.ecrio_adapter import (
     ScenarioExecutionSummary,
     ScenarioRunRequest,
     ScenarioTracePayload,
+    TopologyAuditRequest,
+    TopologyAuditResponse,
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode, SyncDrainReport
 from gridmind.schemas import (
@@ -455,6 +459,66 @@ class DashboardClient:
             "POST",
             "/api/v1/microgrid/mode",
             MicrogridStatusResponse,
+            json_body=body,
+        )
+
+    # ------------------------ grid monitoring (M4) -------------------------- #
+    def get_grid_state(self) -> GridStateMonitoringResponse:
+        if self._adapter is not None:
+            return self._adapter.get_grid_state()
+        return self._request_model(
+            "GET", "/api/v1/grid/state", GridStateMonitoringResponse
+        )
+
+    def get_grid_observability(
+        self,
+        *,
+        only_violations: bool = False,
+        tier: str = "ALL",
+    ) -> GridObservabilityResponse:
+        if self._adapter is not None:
+            validated_tier: Any = tier
+            return self._adapter.get_grid_observability(
+                only_violations=only_violations, tier=validated_tier
+            )
+        params: dict[str, str] = {
+            "only_violations": "true" if only_violations else "false",
+            "tier": tier,
+        }
+        return self._request_model(
+            "GET",
+            "/api/v1/grid/observability",
+            GridObservabilityResponse,
+            params=params,
+        )
+
+    def run_topology_audit(
+        self,
+        *,
+        mode: str = "LIVE_CHECK",
+        target_bus: str | None = None,
+        bias_pu: float = 0.10,
+        target_switch: str | None = None,
+    ) -> TopologyAuditResponse:
+        if self._adapter is not None:
+            request = TopologyAuditRequest.model_validate(
+                {
+                    "mode": mode,
+                    "target_bus": target_bus,
+                    "bias_pu": bias_pu,
+                    "target_switch": target_switch,
+                }
+            )
+            return self._adapter.run_topology_audit(request)
+        body: dict[str, object] = {"mode": mode, "bias_pu": bias_pu}
+        if target_bus is not None:
+            body["target_bus"] = target_bus
+        if target_switch is not None:
+            body["target_switch"] = target_switch
+        return self._request_model(
+            "POST",
+            "/api/v1/grid/topology/audit",
+            TopologyAuditResponse,
             json_body=body,
         )
 

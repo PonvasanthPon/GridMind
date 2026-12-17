@@ -138,8 +138,8 @@ def test_microgrid_rest_routes_and_mode_validation(tmp_path: Path) -> None:
         assert restored.json()["bess_soc_min_effective_pct"] == pytest.approx(15.0)
 
         paths = client.get("/openapi.json").json()["paths"]
-        assert len(paths) == 24
-        assert sum(len(methods) for methods in paths.values()) == 25
+        assert len(paths) == 27
+        assert sum(len(methods) for methods in paths.values()) == 28
         assert {
             "/api/v1/microgrid/status",
             "/api/v1/microgrid/schedule",
@@ -189,7 +189,7 @@ def test_scenario_c_microgrid_status_schedule_and_sixth_plugin_metrics(
         plugins = {
             entry["plugin_name"]: entry for entry in client.get("/api/v1/plugins").json()
         }
-        assert len(plugins) == 6
+        assert len(plugins) == 7
         assert plugins["microgrid_renewable_forecast"]["inference_count"] == 96
         assert plugins["microgrid_renewable_forecast"]["error_count"] == 0
         assert plugins["microgrid_renewable_forecast"]["checksum_verified"] is True

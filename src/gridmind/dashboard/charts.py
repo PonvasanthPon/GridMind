@@ -15,6 +15,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from gridmind.edge_runtime.ecrio_adapter import (
+    GridObservabilityResponse,
     MicrogridScheduleResponse,
     MicrogridStatusResponse,
     ScenarioStepTrace,
@@ -746,6 +747,92 @@ def build_microgrid_soc_figure(
         xaxis_title="Step offset (15 min)",
         yaxis_title="State of charge (%)",
         yaxis={"range": [0.0, 100.0]},
+        template="plotly_white",
+        legend={"orientation": "h", "y": -0.25},
+    )
+    return figure
+
+
+def build_grid_bus_voltage_figure(
+    observability: GridObservabilityResponse,
+) -> go.Figure:
+    """Three-phase reconstructed bus voltage profile with ANSI bands.
+
+    Markers distinguish directly measured buses (circles) from pseudo-estimated
+    blind spots (triangles); hover text reports sensor source, posterior
+    uncertainty and ANSI status.
+    """
+    buses = list(observability.buses)
+    figure = go.Figure()
+    colors = {"A": "#2563eb", "B": "#f59e0b", "C": "#16a34a"}
+    for phase in ("A", "B", "C"):
+        x_values: list[str] = []
+        y_values: list[float | None] = []
+        symbols: list[str] = []
+        hover: list[str] = []
+        for bus in buses:
+            value = bus.estimated_v_pu.get(phase)
+            if value is None:
+                continue
+            x_values.append(bus.bus_id)
+            y_values.append(float(value))
+            symbols.append(
+                "circle" if bus.observability_tier == "DIRECT_SENSOR" else "triangle-up"
+            )
+            hover.append(
+                f"Bus {bus.bus_id} phase {phase}<br>"
+                f"V={float(value):.4f} p.u.<br>"
+                f"tier={bus.observability_tier}<br>"
+                f"source={bus.sensor_source}<br>"
+                f"posterior_sigma={bus.posterior_sigma_pu:.5f} p.u.<br>"
+                f"ANSI={bus.ansi_status}<br>"
+                f"VUF={bus.vuf_pct:.2f}% V2/V1={bus.v2_v1_ratio:.4f}"
+            )
+        if x_values:
+            figure.add_trace(
+                go.Scatter(
+                    x=x_values,
+                    y=y_values,
+                    mode="markers",
+                    name=f"V{phase.lower()} (p.u.)",
+                    marker={
+                        "color": [colors[phase]] * len(x_values),
+                        "size": 7,
+                        "symbol": symbols,
+                        "line": {"width": 0.6, "color": "#0f172a"},
+                    },
+                    text=hover,
+                    hovertemplate="%{text}<extra></extra>",
+                )
+            )
+    x_axis: list[str] = [""] if not buses else [bus.bus_id for bus in buses]
+    for value, label, color in (
+        (0.95, "ANSI 0.95 p.u. lower", "#dc2626"),
+        (1.05, "ANSI 1.05 p.u. upper", "#dc2626"),
+        (0.917, "Range B 0.917 p.u.", "#7c3aed"),
+        (1.058, "Range B 1.058 p.u.", "#7c3aed"),
+    ):
+        figure.add_trace(
+            go.Scatter(
+                x=x_axis,
+                y=[value for _ in x_axis],
+                mode="lines",
+                name=label,
+                line={
+                    "color": color,
+                    "width": 1.1,
+                    "dash": "dash" if value in (0.95, 1.05) else "dot",
+                },
+                hoverinfo="skip",
+            )
+        )
+    figure.update_layout(
+        title=(
+            "Three-Phase Bus Voltage Profile & Observability Uncertainty "
+            f"({observability.feeder_id or 'n/a'})"
+        ),
+        xaxis_title="Bus ID",
+        yaxis_title="Estimated Voltage (p.u.)",
         template="plotly_white",
         legend={"orientation": "h", "y": -0.25},
     )

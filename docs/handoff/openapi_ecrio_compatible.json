@@ -22,6 +22,139 @@
         "title": "AlertActionRequest",
         "type": "object"
       },
+      "BadDataCandidate": {
+        "additionalProperties": false,
+        "description": "Ranked per-measurement normalized residual candidate.",
+        "properties": {
+          "bus_id": {
+            "title": "Bus Id",
+            "type": "string"
+          },
+          "estimated_pu": {
+            "title": "Estimated Pu",
+            "type": "number"
+          },
+          "is_bad_data": {
+            "default": false,
+            "title": "Is Bad Data",
+            "type": "boolean"
+          },
+          "measured_pu": {
+            "title": "Measured Pu",
+            "type": "number"
+          },
+          "normalized_residual": {
+            "minimum": 0.0,
+            "title": "Normalized Residual",
+            "type": "number"
+          },
+          "phase": {
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Phase",
+            "type": "integer"
+          },
+          "sensor_source": {
+            "enum": [
+              "SUBSTATION_SCADA",
+              "TRANSFORMER_MONITOR",
+              "SMART_METER_AMI",
+              "PSEUDO_MEASUREMENT"
+            ],
+            "title": "Sensor Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bus_id",
+          "phase",
+          "sensor_source",
+          "measured_pu",
+          "estimated_pu",
+          "normalized_residual"
+        ],
+        "title": "BadDataCandidate",
+        "type": "object"
+      },
+      "BusObservabilityEntry": {
+        "additionalProperties": false,
+        "description": "Per-bus reconstructed state, uncertainty and visibility classification.",
+        "properties": {
+          "ansi_status": {
+            "enum": [
+              "NORMAL",
+              "RANGE_A_WARN",
+              "RANGE_B_VIOLATION"
+            ],
+            "title": "Ansi Status",
+            "type": "string"
+          },
+          "bus_id": {
+            "title": "Bus Id",
+            "type": "string"
+          },
+          "estimated_v_pu": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Estimated V Pu",
+            "type": "object"
+          },
+          "observability_tier": {
+            "enum": [
+              "DIRECT_SENSOR",
+              "PSEUDO_ESTIMATED"
+            ],
+            "title": "Observability Tier",
+            "type": "string"
+          },
+          "phases_present": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Phases Present",
+            "type": "array"
+          },
+          "posterior_sigma_pu": {
+            "minimum": 0.0,
+            "title": "Posterior Sigma Pu",
+            "type": "number"
+          },
+          "sensor_source": {
+            "enum": [
+              "SUBSTATION_SCADA",
+              "TRANSFORMER_MONITOR",
+              "SMART_METER_AMI",
+              "PSEUDO_MEASUREMENT"
+            ],
+            "title": "Sensor Source",
+            "type": "string"
+          },
+          "v2_v1_ratio": {
+            "minimum": 0.0,
+            "title": "V2 V1 Ratio",
+            "type": "number"
+          },
+          "vuf_pct": {
+            "minimum": 0.0,
+            "title": "Vuf Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "bus_id",
+          "phases_present",
+          "observability_tier",
+          "sensor_source",
+          "estimated_v_pu",
+          "posterior_sigma_pu",
+          "ansi_status",
+          "vuf_pct",
+          "v2_v1_ratio"
+        ],
+        "title": "BusObservabilityEntry",
+        "type": "object"
+      },
       "ConnectivityAuditEntry": {
         "additionalProperties": false,
         "description": "One connectivity state-transition audit row.",
@@ -1249,6 +1382,496 @@
         "title": "GlassOverlaySteps",
         "type": "object"
       },
+      "GridAnomalyClassification": {
+        "additionalProperties": false,
+        "description": "7th ONNX plugin classification with deterministic guardrail metadata.",
+        "properties": {
+          "class_index": {
+            "default": 0,
+            "maximum": 4.0,
+            "minimum": 0.0,
+            "title": "Class Index",
+            "type": "integer"
+          },
+          "class_probabilities": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Class Probabilities",
+            "type": "object"
+          },
+          "confidence": {
+            "default": 1.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "guardrail_applied": {
+            "default": false,
+            "title": "Guardrail Applied",
+            "type": "boolean"
+          },
+          "latency_ms": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "type": "number"
+          },
+          "mode": {
+            "default": "NORMAL_STATE",
+            "enum": [
+              "NORMAL_STATE",
+              "SENSOR_BAD_DATA_OR_BIAS",
+              "TOPOLOGY_MISMATCH",
+              "VOLTAGE_OR_REVERSE_FLOW_STRESS",
+              "PHASE_UNBALANCE_OR_OVERLOAD"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "plugin_id": {
+            "const": "grid_anomaly_detector",
+            "default": "grid_anomaly_detector",
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "raw_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "NORMAL_STATE",
+                  "SENSOR_BAD_DATA_OR_BIAS",
+                  "TOPOLOGY_MISMATCH",
+                  "VOLTAGE_OR_REVERSE_FLOW_STRESS",
+                  "PHASE_UNBALANCE_OR_OVERLOAD"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Mode"
+          }
+        },
+        "title": "GridAnomalyClassification",
+        "type": "object"
+      },
+      "GridMonitoringAlertPayload": {
+        "additionalProperties": false,
+        "description": "Structured ``iota-e`` / ``iota-dm`` grid monitoring advisory.",
+        "properties": {
+          "alert_id": {
+            "title": "Alert Id",
+            "type": "string"
+          },
+          "asset_id": {
+            "default": "",
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "condition": {
+            "default": "NORMAL_STATE",
+            "title": "Condition",
+            "type": "string"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "interface_tag": {
+            "default": "iota-dm",
+            "enum": [
+              "iota-e",
+              "iota-dm",
+              "iota-dg"
+            ],
+            "title": "Interface Tag",
+            "type": "string"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "recommended_action": {
+            "default": "",
+            "title": "Recommended Action",
+            "type": "string"
+          },
+          "requires_operator_approval": {
+            "default": false,
+            "title": "Requires Operator Approval",
+            "type": "boolean"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/SeverityLevel",
+            "default": "INFO"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "timestamp_utc": {
+            "format": "date-time",
+            "title": "Timestamp Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alert_id",
+          "timestamp_utc"
+        ],
+        "title": "GridMonitoringAlertPayload",
+        "type": "object"
+      },
+      "GridObservabilityResponse": {
+        "additionalProperties": false,
+        "description": "Per-bus observability map, uncertainty and ANSI status.",
+        "properties": {
+          "buses": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BusObservabilityEntry"
+            },
+            "title": "Buses",
+            "type": "array"
+          },
+          "direct_observability_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Direct Observability Pct",
+            "type": "number"
+          },
+          "direct_sensor_buses": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Direct Sensor Buses",
+            "type": "integer"
+          },
+          "feeder_id": {
+            "default": "",
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "mean_posterior_sigma_direct_pu": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Mean Posterior Sigma Direct Pu",
+            "type": "number"
+          },
+          "mean_posterior_sigma_pseudo_pu": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Mean Posterior Sigma Pseudo Pu",
+            "type": "number"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "pseudo_estimated_buses": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Pseudo Estimated Buses",
+            "type": "integer"
+          },
+          "source_counts": {
+            "$ref": "#/components/schemas/MeasurementSourceCounts"
+          },
+          "step": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Step",
+            "type": "integer"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/GridObservabilitySummary"
+          },
+          "timestamp_utc": {
+            "format": "date-time",
+            "title": "Timestamp Utc",
+            "type": "string"
+          },
+          "total_buses": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Buses",
+            "type": "integer"
+          }
+        },
+        "title": "GridObservabilityResponse",
+        "type": "object"
+      },
+      "GridObservabilitySummary": {
+        "additionalProperties": false,
+        "description": "Feeder-level observability counts and posterior uncertainty means.",
+        "properties": {
+          "direct_observability_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Direct Observability Pct",
+            "type": "number"
+          },
+          "direct_sensor_buses": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Direct Sensor Buses",
+            "type": "integer"
+          },
+          "mean_posterior_sigma_direct_pu": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Mean Posterior Sigma Direct Pu",
+            "type": "number"
+          },
+          "mean_posterior_sigma_pseudo_pu": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Mean Posterior Sigma Pseudo Pu",
+            "type": "number"
+          },
+          "pseudo_estimated_buses": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Pseudo Estimated Buses",
+            "type": "integer"
+          },
+          "source_counts": {
+            "$ref": "#/components/schemas/MeasurementSourceCounts"
+          },
+          "total_buses": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Buses",
+            "type": "integer"
+          }
+        },
+        "title": "GridObservabilitySummary",
+        "type": "object"
+      },
+      "GridStateMonitoringResponse": {
+        "additionalProperties": false,
+        "description": "Live Module 4 grid state monitoring summary and anomaly classification.",
+        "properties": {
+          "anomaly_classification": {
+            "$ref": "#/components/schemas/GridAnomalyClassification"
+          },
+          "bad_data_candidates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BadDataCandidate"
+            },
+            "title": "Bad Data Candidates",
+            "type": "array"
+          },
+          "ecrio_alerts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GridMonitoringAlertPayload"
+            },
+            "title": "Ecrio Alerts",
+            "type": "array"
+          },
+          "emerging_constraints": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LoadingConstraintRecord"
+            },
+            "title": "Emerging Constraints",
+            "type": "array"
+          },
+          "feeder_id": {
+            "default": "",
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "observability_summary": {
+            "$ref": "#/components/schemas/GridObservabilitySummary"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "reverse_power_flow_branches": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReversePowerFlowBranch"
+            },
+            "title": "Reverse Power Flow Branches",
+            "type": "array"
+          },
+          "step": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Step",
+            "type": "integer"
+          },
+          "timestamp_utc": {
+            "format": "date-time",
+            "title": "Timestamp Utc",
+            "type": "string"
+          },
+          "top_unbalanced_buses": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PhaseImbalanceHotspot"
+            },
+            "title": "Top Unbalanced Buses",
+            "type": "array"
+          },
+          "topology_candidates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TopologyMismatchCandidate"
+            },
+            "title": "Topology Candidates",
+            "type": "array"
+          },
+          "topology_consistent": {
+            "default": true,
+            "title": "Topology Consistent",
+            "type": "boolean"
+          },
+          "voltage_summary": {
+            "$ref": "#/components/schemas/GridVoltageSummary"
+          },
+          "wls_metrics": {
+            "$ref": "#/components/schemas/GridWlsMetrics"
+          }
+        },
+        "title": "GridStateMonitoringResponse",
+        "type": "object"
+      },
+      "GridVoltageSummary": {
+        "additionalProperties": false,
+        "description": "Reconstructed voltage extrema and ANSI violation counts.",
+        "properties": {
+          "total_voltage_violations": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Voltage Violations",
+            "type": "integer"
+          },
+          "unmetered_voltage_violations_caught": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Unmetered Voltage Violations Caught",
+            "type": "integer"
+          },
+          "v_max_bus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "V Max Bus"
+          },
+          "v_max_pu": {
+            "default": 1.0,
+            "title": "V Max Pu",
+            "type": "number"
+          },
+          "v_min_bus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "V Min Bus"
+          },
+          "v_min_pu": {
+            "default": 1.0,
+            "title": "V Min Pu",
+            "type": "number"
+          }
+        },
+        "title": "GridVoltageSummary",
+        "type": "object"
+      },
+      "GridWlsMetrics": {
+        "additionalProperties": false,
+        "description": "Convergence, residual and chi-square statistics for the WLS solve.",
+        "properties": {
+          "chi_square_j": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Chi Square J",
+            "type": "number"
+          },
+          "chi_square_passed": {
+            "default": true,
+            "title": "Chi Square Passed",
+            "type": "boolean"
+          },
+          "chi_square_threshold": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Chi Square Threshold",
+            "type": "number"
+          },
+          "converged": {
+            "default": true,
+            "title": "Converged",
+            "type": "boolean"
+          },
+          "max_lnr": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Max Lnr",
+            "type": "number"
+          },
+          "rmse_pu": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rmse Pu"
+          },
+          "solve_time_ms": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Solve Time Ms",
+            "type": "number"
+          }
+        },
+        "title": "GridWlsMetrics",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1260,6 +1883,71 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LoadingConstraintRecord": {
+        "additionalProperties": false,
+        "description": "Transformer or line loading constraint evaluation.",
+        "properties": {
+          "element_id": {
+            "title": "Element Id",
+            "type": "string"
+          },
+          "element_type": {
+            "enum": [
+              "transformer",
+              "line"
+            ],
+            "title": "Element Type",
+            "type": "string"
+          },
+          "loading_pct": {
+            "minimum": 0.0,
+            "title": "Loading Pct",
+            "type": "number"
+          },
+          "measured_value": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Measured Value",
+            "type": "number"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "maximum": 3.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "rated_value": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Rated Value",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "NORMAL",
+              "EMERGING_CONSTRAINT",
+              "OVERLOAD"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "element_id",
+          "element_type",
+          "loading_pct",
+          "status"
+        ],
+        "title": "LoadingConstraintRecord",
         "type": "object"
       },
       "LossClassification": {
@@ -1370,6 +2058,38 @@
           "delivery_status"
         ],
         "title": "McpttEscalationTranscript",
+        "type": "object"
+      },
+      "MeasurementSourceCounts": {
+        "additionalProperties": false,
+        "description": "Per-source node measurement counts (direct sources + pseudo priors).",
+        "properties": {
+          "pseudo_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Pseudo Count",
+            "type": "integer"
+          },
+          "smart_meter_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Smart Meter Count",
+            "type": "integer"
+          },
+          "substation_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Substation Count",
+            "type": "integer"
+          },
+          "transformer_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Transformer Count",
+            "type": "integer"
+          }
+        },
+        "title": "MeasurementSourceCounts",
         "type": "object"
       },
       "MicrogridConstraintsVerified": {
@@ -1927,6 +2647,59 @@
         "title": "NtlAuditEvent",
         "type": "object"
       },
+      "PhaseImbalanceHotspot": {
+        "additionalProperties": false,
+        "description": "One three-phase bus ranked by NEMA VUF and Fortescue V2/V1 ratio.",
+        "properties": {
+          "bus_id": {
+            "title": "Bus Id",
+            "type": "string"
+          },
+          "exceeds_critical": {
+            "default": false,
+            "title": "Exceeds Critical",
+            "type": "boolean"
+          },
+          "exceeds_warning": {
+            "default": false,
+            "title": "Exceeds Warning",
+            "type": "boolean"
+          },
+          "rank": {
+            "minimum": 1.0,
+            "title": "Rank",
+            "type": "integer"
+          },
+          "severity": {
+            "default": "NORMAL",
+            "enum": [
+              "NORMAL",
+              "WARNING",
+              "CRITICAL"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "v2_v1_ratio": {
+            "minimum": 0.0,
+            "title": "V2 V1 Ratio",
+            "type": "number"
+          },
+          "vuf_pct": {
+            "minimum": 0.0,
+            "title": "Vuf Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "rank",
+          "bus_id",
+          "vuf_pct",
+          "v2_v1_ratio"
+        ],
+        "title": "PhaseImbalanceHotspot",
+        "type": "object"
+      },
       "PluginInferenceRequest": {
         "additionalProperties": false,
         "description": "Live ONNX inference request: tensor name -> 2D float batch.",
@@ -2176,6 +2949,57 @@
           "all_checks_passed"
         ],
         "title": "ProtectionSafetyReport",
+        "type": "object"
+      },
+      "ReversePowerFlowBranch": {
+        "additionalProperties": false,
+        "description": "Branch carrying sustained active power from downstream toward source.",
+        "properties": {
+          "branch_name": {
+            "title": "Branch Name",
+            "type": "string"
+          },
+          "downstream_voltage_pu": {
+            "title": "Downstream Voltage Pu",
+            "type": "number"
+          },
+          "from_bus": {
+            "title": "From Bus",
+            "type": "string"
+          },
+          "local_voltage_rise_pu": {
+            "title": "Local Voltage Rise Pu",
+            "type": "number"
+          },
+          "p_from_to_kw": {
+            "title": "P From To Kw",
+            "type": "number"
+          },
+          "p_reverse_kw": {
+            "minimum": 0.0,
+            "title": "P Reverse Kw",
+            "type": "number"
+          },
+          "to_bus": {
+            "title": "To Bus",
+            "type": "string"
+          },
+          "upstream_voltage_pu": {
+            "title": "Upstream Voltage Pu",
+            "type": "number"
+          }
+        },
+        "required": [
+          "branch_name",
+          "from_bus",
+          "to_bus",
+          "p_from_to_kw",
+          "p_reverse_kw",
+          "downstream_voltage_pu",
+          "upstream_voltage_pu",
+          "local_voltage_rise_pu"
+        ],
+        "title": "ReversePowerFlowBranch",
         "type": "object"
       },
       "RiskLevel": {
@@ -2946,6 +3770,192 @@
         "title": "SyncStatus",
         "type": "string"
       },
+      "TopologyAuditRequest": {
+        "additionalProperties": false,
+        "description": "Read-only topology / bad-data audit injection request.",
+        "properties": {
+          "bias_pu": {
+            "default": 0.1,
+            "maximum": 0.25,
+            "minimum": -0.25,
+            "title": "Bias Pu",
+            "type": "number"
+          },
+          "mode": {
+            "default": "LIVE_CHECK",
+            "enum": [
+              "LIVE_CHECK",
+              "INJECT_SENSOR_BIAS",
+              "INJECT_SWITCH_MISMATCH"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "target_bus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Bus"
+          },
+          "target_switch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Switch"
+          }
+        },
+        "title": "TopologyAuditRequest",
+        "type": "object"
+      },
+      "TopologyAuditResponse": {
+        "additionalProperties": false,
+        "description": "Result of one isolated topology consistency / bad-data audit.",
+        "properties": {
+          "anomaly_class_probabilities": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Anomaly Class Probabilities",
+            "type": "object"
+          },
+          "anomaly_confidence": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Anomaly Confidence",
+            "type": "number"
+          },
+          "anomaly_mode": {
+            "default": "NORMAL_STATE",
+            "enum": [
+              "NORMAL_STATE",
+              "SENSOR_BAD_DATA_OR_BIAS",
+              "TOPOLOGY_MISMATCH",
+              "VOLTAGE_OR_REVERSE_FLOW_STRESS",
+              "PHASE_UNBALANCE_OR_OVERLOAD"
+            ],
+            "title": "Anomaly Mode",
+            "type": "string"
+          },
+          "audit_mode": {
+            "enum": [
+              "LIVE_CHECK",
+              "INJECT_SENSOR_BIAS",
+              "INJECT_SWITCH_MISMATCH"
+            ],
+            "title": "Audit Mode",
+            "type": "string"
+          },
+          "bad_data_candidates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BadDataCandidate"
+            },
+            "title": "Bad Data Candidates",
+            "type": "array"
+          },
+          "chi_square_j": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Chi Square J",
+            "type": "number"
+          },
+          "chi_square_passed": {
+            "title": "Chi Square Passed",
+            "type": "boolean"
+          },
+          "ecrio_alert_payload": {
+            "$ref": "#/components/schemas/GridMonitoringAlertPayload"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "max_lnr": {
+            "minimum": 0.0,
+            "title": "Max Lnr",
+            "type": "number"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "recommended_action": {
+            "default": "",
+            "title": "Recommended Action",
+            "type": "string"
+          },
+          "target_bus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Bus"
+          },
+          "target_switch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Switch"
+          },
+          "topology_candidates": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TopologyMismatchCandidate"
+            },
+            "title": "Topology Candidates",
+            "type": "array"
+          },
+          "topology_consistent": {
+            "default": true,
+            "title": "Topology Consistent",
+            "type": "boolean"
+          },
+          "total_voltage_violations": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Voltage Violations",
+            "type": "integer"
+          },
+          "unmetered_voltage_violations_caught": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Unmetered Voltage Violations Caught",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "audit_mode",
+          "chi_square_passed",
+          "max_lnr",
+          "ecrio_alert_payload"
+        ],
+        "title": "TopologyAuditResponse",
+        "type": "object"
+      },
       "TopologyEdgeView": {
         "additionalProperties": false,
         "description": "Compact topology edge view for downstream dashboard visualization.",
@@ -2984,6 +3994,67 @@
           "is_closed"
         ],
         "title": "TopologyEdgeView",
+        "type": "object"
+      },
+      "TopologyMismatchCandidate": {
+        "additionalProperties": false,
+        "description": "Ranked unreported switch-state mismatch evidence.",
+        "properties": {
+          "assumed_state": {
+            "enum": [
+              "OPEN",
+              "CLOSED"
+            ],
+            "title": "Assumed State",
+            "type": "string"
+          },
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "delta_v_pu": {
+            "minimum": 0.0,
+            "title": "Delta V Pu",
+            "type": "number"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "from_bus": {
+            "title": "From Bus",
+            "type": "string"
+          },
+          "inferred_state": {
+            "enum": [
+              "OPEN",
+              "CLOSED"
+            ],
+            "title": "Inferred State",
+            "type": "string"
+          },
+          "switch_id": {
+            "title": "Switch Id",
+            "type": "string"
+          },
+          "to_bus": {
+            "title": "To Bus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "switch_id",
+          "from_bus",
+          "to_bus",
+          "assumed_state",
+          "inferred_state",
+          "delta_v_pu",
+          "confidence",
+          "evidence"
+        ],
+        "title": "TopologyMismatchCandidate",
         "type": "object"
       },
       "TransformerFaultMode": {
@@ -4181,6 +5252,136 @@
         ]
       }
     },
+    "/api/v1/grid/observability": {
+      "get": {
+        "operationId": "get_grid_observability_api_v1_grid_observability_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "only_violations",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Only Violations",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tier",
+            "required": false,
+            "schema": {
+              "default": "ALL",
+              "enum": [
+                "ALL",
+                "DIRECT_SENSOR",
+                "PSEUDO_ESTIMATED"
+              ],
+              "title": "Tier",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GridObservabilityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Grid Observability",
+        "tags": [
+          "Grid Monitoring & State Estimation (Module 4)"
+        ]
+      }
+    },
+    "/api/v1/grid/state": {
+      "get": {
+        "operationId": "get_grid_state_api_v1_grid_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GridStateMonitoringResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Grid State",
+        "tags": [
+          "Grid Monitoring & State Estimation (Module 4)"
+        ]
+      }
+    },
+    "/api/v1/grid/topology/audit": {
+      "post": {
+        "operationId": "audit_grid_topology_api_v1_grid_topology_audit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TopologyAuditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopologyAuditResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Audit Grid Topology",
+        "tags": [
+          "Grid Monitoring & State Estimation (Module 4)"
+        ]
+      }
+    },
     "/api/v1/infer/{plugin_name}": {
       "post": {
         "operationId": "infer_api_v1_infer__plugin_name__post",
@@ -4576,6 +5777,10 @@
     {
       "description": "Renewable microgrid status, 16-step ONNX/MILP dispatch schedule and local edge autonomy mode control.",
       "name": "Microgrid EMS (Module 3)"
+    },
+    {
+      "description": "Three-phase WLS state monitoring, observability/uncertainty map and read-only topology consistency / bad-data audit.",
+      "name": "Grid Monitoring & State Estimation (Module 4)"
     },
     {
       "description": "Live 5-module scenario replay through the edge pipeline.",

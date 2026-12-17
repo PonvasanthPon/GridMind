@@ -137,6 +137,8 @@ class _PipelineReplay:
     delivered_alerts: int
     fault_classifier_p50_ms: float = 0.0
     fault_classifier_p95_ms: float = 0.0
+    grid_anomaly_detector_p50_ms: float = 0.0
+    grid_anomaly_detector_p95_ms: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -471,6 +473,17 @@ def _run_pipeline_replay(
             if fault_metrics is not None and fault_metrics.p95_latency_ms is not None
             else 0.0
         )
+        anomaly_metrics = host_metrics.get("grid_anomaly_detector")
+        anomaly_p50 = (
+            float(anomaly_metrics.p50_latency_ms)
+            if anomaly_metrics is not None and anomaly_metrics.p50_latency_ms is not None
+            else 0.0
+        )
+        anomaly_p95 = (
+            float(anomaly_metrics.p95_latency_ms)
+            if anomaly_metrics is not None and anomaly_metrics.p95_latency_ms is not None
+            else 0.0
+        )
         synced = reconnect_report.synced if reconnect_report is not None else 0
         dropped = max(0, buffered_alerts - synced)
         duplicate_deliveries = int(sink.duplicate_delivery_count)
@@ -487,6 +500,8 @@ def _run_pipeline_replay(
         delivered_alerts=delivered_alerts,
         fault_classifier_p50_ms=fault_p50,
         fault_classifier_p95_ms=fault_p95,
+        grid_anomaly_detector_p50_ms=anomaly_p50,
+        grid_anomaly_detector_p95_ms=anomaly_p95,
     )
 
 
@@ -1069,6 +1084,12 @@ def _evaluate_offline_resilience(
         pipeline_ieee123_median_ms=float(pipeline_ieee123_ms),
         onnx_plugins_loaded=int(ieee123_replay.onnx_plugins_loaded),
         onnx_total_errors=int(ieee123_replay.onnx_total_errors),
+        grid_anomaly_detector_p50_ms=float(
+            ieee123_replay.grid_anomaly_detector_p50_ms
+        ),
+        grid_anomaly_detector_p95_ms=float(
+            ieee123_replay.grid_anomaly_detector_p95_ms
+        ),
     )
 
 
@@ -1344,6 +1365,9 @@ def _write_markdown(report: BenchmarkSuiteReport) -> str:
             f"`{r.pipeline_ieee13_median_ms:.2f} / {r.pipeline_ieee123_median_ms:.2f} ms`",
             f"- ONNX plugins loaded / total errors: "
             f"`{r.onnx_plugins_loaded} / {r.onnx_total_errors}`",
+            f"- 7th ONNX grid_anomaly_detector p50/p95: "
+            f"`{r.grid_anomaly_detector_p50_ms:.4f}/"
+            f"{r.grid_anomaly_detector_p95_ms:.4f} ms`",
             "",
         ]
     )

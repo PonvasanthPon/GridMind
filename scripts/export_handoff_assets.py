@@ -9,7 +9,7 @@ Generates directly from live Python code and committed model artefacts:
 * ``openapi_ecrio_compatible.json`` - FastAPI OpenAPI 3.1 specification;
 * ``schemas/*.schema.json`` - JSON Schema (Draft 2020-12 via Pydantic v2) for
   all seven canonical cross-module contracts;
-* ``model_registry.json`` - live SHA-256 verified inventory of the three
+* ``model_registry.json`` - live SHA-256 verified inventory of the seven
   committed ONNX plugins with manifest tensor specs and measured benchmark
   latencies.
 
@@ -56,7 +56,7 @@ CANONICAL_SCHEMAS: tuple[tuple[str, type[GridMindModel]], ...] = (
     ("ecrio_alert_envelope.schema.json", EcrioAlertEnvelope),
 )
 
-EXPECTED_OPENAPI_PATH_COUNT = 24
+EXPECTED_OPENAPI_PATH_COUNT = 27
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -125,6 +125,10 @@ def _build_model_registry() -> dict[str, Any]:
             report.scenario_c.microgrid_forecaster_p95_ms,
         ),
         "ntl_ranker": (report.scenario_c.ntl_onnx_p50_ms, None),
+        "grid_anomaly_detector": (
+            report.offline_resilience.grid_anomaly_detector_p50_ms,
+            report.offline_resilience.grid_anomaly_detector_p95_ms,
+        ),
     }
     models: list[dict[str, Any]] = []
     for plugin_spec in adapter_config.default_plugins:
@@ -186,8 +190,8 @@ def _build_model_registry() -> dict[str, Any]:
                 "measured_p95_ms": measured_p95_ms,
             }
         )
-    if len(models) != 6:
-        raise ValueError(f"expected 6 configured ONNX plugins, found {len(models)}")
+    if len(models) != 7:
+        raise ValueError(f"expected 7 configured ONNX plugins, found {len(models)}")
     return {
         "proprietary_sdk_used": False,
         "execution_provider": "CPUExecutionProvider",

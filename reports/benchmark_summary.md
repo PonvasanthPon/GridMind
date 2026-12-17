@@ -1,8 +1,8 @@
 # GRIDMIND Part D Stage 1 - Baseline vs GRIDMIND Empirical Benchmark
 
 ## Provenance
-- Generated at (UTC): `2026-12-17T11:00:11.304747+00:00`
-- Git commit: `44b1476`
+- Generated at (UTC): `2026-12-17T13:00:39.048150+00:00`
+- Git commit: `a2f5d7d`
 - Python: `3.12.16`
 - Seed: `20260401`
 - proprietary_sdk_used: `False`
@@ -11,8 +11,8 @@
 
 | Module | Metric | Baseline | GRIDMIND | Improvement |
 | --- | --- | --- | --- | --- |
-| Module 4 - Grid Visibility (ieee13) | Voltage RMSE (p.u., sparse 30% sensing) | 0.02347 | 0.00832 | 64.5% lower RMSE |
-| Module 4 - Grid Visibility (ieee123) | Voltage RMSE (p.u., sparse 30% sensing) | 0.02350 | 0.00930 | 60.4% lower RMSE |
+| Module 4 - Grid Visibility (ieee13) | Voltage RMSE (p.u., sparse 30% sensing) | 0.02347 | 0.00724 | 69.2% lower RMSE |
+| Module 4 - Grid Visibility (ieee123) | Voltage RMSE (p.u., sparse 30% sensing) | 0.02350 | 0.00581 | 75.3% lower RMSE |
 | Module 4 - Bad-Data Detection | +0.10 p.u. sensor bias detection | NOT DETECTED (no estimator) | FLAGGED & REJECTED BY LNR (2/2) | 0/2 baseline vs 2/2 GRIDMIND |
 | Module 1 - Transformer Intelligence | Scenario A thermal early-warning lead | 0 min (static 56 alarm) | 60 min lead | warning at step 52 |
 | Module 1+3 - Scenario A Coupling | Peak substation import / transformer loading | 5225.7 kW / 6065.8 kVA | 5139.1 kW / 5980.8 kVA | 1.66% import reduction |
@@ -25,8 +25,8 @@
 
 | Feeder | Nodes | Obs % | Baseline RMSE | GRIDMIND RMSE | RMSE improvement | Bias detected baseline/GRIDMIND | Post-rejection RMSE | Median solve ms |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
-| ieee13 | 41 | 31.25 | 0.02347 | 0.00832 | 64.53% | False/True | 0.00831 | 1.433 |
-| ieee123 | 278 | 30.30 | 0.02350 | 0.00930 | 60.42% | False/True | 0.00933 | 3.657 |
+| ieee13 | 41 | 31.25 | 0.02347 | 0.00724 | 69.16% | False/True | 0.00726 | 3.174 |
+| ieee123 | 278 | 30.30 | 0.02350 | 0.00581 | 75.28% | False/True | 0.00582 | 9.608 |
 
 ## Scenario A - Thermal Overload & M1 -> M3 Coupling (IEEE 13)
 
@@ -41,7 +41,7 @@
 - GRIDMIND peak transformer: `5980.77 kVA`
 - GRIDMIND flexible load shed: `4252.53 kWh`
 - GRIDMIND BESS discharge: `588.62 kWh`
-- Transformer ONNX latency p50/p95: `0.0579/0.1335 ms`
+- Transformer ONNX latency p50/p95: `0.0519/0.1056 ms`
 
 ## Scenario B - Fault Intelligence & FLISR (IEEE 123)
 
@@ -54,7 +54,7 @@
 - Radiality / OpenDSS PF pass rate: `100.0% / 100.0%`
 - False positives healthy steps / Scenario A+C: `0 / 0`
 - All plans require operator approval: `True`
-- Median planning latency: `16.022 ms`
+- Median planning latency: `15.921 ms`
 
 ## Scenario C - Renewable EMS & NTL Detection (IEEE 123)
 
@@ -64,9 +64,9 @@
 - Midday max voltage baseline/GRIDMIND: `1.0445 / 1.0435 p.u.`
 - GRIDMIND PV curtailment: `0.000 kWh`
 - SoC / inverter violations: `0 / 0`
-- Median MILP solve time: `2.55 ms`
-- Forecaster ONNX p50/p95: `0.1083/0.1570 ms`
-- 6th plugin microgrid_renewable_forecast ONNX p50/p95: `0.0194/0.0444 ms` (inferences: 96)
+- Median MILP solve time: `2.44 ms`
+- Forecaster ONNX p50/p95: `0.0952/0.1323 ms`
+- 6th plugin microgrid_renewable_forecast ONNX p50/p95: `0.0187/0.0263 ms` (inferences: 96)
 - Flexible-load energy shifted: `458.65 kWh` (obligation met: True)
 - Cumulative BESS EFC: `1.9062`
 - ToU cumulative cost/savings: `$8769.48 / $117.71`
@@ -82,12 +82,13 @@
 - 2% drift account separated as METER_DRIFT: `True`
 - Clean 96-step control false theft flags: `0`
 - All records auto_disconnect=False: `True`
-- NTL ranker ONNX p50: `0.1621 ms`
+- NTL ranker ONNX p50: `0.2365 ms`
 
 ## Edge Offline Resilience (Scenario A WAN Outage)
 
 - Outage steps: `40` to `79` (`40` steps)
 - Baseline cloud-only alerts dropped/recovered: `34 / 0`
 - GRIDMIND alerts buffered/synced/dropped/duplicates: `34 / 34 / 0 / 0`
-- Pipeline median latency IEEE 13 / IEEE 123: `13.95 / 16.98 ms`
-- ONNX plugins loaded / total errors: `6 / 0`
+- Pipeline median latency IEEE 13 / IEEE 123: `14.07 / 21.28 ms`
+- ONNX plugins loaded / total errors: `7 / 0`
+- 7th ONNX grid_anomaly_detector p50/p95: `0.0895/0.1235 ms`

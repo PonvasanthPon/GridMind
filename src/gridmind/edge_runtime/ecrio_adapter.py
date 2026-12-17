@@ -18,6 +18,7 @@ import statistics
 import threading
 import time
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -58,6 +59,8 @@ from gridmind.modules.renewable_ems import (
     load_renewable_ems_config,
 )
 from gridmind.modules.state_estimation import (
+    GridMonitoringService,
+    StateEstimationConfig,
     ThreePhaseNetworkModel,
     ThreePhaseWLSEstimator,
     load_state_estimation_config,
@@ -67,30 +70,51 @@ from gridmind.modules.transformer_intel import (
     load_transformer_intel_config,
 )
 from gridmind.schemas import (
+    BadDataCandidate,
+    BusObservabilityEntry,
     CustomerImpactSummary,
     DispatchPlanEvent,
     EcrioAlertEnvelope,
+    FeederObservabilityMap,
     FlisrCandidateEvaluation,
     FlisrIncidentRecord,
     FlisrIncidentStatus,
     GlassOverlayStep,
+    GridAnomalyClassification,
+    GridAnomalyMode,
+    GridConstraintAudit,
     GridMindModel,
+    LoadingConstraintRecord,
+    MeasurementSourceCounts,
     MicrogridAdvisory,
     MicrogridAdvisorySyncStatus,
     MobileAlertCard,
     NtlAuditEvent,
+    PhaseImbalanceHotspot,
     ProtectionSafetyReport,
+    ReversePowerFlowBranch,
     SeverityLevel,
     SourceModule,
+    StateEstimateResult,
     SyncStatus,
     TelemetryFrame,
+    TopologyMismatchCandidate,
     TransformerFleetSummary,
     TransformerRiskEvent,
     UtcDatetime,
     utc_now,
 )
-from gridmind.simulation import load_c5791_config
+from gridmind.simulation import (
+    OpenDSSEngine,
+    TransformerThermalBank,
+    load_c5791_config,
+)
 from gridmind.simulation.scenario_runner import ScenarioRunner, load_scenario_config
+from gridmind.simulation.virtual_sensors import (
+    SensorConfig,
+    VirtualSensorEmulator,
+    load_sensor_config,
+)
 from gridmind.telemetry import (
     InMemoryTelemetryBroker,
     TelemetryPublisher,
@@ -423,6 +447,151 @@ class MicrogridModeRequest(GridMindModel):
     wind_enabled: bool | None = None
 
 
+class GridObservabilitySummary(GridMindModel):
+    """Feeder-level observability counts and posterior uncertainty means."""
+
+    total_buses: int = Field(default=0, ge=0)
+    direct_sensor_buses: int = Field(default=0, ge=0)
+    pseudo_estimated_buses: int = Field(default=0, ge=0)
+    direct_observability_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    source_counts: MeasurementSourceCounts = Field(
+        default_factory=MeasurementSourceCounts
+    )
+    mean_posterior_sigma_direct_pu: float = Field(default=0.0, ge=0.0)
+    mean_posterior_sigma_pseudo_pu: float = Field(default=0.0, ge=0.0)
+
+
+class GridWlsMetrics(GridMindModel):
+    """Convergence, residual and chi-square statistics for the WLS solve."""
+
+    converged: bool = True
+    solve_time_ms: float = Field(default=0.0, ge=0.0)
+    rmse_pu: float | None = Field(default=None, ge=0.0)
+    chi_square_j: float = Field(default=0.0, ge=0.0)
+    chi_square_threshold: float = Field(default=0.0, ge=0.0)
+    chi_square_passed: bool = True
+    max_lnr: float = Field(default=0.0, ge=0.0)
+
+
+class GridVoltageSummary(GridMindModel):
+    """Reconstructed voltage extrema and ANSI violation counts."""
+
+    v_min_pu: float = 1.0
+    v_max_pu: float = 1.0
+    v_min_bus: str | None = None
+    v_max_bus: str | None = None
+    total_voltage_violations: int = Field(default=0, ge=0)
+    unmetered_voltage_violations_caught: int = Field(default=0, ge=0)
+
+
+class GridMonitoringAlertPayload(GridMindModel):
+    """Structured ``iota-e`` / ``iota-dm`` grid monitoring advisory."""
+
+    alert_id: str
+    timestamp_utc: UtcDatetime
+    interface_tag: Literal["iota-e", "iota-dm", "iota-dg"] = "iota-dm"
+    condition: str = "NORMAL_STATE"
+    severity: SeverityLevel = SeverityLevel.INFO
+    asset_id: str = ""
+    summary: str = ""
+    recommended_action: str = ""
+    requires_operator_approval: bool = False
+    integration_mode: Literal["GENERIC_OPEN_API_EMULATION"] = (
+        "GENERIC_OPEN_API_EMULATION"
+    )
+    proprietary_sdk_used: Literal[False] = False
+
+
+class GridStateMonitoringResponse(GridMindModel):
+    """Live Module 4 grid state monitoring summary and anomaly classification."""
+
+    feeder_id: str = ""
+    step: int = Field(default=0, ge=0)
+    timestamp_utc: UtcDatetime = Field(default_factory=utc_now)
+    observability_summary: GridObservabilitySummary = Field(
+        default_factory=GridObservabilitySummary
+    )
+    wls_metrics: GridWlsMetrics = Field(default_factory=GridWlsMetrics)
+    voltage_summary: GridVoltageSummary = Field(default_factory=GridVoltageSummary)
+    top_unbalanced_buses: tuple[PhaseImbalanceHotspot, ...] = ()
+    reverse_power_flow_branches: tuple[ReversePowerFlowBranch, ...] = ()
+    emerging_constraints: tuple[LoadingConstraintRecord, ...] = ()
+    topology_consistent: bool = True
+    topology_candidates: tuple[TopologyMismatchCandidate, ...] = ()
+    bad_data_candidates: tuple[BadDataCandidate, ...] = ()
+    anomaly_classification: GridAnomalyClassification = Field(
+        default_factory=GridAnomalyClassification
+    )
+    ecrio_alerts: tuple[GridMonitoringAlertPayload, ...] = ()
+    integration_mode: Literal["GENERIC_OPEN_API_EMULATION"] = (
+        "GENERIC_OPEN_API_EMULATION"
+    )
+    proprietary_sdk_used: Literal[False] = False
+
+
+class GridObservabilityResponse(GridMindModel):
+    """Per-bus observability map, uncertainty and ANSI status."""
+
+    feeder_id: str = ""
+    step: int = Field(default=0, ge=0)
+    timestamp_utc: UtcDatetime = Field(default_factory=utc_now)
+    summary: GridObservabilitySummary = Field(
+        default_factory=GridObservabilitySummary
+    )
+    total_buses: int = Field(default=0, ge=0)
+    direct_sensor_buses: int = Field(default=0, ge=0)
+    pseudo_estimated_buses: int = Field(default=0, ge=0)
+    direct_observability_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    source_counts: MeasurementSourceCounts = Field(
+        default_factory=MeasurementSourceCounts
+    )
+    mean_posterior_sigma_direct_pu: float = Field(default=0.0, ge=0.0)
+    mean_posterior_sigma_pseudo_pu: float = Field(default=0.0, ge=0.0)
+    buses: tuple[BusObservabilityEntry, ...] = ()
+    integration_mode: Literal["GENERIC_OPEN_API_EMULATION"] = (
+        "GENERIC_OPEN_API_EMULATION"
+    )
+    proprietary_sdk_used: Literal[False] = False
+
+
+class TopologyAuditRequest(GridMindModel):
+    """Read-only topology / bad-data audit injection request."""
+
+    mode: Literal[
+        "LIVE_CHECK", "INJECT_SENSOR_BIAS", "INJECT_SWITCH_MISMATCH"
+    ] = "LIVE_CHECK"
+    target_bus: str | None = None
+    bias_pu: float = Field(default=0.10, ge=-0.25, le=0.25)
+    target_switch: str | None = None
+
+
+class TopologyAuditResponse(GridMindModel):
+    """Result of one isolated topology consistency / bad-data audit."""
+
+    audit_mode: Literal[
+        "LIVE_CHECK", "INJECT_SENSOR_BIAS", "INJECT_SWITCH_MISMATCH"
+    ]
+    chi_square_passed: bool
+    max_lnr: float = Field(ge=0.0)
+    bad_data_candidates: tuple[BadDataCandidate, ...] = ()
+    topology_candidates: tuple[TopologyMismatchCandidate, ...] = ()
+    anomaly_mode: GridAnomalyMode = "NORMAL_STATE"
+    anomaly_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    recommended_action: str = ""
+    ecrio_alert_payload: GridMonitoringAlertPayload
+    proprietary_sdk_used: Literal[False] = False
+    topology_consistent: bool = True
+    anomaly_class_probabilities: dict[str, float] = Field(default_factory=dict)
+    chi_square_j: float = Field(default=0.0, ge=0.0)
+    total_voltage_violations: int = Field(default=0, ge=0)
+    unmetered_voltage_violations_caught: int = Field(default=0, ge=0)
+    target_bus: str | None = None
+    target_switch: str | None = None
+    integration_mode: Literal["GENERIC_OPEN_API_EMULATION"] = (
+        "GENERIC_OPEN_API_EMULATION"
+    )
+
+
 class ScenarioRunRequest(GridMindModel):
     """Replay one canonical scenario through the live edge pipeline."""
 
@@ -650,6 +819,10 @@ class EcrioAdapterService:
         self._microgrid_wind_enabled = bool(self._ems_config.wind.default_enabled)
         self._last_microgrid_status: MicrogridStatusSnapshot | None = None
         self._last_microgrid_schedule: MicrogridScheduleSnapshot | None = None
+        self._last_grid_estimate: StateEstimateResult | None = None
+        self._last_grid_audit: GridConstraintAudit | None = None
+        self._last_grid_anomaly: GridAnomalyClassification | None = None
+        self._last_grid_feeder_id: str = ""
         self._closed = False
 
     @classmethod
@@ -1419,6 +1592,11 @@ class EcrioAdapterService:
                 ),
             )
             outputs.append(output)
+            if output.grid_audit is not None:
+                self._last_grid_estimate = output.state_estimate
+                self._last_grid_audit = output.grid_audit
+                self._last_grid_anomaly = output.grid_anomaly
+                self._last_grid_feeder_id = frame.feeder_id
             microgrid_buffered += output.microgrid_advisories_queued
             microgrid_duplicates += output.microgrid_advisories_duplicate
             traces.append(self._build_step_trace(output))
@@ -1539,6 +1717,505 @@ class EcrioAdapterService:
     def get_transformer_fleet(self) -> TransformerFleetSummary | None:
         """Return the most recent ranked transformer fleet health snapshot, if any."""
         return self._latest_fleet
+
+    # ---------------------- grid monitoring / M4 API ----------------------- #
+    @staticmethod
+    def _grid_recommended_action(mode: str) -> str:
+        mapping = {
+            "NORMAL_STATE": (
+                "No action required; continue normal monitoring and periodic "
+                "sensor-health audits."
+            ),
+            "SENSOR_BAD_DATA_OR_BIAS": (
+                "Quarantine the flagged sensor channel and dispatch field meter "
+                "verification; do not trust biased readings for dispatch."
+            ),
+            "TOPOLOGY_MISMATCH": (
+                "Verify field switch status against the topology model and inspect "
+                "the mismatched switch; do not auto-execute switching."
+            ),
+            "VOLTAGE_OR_REVERSE_FLOW_STRESS": (
+                "Review voltage and reverse-flow constraints and adjust local "
+                "DER/BESS or flexible-load dispatch."
+            ),
+            "PHASE_UNBALANCE_OR_OVERLOAD": (
+                "Review phase balancing and transformer/line loading headroom; "
+                "schedule phase rebalancing or load transfer."
+            ),
+        }
+        return mapping.get(
+            mode, "Review grid monitoring diagnostics and operator recommendations."
+        )
+
+    @staticmethod
+    def _grid_severity(mode: str) -> SeverityLevel:
+        if mode in ("TOPOLOGY_MISMATCH", "VOLTAGE_OR_REVERSE_FLOW_STRESS"):
+            return SeverityLevel.HIGH
+        if mode in ("SENSOR_BAD_DATA_OR_BIAS", "PHASE_UNBALANCE_OR_OVERLOAD"):
+            return SeverityLevel.WARNING
+        return SeverityLevel.INFO
+
+    @staticmethod
+    def _grid_alert_id(
+        feeder_id: str,
+        step: int,
+        mode: str,
+        tag: str,
+        asset_id: str,
+    ) -> str:
+        return str(
+            uuid.uuid5(
+                GRIDMIND_NAMESPACE_UUID,
+                f"grid_monitoring|{feeder_id}|{step}|{mode}|{tag}|{asset_id}",
+            )
+        )
+
+    def _grid_monitoring_alerts(
+        self,
+        *,
+        feeder_id: str,
+        step: int,
+        timestamp: UtcDatetime,
+        audit: GridConstraintAudit,
+        anomaly: GridAnomalyClassification,
+    ) -> tuple[GridMonitoringAlertPayload, ...]:
+        if anomaly.mode == "NORMAL_STATE":
+            return ()
+        severity = self._grid_severity(anomaly.mode)
+        recommendation = self._grid_recommended_action(anomaly.mode)
+        asset = (
+            audit.topology_candidates[0].switch_id
+            if anomaly.mode == "TOPOLOGY_MISMATCH" and audit.topology_candidates
+            else (
+                next(
+                    (
+                        candidate.bus_id
+                        for candidate in audit.bad_data_candidates
+                        if candidate.is_bad_data
+                    ),
+                    feeder_id or "grid",
+                )
+                if anomaly.mode == "SENSOR_BAD_DATA_OR_BIAS"
+                else (feeder_id or "grid")
+            )
+        )
+        summary = (
+            f"{anomaly.mode} detected: max_lnr={audit.max_lnr:.2f}, "
+            f"chi_square_j={audit.chi_square_j:.2f}, "
+            f"max_loading={audit.max_loading_pct:.1f}%, "
+            f"max_vuf={audit.max_vuf_pct:.2f}%"
+        )
+        telemetry_alert = GridMonitoringAlertPayload(
+            alert_id=self._grid_alert_id(feeder_id, step, anomaly.mode, "iota-e", asset),
+            timestamp_utc=timestamp,
+            interface_tag="iota-e",
+            condition=anomaly.mode,
+            severity=severity,
+            asset_id=asset,
+            summary=summary,
+            recommended_action=recommendation,
+        )
+        operator_alert = GridMonitoringAlertPayload(
+            alert_id=self._grid_alert_id(feeder_id, step, anomaly.mode, "iota-dm", asset),
+            timestamp_utc=timestamp,
+            interface_tag="iota-dm",
+            condition=anomaly.mode,
+            severity=severity,
+            asset_id=asset,
+            summary=(
+                f"Operator alert ({anomaly.confidence * 100.0:.1f}% confidence) "
+                f"on feeder {feeder_id or 'n/a'}: {anomaly.mode}"
+            ),
+            recommended_action=recommendation,
+        )
+        return (telemetry_alert, operator_alert)
+
+    @staticmethod
+    def _observability_summary(
+        observability: FeederObservabilityMap | None,
+    ) -> GridObservabilitySummary:
+        if observability is None:
+            return GridObservabilitySummary()
+        return GridObservabilitySummary(
+            total_buses=observability.total_buses,
+            direct_sensor_buses=observability.direct_sensor_buses,
+            pseudo_estimated_buses=observability.pseudo_estimated_buses,
+            direct_observability_pct=observability.direct_observability_pct,
+            source_counts=observability.source_counts,
+            mean_posterior_sigma_direct_pu=(
+                observability.mean_posterior_sigma_direct_pu
+            ),
+            mean_posterior_sigma_pseudo_pu=(
+                observability.mean_posterior_sigma_pseudo_pu
+            ),
+        )
+
+    def get_grid_state(self) -> GridStateMonitoringResponse:
+        """Return the latest Module 4 grid state monitoring snapshot."""
+        estimate = self._last_grid_estimate
+        if estimate is None:
+            return GridStateMonitoringResponse(
+                feeder_id=self._last_grid_feeder_id,
+                step=0,
+                timestamp_utc=utc_now(),
+                anomaly_classification=GridAnomalyClassification(
+                    mode="NORMAL_STATE",
+                    class_index=0,
+                    confidence=1.0,
+                    class_probabilities={"NORMAL_STATE": 1.0},
+                ),
+            )
+        observability = estimate.observability_map
+        audit = self._last_grid_audit or estimate.constraint_audit
+        if audit is None:
+            audit = GridConstraintAudit(
+                feeder_id=estimate.feeder_id,
+                sim_step=estimate.sim_step,
+                feature_vector=(0.0,) * 14,
+            )
+        anomaly = (
+            self._last_grid_anomaly
+            or estimate.anomaly_classification
+            or GridAnomalyClassification(
+                mode="NORMAL_STATE",
+                class_index=0,
+                confidence=1.0,
+                class_probabilities={"NORMAL_STATE": 1.0},
+            )
+        )
+        phase_pairs: list[tuple[float, str]] = []
+        if observability is not None:
+            for bus in observability.buses:
+                for voltage in bus.estimated_v_pu.values():
+                    phase_pairs.append((float(voltage), bus.bus_id))
+        v_min_bus: str | None = None
+        v_max_bus: str | None = None
+        if phase_pairs:
+            v_min_value, v_min_bus = min(phase_pairs, key=lambda item: item[0])
+            v_max_value, v_max_bus = max(phase_pairs, key=lambda item: item[0])
+        else:
+            v_min_value = v_max_value = 1.0
+        chi_j = (
+            observability.chi_square_j
+            if observability is not None
+            else audit.chi_square_j
+        )
+        chi_threshold = (
+            observability.chi_square_threshold
+            if observability is not None
+            else audit.chi_square_threshold
+        )
+        chi_passed = (
+            observability.chi_square_passed
+            if observability is not None
+            else audit.chi_square_ratio <= 1.0
+        )
+        summary = GridObservabilitySummary(
+            **self._observability_summary(observability).model_dump()
+        )
+        return GridStateMonitoringResponse(
+            feeder_id=estimate.feeder_id,
+            step=estimate.sim_step,
+            timestamp_utc=estimate.timestamp_utc,
+            observability_summary=summary,
+            wls_metrics=GridWlsMetrics(
+                converged=estimate.converged,
+                solve_time_ms=estimate.solve_time_ms,
+                rmse_pu=estimate.voltage_rmse_pu,
+                chi_square_j=chi_j,
+                chi_square_threshold=chi_threshold,
+                chi_square_passed=chi_passed,
+                max_lnr=estimate.max_normalized_residual,
+            ),
+            voltage_summary=GridVoltageSummary(
+                v_min_pu=v_min_value,
+                v_max_pu=v_max_value,
+                v_min_bus=v_min_bus,
+                v_max_bus=v_max_bus,
+                total_voltage_violations=audit.total_voltage_violations,
+                unmetered_voltage_violations_caught=(
+                    audit.unmetered_voltage_violations_caught
+                ),
+            ),
+            top_unbalanced_buses=audit.top_unbalanced_buses,
+            reverse_power_flow_branches=audit.reverse_power_flow_branches,
+            emerging_constraints=audit.emerging_constraints,
+            topology_consistent=audit.topology_consistent,
+            topology_candidates=audit.topology_candidates,
+            bad_data_candidates=audit.bad_data_candidates,
+            anomaly_classification=anomaly,
+            ecrio_alerts=self._grid_monitoring_alerts(
+                feeder_id=estimate.feeder_id,
+                step=estimate.sim_step,
+                timestamp=estimate.timestamp_utc,
+                audit=audit,
+                anomaly=anomaly,
+            ),
+        )
+
+    def get_grid_observability(
+        self,
+        *,
+        only_violations: bool = False,
+        tier: Literal["ALL", "DIRECT_SENSOR", "PSEUDO_ESTIMATED"] = "ALL",
+    ) -> GridObservabilityResponse:
+        """Return the latest per-bus observability and uncertainty map."""
+        estimate = self._last_grid_estimate
+        observability = estimate.observability_map if estimate is not None else None
+        if estimate is None or observability is None:
+            return GridObservabilityResponse(
+                feeder_id=estimate.feeder_id if estimate is not None else "",
+                step=estimate.sim_step if estimate is not None else 0,
+                timestamp_utc=estimate.timestamp_utc if estimate is not None else utc_now(),
+            )
+        buses = list(observability.buses)
+        if tier != "ALL":
+            buses = [bus for bus in buses if bus.observability_tier == tier]
+        if only_violations:
+            buses = [bus for bus in buses if bus.ansi_status != "NORMAL"]
+        summary = self._observability_summary(observability)
+        return GridObservabilityResponse(
+            feeder_id=estimate.feeder_id,
+            step=estimate.sim_step,
+            timestamp_utc=estimate.timestamp_utc,
+            summary=summary,
+            total_buses=summary.total_buses,
+            direct_sensor_buses=summary.direct_sensor_buses,
+            pseudo_estimated_buses=summary.pseudo_estimated_buses,
+            direct_observability_pct=summary.direct_observability_pct,
+            source_counts=summary.source_counts,
+            mean_posterior_sigma_direct_pu=summary.mean_posterior_sigma_direct_pu,
+            mean_posterior_sigma_pseudo_pu=summary.mean_posterior_sigma_pseudo_pu,
+            buses=tuple(buses),
+        )
+
+    def run_topology_audit(
+        self, request: TopologyAuditRequest
+    ) -> TopologyAuditResponse:
+        """Run an isolated WLS + LNR + topology + 7th-plugin audit."""
+        with self._scenario_lock:
+            return self._execute_topology_audit(request)
+
+    def _execute_topology_audit(
+        self, request: TopologyAuditRequest
+    ) -> TopologyAuditResponse:
+        root = self._project_root
+        latest_feeder = self._last_grid_feeder_id or (
+            self._latest_trace.feeder_id if self._latest_trace is not None else ""
+        )
+        ordered: list[str] = []
+        for fid in (latest_feeder, "ieee13", "ieee123"):
+            if fid in ("ieee13", "ieee123") and fid not in ordered:
+                ordered.append(fid)
+        engine: OpenDSSEngine | None = None
+        base_snapshot = None
+        selected_feeder = ""
+        for fid in ordered:
+            feeder_path = root / "configs" / f"feeder_{fid}.yaml"
+            if not feeder_path.is_file():
+                continue
+            candidate_engine = OpenDSSEngine.from_yaml(feeder_path, project_root=root)
+            candidate_engine.load()
+            candidate_snapshot = candidate_engine.solve(advance_step=False)
+            bus_names = {
+                str(bus).lower() for bus in candidate_snapshot.bus_voltages_pu
+            }
+            if (
+                request.target_bus is not None
+                and request.target_bus.strip().lower() not in bus_names
+            ):
+                continue
+            if request.target_switch is not None:
+                configured = {
+                    switch.name.lower() for switch in candidate_engine.config.switches
+                } | {
+                    switch.name.lower().split(".", 1)[-1]
+                    for switch in candidate_engine.config.switches
+                }
+                wanted = request.target_switch.strip().lower()
+                if wanted not in configured and wanted.split(".", 1)[-1] not in configured:
+                    continue
+            engine = candidate_engine
+            base_snapshot = candidate_snapshot
+            selected_feeder = fid
+            break
+        if engine is None or base_snapshot is None:
+            raise AdapterValidationError(
+                "No IEEE feeder satisfies the audit target_bus/target_switch"
+            )
+
+        est_config_path = root / "configs" / "state_estimation.yaml"
+        est_config: StateEstimationConfig = load_state_estimation_config(
+            est_config_path
+        )
+        assumed_network = ThreePhaseNetworkModel(engine, base_snapshot)
+        actual_snapshot = base_snapshot
+        drift_sensors: dict[str, float] = {}
+        stale_switch_states: dict[str, bool] | None = None
+        target_bus_out = request.target_bus
+        target_switch_out = request.target_switch
+
+        if request.mode == "INJECT_SWITCH_MISMATCH":
+            switches = list(engine.config.switches)
+            chosen_switch = None
+            if request.target_switch is not None:
+                wanted = request.target_switch.strip().lower()
+                for switch in switches:
+                    short = switch.name.lower().split(".", 1)[-1]
+                    if wanted in (switch.name.lower(), short):
+                        chosen_switch = switch
+                        break
+                if chosen_switch is None:
+                    raise AdapterValidationError(
+                        f"unknown target_switch '{request.target_switch}' for {selected_feeder}"
+                    )
+            else:
+                chosen_switch = next(
+                    (switch for switch in switches if not switch.normally_open),
+                    switches[0] if switches else None,
+                )
+            if chosen_switch is None:
+                raise AdapterValidationError(
+                    f"feeder '{selected_feeder}' has no configured switches"
+                )
+            target_switch_out = chosen_switch.name
+            base_states = dict(base_snapshot.switch_states)
+            base_closed = base_states.get(chosen_switch.name, not chosen_switch.normally_open)
+            stale_switch_states = base_states
+            if not chosen_switch.normally_open and base_closed:
+                engine.set_switch_state(chosen_switch.name, False)
+                actual_snapshot = engine.solve(advance_step=False)
+            else:
+                drift_sensors = {
+                    chosen_switch.bus1.lower(): 0.04,
+                    chosen_switch.bus2.lower(): 0.04,
+                }
+        elif request.mode == "INJECT_SENSOR_BIAS":
+            if request.target_bus is not None:
+                target = request.target_bus.strip().lower()
+                matching = next(
+                    (
+                        bus
+                        for bus in base_snapshot.bus_voltages_pu
+                        if bus.lower() == target
+                    ),
+                    None,
+                )
+                if matching is None:
+                    raise AdapterValidationError(
+                        f"unknown target_bus '{request.target_bus}' for {selected_feeder}"
+                    )
+                target_bus_out = str(matching)
+            else:
+                three_phase = next(
+                    (
+                        bus
+                        for bus in sorted(base_snapshot.bus_voltages_pu)
+                        if len(base_snapshot.bus_voltages_pu[bus]) == 3
+                        and bus.lower() != engine.source_bus.lower()
+                    ),
+                    None,
+                )
+                target_bus_out = str(
+                    three_phase
+                    if three_phase is not None
+                    else sorted(base_snapshot.bus_voltages_pu)[0]
+                )
+            drift_sensors = {str(target_bus_out).lower(): float(request.bias_pu)}
+
+        sensor_base = load_sensor_config(root / "configs" / "sensors.yaml")
+        sensor_payload = sensor_base.model_dump()
+        sensor_payload.update(
+            {
+                "seed": 20260401,
+                "ami_observability_ratio": 1.0,
+                "voltage_noise_std_pu": 0.004,
+                "drift_sensors": drift_sensors,
+            }
+        )
+        sensor_config = SensorConfig.model_validate(sensor_payload)
+        emulator = VirtualSensorEmulator(
+            sensor_config, substation_bus=engine.source_bus
+        )
+        thermal_config = load_c5791_config(root / "configs" / "transformer_c5791.yaml")
+        thermal_bank = TransformerThermalBank(
+            thermal_config,
+            engine.transformer_names,
+        )
+        thermal_states = thermal_bank.step_from_snapshot(
+            actual_snapshot, 30.0, 900.0
+        )
+        timestamp = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+        frame = emulator.emulate(
+            snapshot=actual_snapshot,
+            thermal_states=thermal_states,
+            timestamp_utc=timestamp,
+            dt_seconds=900.0,
+            ambient_temp_c=30.0,
+            bess_soc_pct={},
+            bess_power_kw={},
+            pv_outputs_kw={},
+            meter_loads_kw=engine.get_load_kw_by_name(),
+        )
+        if stale_switch_states is not None:
+            frame = frame.model_copy(
+                update={"switch_states": dict(stale_switch_states)}
+            )
+        estimator = ThreePhaseWLSEstimator(assumed_network, est_config)
+        raw_estimate = estimator.estimate(
+            frame, ground_truth_voltages=actual_snapshot.bus_voltages_pu
+        )
+        monitor = GridMonitoringService(
+            assumed_network,
+            est_config,
+            self._host,
+            project_root=root,
+        )
+        audit_estimate, audit, classification = monitor.evaluate(
+            frame, raw_estimate, snapshot=actual_snapshot
+        )
+        observability = audit_estimate.observability_map
+        chi_square_passed = (
+            observability.chi_square_passed if observability is not None else True
+        )
+        recommendation = self._grid_recommended_action(classification.mode)
+        asset = target_bus_out or target_switch_out or selected_feeder
+        payload = GridMonitoringAlertPayload(
+            alert_id=self._grid_alert_id(
+                selected_feeder, 0, classification.mode, "iota-dm", str(asset)
+            ),
+            timestamp_utc=timestamp,
+            interface_tag="iota-dm",
+            condition=classification.mode,
+            severity=self._grid_severity(classification.mode),
+            asset_id=str(asset),
+            summary=(
+                f"{request.mode} on {selected_feeder}: {classification.mode} "
+                f"({classification.confidence * 100.0:.1f}% confidence, "
+                f"max_lnr={audit.max_lnr:.2f})"
+            ),
+            recommended_action=recommendation,
+        )
+        return TopologyAuditResponse(
+            audit_mode=request.mode,
+            chi_square_passed=chi_square_passed,
+            max_lnr=audit.max_lnr,
+            bad_data_candidates=audit.bad_data_candidates,
+            topology_candidates=audit.topology_candidates,
+            anomaly_mode=classification.mode,
+            anomaly_confidence=classification.confidence,
+            recommended_action=recommendation,
+            ecrio_alert_payload=payload,
+            topology_consistent=audit.topology_consistent,
+            anomaly_class_probabilities=classification.class_probabilities,
+            chi_square_j=audit.chi_square_j,
+            total_voltage_violations=audit.total_voltage_violations,
+            unmetered_voltage_violations_caught=(
+                audit.unmetered_voltage_violations_caught
+            ),
+            target_bus=target_bus_out,
+            target_switch=target_switch_out,
+        )
 
     # --------------------------- microgrid EMS API ------------------------- #
     def _microgrid_effective_soc_min_pct(self) -> float:

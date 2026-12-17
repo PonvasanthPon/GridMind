@@ -17,6 +17,7 @@ lifespan / first request.
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -31,6 +32,8 @@ from gridmind.edge_runtime.ecrio_adapter import (
     EcrioGlassPayload,
     EcrioMobilePayload,
     EdgeGatewayHeartbeat,
+    GridObservabilityResponse,
+    GridStateMonitoringResponse,
     McpttEscalationTranscript,
     MicrogridModeRequest,
     MicrogridScheduleResponse,
@@ -41,6 +44,8 @@ from gridmind.edge_runtime.ecrio_adapter import (
     ScenarioExecutionSummary,
     ScenarioRunRequest,
     ScenarioTracePayload,
+    TopologyAuditRequest,
+    TopologyAuditResponse,
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode, SyncDrainReport
 from gridmind.edge_runtime.onnx_plugin_host import (
@@ -171,6 +176,13 @@ def create_app(
                 "description": (
                     "Renewable microgrid status, 16-step ONNX/MILP dispatch schedule "
                     "and local edge autonomy mode control."
+                ),
+            },
+            {
+                "name": "Grid Monitoring & State Estimation (Module 4)",
+                "description": (
+                    "Three-phase WLS state monitoring, observability/uncertainty map "
+                    "and read-only topology consistency / bad-data audit."
                 ),
             },
             {
@@ -462,6 +474,36 @@ def create_app(
     )
     def set_microgrid_mode(request: MicrogridModeRequest) -> MicrogridStatusResponse:
         return ensure_adapter().set_microgrid_mode(request)
+
+    @app.get(
+        "/api/v1/grid/state",
+        response_model=GridStateMonitoringResponse,
+        tags=["Grid Monitoring & State Estimation (Module 4)"],
+    )
+    def get_grid_state() -> GridStateMonitoringResponse:
+        return ensure_adapter().get_grid_state()
+
+    @app.get(
+        "/api/v1/grid/observability",
+        response_model=GridObservabilityResponse,
+        tags=["Grid Monitoring & State Estimation (Module 4)"],
+    )
+    def get_grid_observability(
+        only_violations: bool = False,
+        tier: Literal["ALL", "DIRECT_SENSOR", "PSEUDO_ESTIMATED"] = "ALL",
+    ) -> GridObservabilityResponse:
+        return ensure_adapter().get_grid_observability(
+            only_violations=only_violations, tier=tier
+        )
+
+    @app.post(
+        "/api/v1/grid/topology/audit",
+        response_model=TopologyAuditResponse,
+        tags=["Grid Monitoring & State Estimation (Module 4)"],
+        responses={400: {"model": ErrorDetailResponse}, 422: {"model": ErrorDetailResponse}},
+    )
+    def audit_grid_topology(request: TopologyAuditRequest) -> TopologyAuditResponse:
+        return ensure_adapter().run_topology_audit(request)
 
     @app.post(
         "/api/v1/scenarios/run",
