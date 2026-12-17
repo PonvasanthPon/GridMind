@@ -1,6 +1,6 @@
 {
-  "generated_at_utc": "2026-12-17T08:45:39.148435Z",
-  "git_commit_sha": "35cfaf2",
+  "generated_at_utc": "2026-12-17T09:44:27.472284Z",
+  "git_commit_sha": "a8164c4",
   "python_version": "3.12.16",
   "seed": 20260401,
   "proprietary_sdk_used": false,
@@ -16,7 +16,7 @@
       "baseline_bias_detected": false,
       "gridmind_bias_detected": true,
       "gridmind_post_rejection_rmse_pu": 0.008305572653307284,
-      "gridmind_median_solve_ms": 0.5874360012967372
+      "gridmind_median_solve_ms": 0.5767370021203533
     },
     {
       "feeder_id": "ieee123",
@@ -29,7 +29,7 @@
       "baseline_bias_detected": false,
       "gridmind_bias_detected": true,
       "gridmind_post_rejection_rmse_pu": 0.009325281949041416,
-      "gridmind_median_solve_ms": 1.550891000078991
+      "gridmind_median_solve_ms": 1.5925199986668304
     }
   ],
   "scenario_a": {
@@ -48,10 +48,10 @@
     "gridmind_peak_transformer_kva": 5966.361655872287,
     "gridmind_flexible_load_shed_kwh": 5334.468445818954,
     "gridmind_bess_discharge_kwh": 544.2432412640333,
-    "onnx_p50_latency_ms": 0.022697000000000002,
-    "onnx_p95_latency_ms": 0.09247934999999984,
-    "fault_mode_onnx_p50_ms": 0.0169115,
-    "fault_mode_onnx_p95_ms": 0.049344549999999994
+    "onnx_p50_latency_ms": 0.02124,
+    "onnx_p95_latency_ms": 0.056821199999999905,
+    "fault_mode_onnx_p50_ms": 0.014633,
+    "fault_mode_onnx_p95_ms": 0.028398049999999977
   },
   "scenario_b": {
     "feeder_id": "ieee123",
@@ -84,7 +84,9 @@
     "false_positives_healthy_steps": 0,
     "false_positives_scenario_a_c": 0,
     "all_plans_require_operator_approval": true,
-    "median_planning_ms": 9.184694500618207
+    "median_planning_ms": 14.610304000598262,
+    "fault_classifier_p50_ms": 0.0556195,
+    "fault_classifier_p95_ms": 0.08618939999999996
   },
   "scenario_c": {
     "baseline_peak_import_kw": 2357.0075553348393,
@@ -98,9 +100,9 @@
     "gridmind_pv_curtailment_kwh": 0.0,
     "gridmind_soc_violations": 0,
     "gridmind_inverter_violations": 0,
-    "ems_median_milp_ms": 33.29127849974611,
-    "forecaster_p50_ms": 0.11150499999999999,
-    "forecaster_p95_ms": 0.17590575,
+    "ems_median_milp_ms": 32.822377999764285,
+    "forecaster_p50_ms": 0.094659,
+    "forecaster_p95_ms": 0.12203975,
     "energy_supplied_kwh": 53484.944308799946,
     "energy_metered_kwh": 49928.77491396142,
     "technical_loss_kwh": 723.5491238805395,
@@ -116,7 +118,7 @@
     "drift_account_separated_as_drift": true,
     "clean_control_false_theft_flags": 0,
     "all_records_auto_disconnect_false": true,
-    "ntl_onnx_p50_ms": 0.256904
+    "ntl_onnx_p50_ms": 0.150734
   },
   "offline_resilience": {
     "disconnect_step": 40,
@@ -128,9 +130,9 @@
     "gridmind_alerts_synced_on_reconnect": 35,
     "gridmind_alerts_dropped": 0,
     "gridmind_duplicate_deliveries": 0,
-    "pipeline_ieee13_median_ms": 22.9161875004138,
-    "pipeline_ieee123_median_ms": 52.41318449861865,
-    "onnx_plugins_loaded": 4,
+    "pipeline_ieee13_median_ms": 22.084931999415858,
+    "pipeline_ieee123_median_ms": 50.44241799987503,
+    "onnx_plugins_loaded": 5,
     "onnx_total_errors": 0
   },
   "summary_table_rows": [

@@ -25,6 +25,7 @@ from gridmind.edge_runtime.decision_engine import (
     SafetyViolationRecord,
     ThresholdsConfig,
     deterministic_alert_id,
+    deterministic_flisr_incident_id,
     load_decision_engine_config,
 )
 from gridmind.edge_runtime.offline_store import (
@@ -149,6 +150,7 @@ __all__ = [
     "TopologyEdgeView",
     "create_app",
     "deterministic_alert_id",
+    "deterministic_flisr_incident_id",
     "export_sklearn_to_onnx_plugin",
     "get_app",
     "load_decision_engine_config",

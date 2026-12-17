@@ -187,6 +187,17 @@ def deterministic_alert_id(
     return str(uuid.uuid5(GRIDMIND_NAMESPACE_UUID, key))
 
 
+def deterministic_flisr_incident_id(
+    feeder_id: str,
+    suspected_section: str,
+    fault_type: str,
+    detected_step: int,
+) -> str:
+    """Deterministic UUIDv5 incident id from the first-detected fault tuple."""
+    key = f"flisr|{feeder_id}|{suspected_section}|{fault_type}|{detected_step}"
+    return str(uuid.uuid5(GRIDMIND_NAMESPACE_UUID, key))
+
+
 def _clip(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
@@ -405,6 +416,27 @@ class DecisionFusionEngine:
                 "OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE",
             ]
 
+        top_candidate = (
+            flisr_plan.candidate_fault_locations[0]
+            if flisr_plan.candidate_fault_locations
+            else None
+        )
+        customer = flisr_plan.customer_impact
+        protection_safety = flisr_plan.protection_safety
+        protection_passed = (
+            int(
+                sum(
+                    (
+                        protection_safety.fault_zone_fully_isolated,
+                        protection_safety.open_before_close_ordered,
+                        protection_safety.radiality_tree_verified,
+                        protection_safety.opendss_limits_verified,
+                    )
+                )
+            )
+            if protection_safety is not None
+            else 0
+        )
         key_metrics = {
             "fault_type": flisr_plan.fault_type.value,
             "suspected_section": section,
@@ -417,13 +449,162 @@ class DecisionFusionEngine:
             "radiality_verified": str(flisr_plan.radiality_verified).lower(),
             "powerflow_verified": str(flisr_plan.powerflow_verified).lower(),
             "operator_approval_text": "OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE",
+            "probable_fault_segment": (
+                top_candidate.line_name if top_candidate is not None else "n/a"
+            ),
+            "probable_segment_confidence": (
+                f"{top_candidate.confidence:.2f}"
+                if top_candidate is not None
+                else "0.00"
+            ),
+            "top_probable_segments": (
+                "; ".join(
+                    f"{item.line_name} ({item.confidence:.0%})"
+                    for item in flisr_plan.candidate_fault_locations
+                )
+                if flisr_plan.candidate_fault_locations
+                else "n/a"
+            ),
+            "affected_customers": (
+                str(customer.affected_customers) if customer is not None else "0"
+            ),
+            "restored_customers": (
+                str(customer.restored_customers) if customer is not None else "0"
+            ),
+            "critical_loads_affected": (
+                str(customer.critical_loads_affected)
+                if customer is not None
+                else "0"
+            ),
+            "critical_loads_restored": (
+                str(customer.critical_loads_restored)
+                if customer is not None
+                else "0"
+            ),
+            "estimated_saidi_minutes_saved": (
+                f"{customer.estimated_saidi_minutes_saved:.2f}"
+                if customer is not None
+                else "0.00"
+            ),
+            "fault_zone_fully_isolated": (
+                str(protection_safety.fault_zone_fully_isolated).lower()
+                if protection_safety is not None
+                else "unknown"
+            ),
+            "open_before_close_ordered": (
+                str(protection_safety.open_before_close_ordered).lower()
+                if protection_safety is not None
+                else "unknown"
+            ),
+            "protection_radiality_verified": (
+                str(protection_safety.radiality_tree_verified).lower()
+                if protection_safety is not None
+                else "unknown"
+            ),
+            "opendss_limits_verified": (
+                str(protection_safety.opendss_limits_verified).lower()
+                if protection_safety is not None
+                else "unknown"
+            ),
+            "protection_checks_passed": f"{protection_passed}/4",
+            "protection_all_checks_passed": (
+                str(protection_safety.all_checks_passed).lower()
+                if protection_safety is not None
+                else "unknown"
+            ),
+            "onnx_fault_confidence": (
+                f"{flisr_plan.onnx_fault_confidence:.3f}"
+                if flisr_plan.onnx_fault_confidence is not None
+                else "n/a"
+            ),
         }
+        extra_summary: list[str] = []
+        if top_candidate is not None:
+            checklist.append(
+                f"Patrol top probable segment {top_candidate.line_name} "
+                f"({top_candidate.from_bus}->{top_candidate.to_bus}, confidence "
+                f"{top_candidate.confidence:.0%}): {top_candidate.evidence}"
+            )
+            glass_steps.append(
+                (
+                    f"Patrol {top_candidate.line_name}: "
+                    f"{top_candidate.from_bus}->{top_candidate.to_bus}",
+                    "Hot equipment - use PPE",
+                )
+            )
+            extra_summary.append(
+                f"top segment {top_candidate.line_name} "
+                f"({top_candidate.confidence:.0%})"
+            )
+        if customer is not None:
+            checklist.append(
+                f"Customer impact: {customer.restored_customers}/"
+                f"{customer.affected_customers} restored, "
+                f"{customer.critical_loads_restored}/"
+                f"{customer.critical_loads_affected} critical loads restored; "
+                f"modeled SAIDI saved {customer.estimated_saidi_minutes_saved:.2f} min"
+            )
+            glass_steps.append(
+                (
+                    f"Restored {customer.restored_customers}/"
+                    f"{customer.affected_customers} customers; "
+                    f"{customer.critical_loads_restored}/"
+                    f"{customer.critical_loads_affected} critical",
+                    None,
+                )
+            )
+            extra_summary.append(
+                f"{customer.restored_customers}/{customer.affected_customers} "
+                f"customers restored"
+            )
+        if protection_safety is not None:
+            checklist.append(
+                f"Protection safety pre-check: {protection_passed}/4 PASSED "
+                f"(zone isolated={str(protection_safety.fault_zone_fully_isolated).lower()}, "
+                f"OPEN-before-CLOSE={str(protection_safety.open_before_close_ordered).lower()}, "
+                f"radiality={str(protection_safety.radiality_tree_verified).lower()}, "
+                f"OpenDSS limits={str(protection_safety.opendss_limits_verified).lower()})"
+            )
+            glass_steps.append(
+                (
+                    f"Protection pre-check {protection_passed}/4 PASSED",
+                    "Operator approval still mandatory",
+                )
+            )
+            extra_summary.append(f"protection pre-check {protection_passed}/4 PASSED")
+
         summary = (
             f"Module 2 FLISR {flisr_plan.fault_type.value} fault on {section}: "
             f"{flisr_plan.unserved_kw:.0f} kW unserved, {flisr_plan.restored_kw:.0f} kW "
             f"restorable; switching: {sequence_text}; "
             "OPERATOR APPROVAL REQUIRED \u2014 DO NOT AUTO-EXECUTE"
         )
+        if extra_summary:
+            summary += "; " + "; ".join(extra_summary)
+        root_cause = (
+            f"{flisr_plan.fault_type.value} fault detected in {section} affecting "
+            f"buses {buses_text}; unserved {flisr_plan.unserved_kw:.1f} kW, "
+            f"restorable {flisr_plan.restored_kw:.1f} kW. Operator approval is "
+            "mandatory before executing any switching."
+        )
+        if top_candidate is not None:
+            root_cause += (
+                f" Top probable segment {top_candidate.line_name} "
+                f"({top_candidate.from_bus}->{top_candidate.to_bus}, confidence "
+                f"{top_candidate.confidence:.0%}): {top_candidate.evidence}."
+            )
+        if customer is not None:
+            root_cause += (
+                f" Customer impact {customer.restored_customers}/"
+                f"{customer.affected_customers} restored, "
+                f"{customer.critical_loads_restored}/"
+                f"{customer.critical_loads_affected} critical loads restored; "
+                f"modeled SAIDI saved {customer.estimated_saidi_minutes_saved:.2f} min."
+            )
+        if protection_safety is not None:
+            root_cause += (
+                f" Protection pre-check {protection_passed}/4 passed."
+            )
         alert = self._build_alert(
             frame=frame,
             source_module=SourceModule.FAULT_FLISR,
@@ -432,12 +613,7 @@ class DecisionFusionEngine:
             summary=summary,
             headline=f"FLISR {flisr_plan.fault_type.value} fault - {section} - operator approval",
             key_metrics=key_metrics,
-            root_cause_summary=(
-                f"{flisr_plan.fault_type.value} fault detected in {section} affecting "
-                f"buses {buses_text}; unserved {flisr_plan.unserved_kw:.1f} kW, "
-                f"restorable {flisr_plan.restored_kw:.1f} kW. Operator approval is "
-                "mandatory before executing any switching."
-            ),
+            root_cause_summary=root_cause,
             inspection_checklist=checklist,
             hud_banner=f"FLISR {flisr_plan.fault_type.value} {section} - APPROVAL REQUIRED",
             glass_steps=glass_steps,

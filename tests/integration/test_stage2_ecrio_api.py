@@ -28,6 +28,11 @@ REQUIRED_PATHS = {
     "/api/v1/escalations",
     "/api/v1/scenarios/run",
     "/api/v1/transformers/fleet",
+    "/api/v1/flisr/incidents",
+    "/api/v1/flisr/incidents/{incident_id}",
+    "/api/v1/flisr/incidents/{incident_id}/approve",
+    "/api/v1/flisr/incidents/{incident_id}/reject",
+    "/api/v1/flisr/incidents/{incident_id}/resolve",
 }
 
 
@@ -44,9 +49,9 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     schema = schema_response.json()
     assert schema["openapi"].startswith("3.1")
     assert set(schema["paths"]) >= REQUIRED_PATHS
-    assert len(schema["paths"]) == 16
+    assert len(schema["paths"]) == 21
     operation_count = sum(len(methods) for methods in schema["paths"].values())
-    assert operation_count == 17
+    assert operation_count == 22
     assert schema["info"]["title"] == (
         "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)"
     )
@@ -67,6 +72,7 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
         "Connectivity & Offline Sync",
         "MCPTT Escalations",
         "Scenario Replay",
+        "Fault & FLISR (Module 2)",
     ):
         assert tag in tag_names
 

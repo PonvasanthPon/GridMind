@@ -38,6 +38,8 @@ from gridmind.edge_runtime.decision_engine import (
 )
 from gridmind.schemas import (
     EcrioAlertEnvelope,
+    FlisrIncidentRecord,
+    FlisrIncidentStatus,
     GridMindModel,
     SeverityLevel,
     SyncStatus,
@@ -328,6 +330,23 @@ class OfflineEdgeStore:
                 created_at_utc TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_escalations_alert_id ON escalations(alert_id);
+
+            CREATE TABLE IF NOT EXISTS flisr_incidents (
+                incident_id TEXT PRIMARY KEY,
+                feeder_id TEXT NOT NULL,
+                detected_step INTEGER NOT NULL,
+                timestamp_utc TEXT NOT NULL,
+                status TEXT NOT NULL,
+                operator_id TEXT,
+                operator_notes TEXT NOT NULL DEFAULT '',
+                switching_authorized INTEGER NOT NULL DEFAULT 0,
+                payload_json TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_flisr_incidents_status
+                ON flisr_incidents(status);
+            CREATE INDEX IF NOT EXISTS idx_flisr_incidents_feeder_step
+                ON flisr_incidents(feeder_id, detected_step);
             """
         )
 
@@ -710,6 +729,214 @@ class OfflineEdgeStore:
             ),
             journal_mode=journal_mode,
         )
+
+    # -------------------------- FLISR incident lifecycle -------------------- #
+    @staticmethod
+    def _row_to_flisr_incident(row: sqlite3.Row) -> FlisrIncidentRecord:
+        return FlisrIncidentRecord.model_validate_json(str(row["payload_json"]))
+
+    def save_flisr_incident(self, record: FlisrIncidentRecord) -> bool:
+        """Persist one FLISR incident idempotently (first detection wins)."""
+        self._require_open()
+        cursor = self._conn.execute(
+            """
+            INSERT OR IGNORE INTO flisr_incidents
+                (incident_id, feeder_id, detected_step, timestamp_utc, status,
+                 operator_id, operator_notes, switching_authorized, payload_json,
+                 updated_at_utc)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.incident_id,
+                record.feeder_id,
+                record.detected_step,
+                record.timestamp_utc.isoformat(),
+                record.status.value,
+                record.operator_id,
+                record.operator_notes,
+                int(record.switching_authorized),
+                record.model_dump_json(),
+                utc_now().isoformat(),
+            ),
+        )
+        return bool(cursor.rowcount == 1)
+
+    def list_flisr_incidents(
+        self,
+        status: FlisrIncidentStatus | None = None,
+        limit: int = 100,
+    ) -> list[FlisrIncidentRecord]:
+        """Return persisted FLISR incidents ordered by first detection step."""
+        self._require_open()
+        if limit <= 0:
+            return []
+        if status is None:
+            rows = self._conn.execute(
+                """
+                SELECT payload_json FROM flisr_incidents
+                ORDER BY detected_step ASC, rowid ASC
+                LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT payload_json FROM flisr_incidents
+                WHERE status = ?
+                ORDER BY detected_step ASC, rowid ASC
+                LIMIT ?
+                """,
+                (status.value, int(limit)),
+            ).fetchall()
+        return [self._row_to_flisr_incident(row) for row in rows]
+
+    def get_flisr_incident(self, incident_id: str) -> FlisrIncidentRecord | None:
+        """Return one persisted FLISR incident by identifier, if present."""
+        self._require_open()
+        row = self._conn.execute(
+            "SELECT payload_json FROM flisr_incidents WHERE incident_id = ?",
+            (incident_id,),
+        ).fetchone()
+        return self._row_to_flisr_incident(row) if row is not None else None
+
+    def _update_flisr_incident(
+        self,
+        conn: sqlite3.Connection,
+        record: FlisrIncidentRecord,
+    ) -> None:
+        conn.execute(
+            """
+            UPDATE flisr_incidents
+            SET status = ?, operator_id = ?, operator_notes = ?,
+                switching_authorized = ?, payload_json = ?, updated_at_utc = ?
+            WHERE incident_id = ?
+            """,
+            (
+                record.status.value,
+                record.operator_id,
+                record.operator_notes,
+                int(record.switching_authorized),
+                record.model_dump_json(),
+                utc_now().isoformat(),
+                record.incident_id,
+            ),
+        )
+
+    def approve_flisr_incident(
+        self, incident_id: str, operator_id: str, notes: str = ""
+    ) -> FlisrIncidentRecord:
+        """Explicitly approve simulated switching after physics safety checks."""
+        self._require_open()
+        if not operator_id.strip():
+            raise ValueError("operator_id must be non-empty")
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM flisr_incidents WHERE incident_id = ?",
+                (incident_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"FLISR incident '{incident_id}' does not exist")
+            record = self._row_to_flisr_incident(row)
+            if record.status is not FlisrIncidentStatus.AWAITING_APPROVAL:
+                raise ValueError(
+                    f"FLISR incident '{incident_id}' is {record.status.value} "
+                    "and cannot be approved"
+                )
+            safety = record.plan.protection_safety
+            if not (
+                record.plan.radiality_verified
+                and record.plan.powerflow_verified
+                and safety is not None
+                and safety.all_checks_passed
+            ):
+                raise ValueError(
+                    "FLISR incident cannot be approved: protection/physics "
+                    "verification checks did not pass"
+                )
+            now = utc_now()
+            entry = f"APPROVED by {operator_id}" + (f": {notes}" if notes else "")
+            updated = record.model_copy(
+                update={
+                    "status": FlisrIncidentStatus.APPROVED_SWITCHING_SIMULATED,
+                    "operator_id": operator_id,
+                    "operator_notes": _append_note(record.operator_notes, entry),
+                    "approved_at_utc": now,
+                    "switching_authorized": True,
+                }
+            )
+            self._update_flisr_incident(conn, updated)
+            return updated
+
+    def reject_flisr_incident(
+        self, incident_id: str, operator_id: str, notes: str = ""
+    ) -> FlisrIncidentRecord:
+        """Explicitly reject the switching plan into REJECTED_MANUAL_HOLD."""
+        self._require_open()
+        if not operator_id.strip():
+            raise ValueError("operator_id must be non-empty")
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM flisr_incidents WHERE incident_id = ?",
+                (incident_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"FLISR incident '{incident_id}' does not exist")
+            record = self._row_to_flisr_incident(row)
+            if record.status is not FlisrIncidentStatus.AWAITING_APPROVAL:
+                raise ValueError(
+                    f"FLISR incident '{incident_id}' is {record.status.value} "
+                    "and cannot be rejected"
+                )
+            entry = f"MANUAL_HOLD by {operator_id}" + (
+                f": {notes}" if notes else ""
+            )
+            updated = record.model_copy(
+                update={
+                    "status": FlisrIncidentStatus.REJECTED_MANUAL_HOLD,
+                    "operator_id": operator_id,
+                    "operator_notes": _append_note(record.operator_notes, entry),
+                    "switching_authorized": False,
+                }
+            )
+            self._update_flisr_incident(conn, updated)
+            return updated
+
+    def resolve_flisr_incident(
+        self, incident_id: str, operator_id: str, notes: str = ""
+    ) -> FlisrIncidentRecord:
+        """Close an approved/manual-hold FLISR incident with field notes."""
+        self._require_open()
+        if not operator_id.strip():
+            raise ValueError("operator_id must be non-empty")
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM flisr_incidents WHERE incident_id = ?",
+                (incident_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"FLISR incident '{incident_id}' does not exist")
+            record = self._row_to_flisr_incident(row)
+            if record.status not in (
+                FlisrIncidentStatus.APPROVED_SWITCHING_SIMULATED,
+                FlisrIncidentStatus.REJECTED_MANUAL_HOLD,
+            ):
+                raise ValueError(
+                    f"FLISR incident '{incident_id}' is {record.status.value} "
+                    "and cannot be resolved"
+                )
+            now = utc_now()
+            entry = f"RESOLVED by {operator_id}" + (f": {notes}" if notes else "")
+            updated = record.model_copy(
+                update={
+                    "status": FlisrIncidentStatus.RESOLVED,
+                    "operator_id": operator_id,
+                    "operator_notes": _append_note(record.operator_notes, entry),
+                    "resolved_at_utc": now,
+                }
+            )
+            self._update_flisr_incident(conn, updated)
+            return updated
 
     # --------------------------- connectivity audit ------------------------- #
     def log_connectivity_transition(

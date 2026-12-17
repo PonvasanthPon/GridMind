@@ -27,6 +27,7 @@ from gridmind.edge_runtime.decision_engine import (
     DecisionEngineConfig,
     DecisionFusionEngine,
     FusedDecisionSnapshot,
+    deterministic_flisr_incident_id,
     load_decision_engine_config,
 )
 from gridmind.edge_runtime.offline_store import (
@@ -61,6 +62,8 @@ from gridmind.modules.transformer_intel import (
 )
 from gridmind.schemas import (
     DispatchPlanEvent,
+    FlisrIncidentRecord,
+    FlisrIncidentStatus,
     FlisrPlanEvent,
     GridMindModel,
     NtlAuditEvent,
@@ -118,6 +121,7 @@ class GridMindEdgePipeline:
         self._resilience = resilience
         self._ntl_window_steps = max(2, ntl_window_steps)
         self._ntl_frames: deque[TelemetryFrame] = deque(maxlen=self._ntl_window_steps)
+        self._active_flisr_incidents: set[tuple[str, str]] = set()
         self._closed = False
 
     @classmethod
@@ -293,6 +297,30 @@ class GridMindEdgePipeline:
             self._transformer_monitor.evaluate(frame, state_estimate)
         )
         flisr_plan = self._flisr_coordinator.process(frame, state_estimate)
+        if flisr_plan.fault_detected:
+            section = flisr_plan.suspected_section or "unknown_section"
+            incident_key = (section, flisr_plan.fault_type.value)
+            if incident_key not in self._active_flisr_incidents:
+                incident_id = deterministic_flisr_incident_id(
+                    frame.feeder_id,
+                    section,
+                    flisr_plan.fault_type.value,
+                    frame.sim_step,
+                )
+                self._store.save_flisr_incident(
+                    FlisrIncidentRecord(
+                        incident_id=incident_id,
+                        feeder_id=frame.feeder_id,
+                        detected_step=frame.sim_step,
+                        timestamp_utc=frame.timestamp_utc,
+                        status=FlisrIncidentStatus.AWAITING_APPROVAL,
+                        plan=flisr_plan,
+                        switching_authorized=False,
+                    )
+                )
+                self._active_flisr_incidents.add(incident_key)
+        else:
+            self._active_flisr_incidents.clear()
         dispatch_plan = self._ems_coordinator.process(
             frame, state_estimate, transformer_risks
         )

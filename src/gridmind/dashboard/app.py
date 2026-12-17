@@ -30,7 +30,11 @@ from gridmind.edge_runtime.ecrio_adapter import (
     ScenarioTracePayload,
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode
-from gridmind.schemas import EcrioAlertEnvelope, TransformerFleetSummary
+from gridmind.schemas import (
+    EcrioAlertEnvelope,
+    FlisrIncidentRecord,
+    TransformerFleetSummary,
+)
 
 SCENARIO_OPTIONS: tuple[str, ...] = ("scenario_a", "scenario_b", "scenario_c")
 SCENARIO_LABELS: dict[str, str] = {
@@ -172,41 +176,304 @@ def _render_transformer_tab(
         st.info("Run a scenario to populate the ranked transformer fleet health matrix.")
 
 
-def _render_flisr_tab(selected_trace: ScenarioStepTrace | None) -> None:
+def _render_flisr_tab(
+    client: DashboardClient,
+    selected_trace: ScenarioStepTrace | None,
+    selected_step: int,
+    incidents: list[FlisrIncidentRecord],
+) -> None:
+    del selected_step
     st.warning(FLISR_APPROVAL_NOTICE)
-    if selected_trace is None:
+    if selected_trace is None and not incidents:
         st.info("Run a scenario to populate Module 2 fault detection and FLISR plans.")
         return
-    if selected_trace.flisr_fault_detected:
-        st.error(
-            f"Active fault detected: {selected_trace.flisr_fault_type or 'UNKNOWN'} "
-            f"on {selected_trace.flisr_suspected_section or 'unknown section'}"
+    if selected_trace is not None:
+        if selected_trace.flisr_fault_detected:
+            st.error(
+                f"Active fault detected: {selected_trace.flisr_fault_type or 'UNKNOWN'} "
+                f"on {selected_trace.flisr_suspected_section or 'unknown section'}"
+            )
+        else:
+            st.info("No active fault detected at the selected step.")
+        cols = st.columns(4)
+        with cols[0]:
+            st.metric("Unserved (kW)", f"{selected_trace.flisr_unserved_kw:.1f}")
+        with cols[1]:
+            st.metric("Restored (kW)", f"{selected_trace.flisr_restored_kw:.1f}")
+        with cols[2]:
+            st.metric(
+                "Radiality Verified",
+                "YES" if selected_trace.flisr_radiality_verified else "NO",
+            )
+        with cols[3]:
+            st.metric(
+                "OpenDSS Power-Flow Verified",
+                "YES" if selected_trace.flisr_powerflow_verified else "NO",
+            )
+        if selected_trace.flisr_switching_steps:
+            switching_rows = [
+                {"order": order, "switching_action": action}
+                for order, action in enumerate(
+                    selected_trace.flisr_switching_steps, start=1
+                )
+            ]
+            st.dataframe(switching_rows, width="stretch", hide_index=True)
+        else:
+            st.info("No switching sequence required at the selected step.")
+
+    if not incidents:
+        st.info("No persisted FLISR incidents available yet.")
+        st.caption("Safety lock: " + FLISR_APPROVAL_NOTICE)
+        return
+
+    options = [incident.incident_id for incident in incidents]
+    by_id = {incident.incident_id: incident for incident in incidents}
+    matching_id: str | None = None
+    if selected_trace is not None and selected_trace.flisr_fault_detected:
+        matching = next(
+            (
+                incident
+                for incident in incidents
+                if incident.plan.suspected_section
+                == selected_trace.flisr_suspected_section
+                and incident.plan.fault_type.value
+                == selected_trace.flisr_fault_type
+            ),
+            None,
+        )
+        if matching is not None:
+            matching_id = matching.incident_id
+    if st.session_state.get("flisr_incident_select") not in options:
+        st.session_state["flisr_incident_select"] = matching_id or options[0]
+    selected_incident_id = str(
+        st.selectbox(
+            "FLISR Incident",
+            options=options,
+            format_func=lambda incident_id: (
+                f"{by_id[incident_id].plan.fault_type.value} | "
+                f"{by_id[incident_id].plan.suspected_section or 'n/a'} | "
+                f"{by_id[incident_id].status.value} | "
+                f"step {by_id[incident_id].detected_step}"
+            ),
+            key="flisr_incident_select",
+        )
+    )
+    incident = by_id[selected_incident_id]
+    plan = incident.plan
+    incident_cols = st.columns(5)
+    with incident_cols[0]:
+        st.metric("Incident ID", selected_incident_id[:12])
+    with incident_cols[1]:
+        st.metric("Incident Status", incident.status.value)
+    with incident_cols[2]:
+        st.metric(
+            "Switching Authorized",
+            "YES" if incident.switching_authorized else "NO",
+        )
+    with incident_cols[3]:
+        st.metric("Detected Step", str(incident.detected_step))
+    with incident_cols[4]:
+        st.metric("Operator", incident.operator_id or "unassigned")
+
+    st.subheader("Probable Faulted Line Segments (Top 3)")
+    if plan.candidate_fault_locations:
+        st.dataframe(
+            [
+                {
+                    "Rank": rank,
+                    "Line Segment": location.line_name,
+                    "From Bus": location.from_bus,
+                    "To Bus": location.to_bus,
+                    "Zone": location.zone_id,
+                    "Confidence": round(location.confidence, 3),
+                    "Surge Ratio": round(location.surge_ratio, 2),
+                    "Evidence": location.evidence,
+                }
+                for rank, location in enumerate(
+                    plan.candidate_fault_locations, start=1
+                )
+            ],
+            width="stretch",
+            hide_index=True,
         )
     else:
-        st.info("No active fault detected at the selected step.")
-    cols = st.columns(4)
-    with cols[0]:
-        st.metric("Unserved (kW)", f"{selected_trace.flisr_unserved_kw:.1f}")
-    with cols[1]:
-        st.metric("Restored (kW)", f"{selected_trace.flisr_restored_kw:.1f}")
-    with cols[2]:
-        st.metric(
-            "Radiality Verified",
-            "YES" if selected_trace.flisr_radiality_verified else "NO",
+        st.info("No probable faulted line segments recorded for this incident.")
+
+    st.subheader("Customer & Critical-Load Impact")
+    customer = plan.customer_impact
+    if customer is not None:
+        customer_cols = st.columns(6)
+        customer_metrics = (
+            ("Affected Customers", str(customer.affected_customers)),
+            ("Restored Customers", str(customer.restored_customers)),
+            ("Isolated Customers", str(customer.isolated_customers)),
+            (
+                "Critical Loads Restored",
+                f"{customer.critical_loads_restored}/"
+                f"{customer.critical_loads_affected}",
+            ),
+            (
+                "Modeled SAIDI Saved (min)",
+                f"{customer.estimated_saidi_minutes_saved:.2f}",
+            ),
+            (
+                "Manual vs FLISR Assumption (min)",
+                f"{customer.manual_restoration_assumed_min:.0f} vs "
+                f"{customer.flisr_switching_assumed_min:.0f}",
+            ),
         )
-    with cols[3]:
-        st.metric(
-            "OpenDSS Power-Flow Verified",
-            "YES" if selected_trace.flisr_powerflow_verified else "NO",
+        for column, (label, value) in zip(
+            customer_cols, customer_metrics, strict=True
+        ):
+            with column:
+                st.metric(label, value)
+        st.caption(
+            "Modeled utility-standard SAIDI estimate: restored_customers * "
+            "(manual_restoration_assumed_min - flisr_switching_assumed_min) / "
+            "total_feeder_customers; transparent simulation assumption, not a "
+            "guaranteed field SAIDI reduction."
         )
-    if selected_trace.flisr_switching_steps:
-        switching_rows = [
-            {"order": order, "switching_action": action}
-            for order, action in enumerate(selected_trace.flisr_switching_steps, start=1)
-        ]
-        st.dataframe(switching_rows, width="stretch", hide_index=True)
     else:
-        st.info("No switching sequence required at the selected step.")
+        st.info("No customer impact census recorded for this incident.")
+
+    st.subheader("Candidate Tie-Switch Comparison Table")
+    if plan.candidate_plans_evaluated:
+        st.dataframe(
+            [
+                {
+                    "Tie Switch": item.tie_switch_name,
+                    "From Bus": item.from_bus,
+                    "To Bus": item.to_bus,
+                    "Isolation Passed": item.isolation_passed,
+                    "Radiality Passed": item.radiality_passed,
+                    "OpenDSS PF Passed": item.powerflow_passed,
+                    "Vmin (p.u.)": (
+                        round(item.min_voltage_pu, 4)
+                        if item.min_voltage_pu is not None
+                        else None
+                    ),
+                    "Vmax (p.u.)": (
+                        round(item.max_voltage_pu, 4)
+                        if item.max_voltage_pu is not None
+                        else None
+                    ),
+                    "Max Loading %": (
+                        round(item.max_loading_pct, 2)
+                        if item.max_loading_pct is not None
+                        else None
+                    ),
+                    "Restored kW": round(item.restored_kw, 1),
+                    "Switching Steps": item.switching_steps_count,
+                    "Selected": item.selected,
+                    "Rejection Reason": item.rejection_reason or "",
+                }
+                for item in plan.candidate_plans_evaluated
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+    else:
+        st.info("No candidate tie-switch evaluations recorded for this incident.")
+
+    st.subheader("Protection-System Safety Pre-Check")
+    protection = plan.protection_safety
+    if protection is not None:
+        passed = int(
+            sum(
+                (
+                    protection.fault_zone_fully_isolated,
+                    protection.open_before_close_ordered,
+                    protection.radiality_tree_verified,
+                    protection.opendss_limits_verified,
+                )
+            )
+        )
+        protection_cols = st.columns(4)
+        checks = (
+            (
+                "Fault Zone Fully Isolated",
+                protection.fault_zone_fully_isolated,
+            ),
+            (
+                "OPEN-before-CLOSE Ordered",
+                protection.open_before_close_ordered,
+            ),
+            (
+                "Radiality Tree Verified",
+                protection.radiality_tree_verified,
+            ),
+            (
+                "OpenDSS Limits Verified",
+                protection.opendss_limits_verified,
+            ),
+        )
+        for column, (label, passed_check) in zip(
+            protection_cols, checks, strict=True
+        ):
+            with column:
+                st.metric(label, "PASS" if passed_check else "FAIL")
+        if protection.all_checks_passed:
+            st.success(f"Protection safety pre-check {passed}/4 PASSED")
+        else:
+            st.error(f"Protection safety pre-check {passed}/4 PASSED")
+        if protection.notes:
+            st.caption(" | ".join(protection.notes))
+    else:
+        st.info("No protection safety pre-check recorded for this incident.")
+
+    st.subheader("FLISR Incident Approval Panel")
+    st.warning(FLISR_APPROVAL_NOTICE)
+    st.caption(
+        "Explicit operator approval records authorization for simulated switching "
+        "and an MCPTT CONTROL_ROOM -> FIELD_CREW transcript; the platform never "
+        "auto-executes breaker or tie operations."
+    )
+    operator_id = str(
+        st.text_input("Operator ID", value="op-rajesh", key="flisr_operator_id")
+    )
+    operator_notes = str(
+        st.text_input("Operator Notes", value="", key="flisr_operator_notes")
+    )
+    approve_col, reject_col, resolve_col = st.columns(3)
+    with approve_col:
+        if st.button(
+            "Approve Switching Plan", key="flisr_approve_button", type="primary"
+        ):
+            try:
+                updated = client.approve_flisr_incident(
+                    selected_incident_id, operator_id, operator_notes
+                )
+                st.success(
+                    f"Incident {updated.incident_id[:12]} approved "
+                    f"({updated.status.value}); switching_authorized="
+                    f"{updated.switching_authorized}"
+                )
+            except Exception as exc:
+                st.error(f"Approve failed: {exc}")
+    with reject_col:
+        if st.button("Reject (Manual Hold)", key="flisr_reject_button"):
+            try:
+                updated = client.reject_flisr_incident(
+                    selected_incident_id, operator_id, operator_notes
+                )
+                st.success(
+                    f"Incident {updated.incident_id[:12]} rejected "
+                    f"({updated.status.value}); manual hold active"
+                )
+            except Exception as exc:
+                st.error(f"Reject failed: {exc}")
+    with resolve_col:
+        if st.button("Mark Resolved", key="flisr_resolve_button"):
+            try:
+                updated = client.resolve_flisr_incident(
+                    selected_incident_id, operator_id, operator_notes
+                )
+                st.success(
+                    f"Incident {updated.incident_id[:12]} resolved "
+                    f"({updated.status.value})"
+                )
+            except Exception as exc:
+                st.error(f"Resolve failed: {exc}")
     st.caption("Safety lock: " + FLISR_APPROVAL_NOTICE)
 
 
@@ -650,6 +917,7 @@ def render_app(client: DashboardClient) -> None:
         escalations = client.list_escalations(limit=500)
         trace = client.get_latest_trace()
         fleet = client.get_transformer_fleet()
+        flisr_incidents = client.list_flisr_incidents(limit=100)
     except Exception as exc:
         st.error(f"Failed to fetch edge gateway state: {exc}")
         return
@@ -710,7 +978,7 @@ def render_app(client: DashboardClient) -> None:
     with tab_transformer:
         _render_transformer_tab(trace, selected_step, selected_trace, fleet)
     with tab_flisr:
-        _render_flisr_tab(selected_trace)
+        _render_flisr_tab(client, selected_trace, selected_step, flisr_incidents)
     with tab_ems:
         _render_ems_tab(trace, selected_step, selected_trace)
     with tab_ntl:

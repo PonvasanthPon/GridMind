@@ -47,6 +47,8 @@ from gridmind.edge_runtime.onnx_plugin_host import (
 )
 from gridmind.schemas import (
     EcrioAlertEnvelope,
+    FlisrIncidentRecord,
+    FlisrIncidentStatus,
     GridMindModel,
     SeverityLevel,
     SyncStatus,
@@ -153,6 +155,13 @@ def create_app(
             {
                 "name": "MCPTT Escalations",
                 "description": "MCPTT / IMS / RCS escalation transcripts.",
+            },
+            {
+                "name": "Fault & FLISR (Module 2)",
+                "description": (
+                    "Operator-approval FLISR incident lifecycle and simulated "
+                    "switching authorization."
+                ),
             },
             {
                 "name": "Scenario Replay",
@@ -309,6 +318,77 @@ def create_app(
                 status_code=404, detail="No transformer fleet data available yet."
             )
         return fleet
+
+    @app.get(
+        "/api/v1/flisr/incidents",
+        response_model=list[FlisrIncidentRecord],
+        tags=["Fault & FLISR (Module 2)"],
+    )
+    def list_flisr_incidents(
+        status: FlisrIncidentStatus | None = None,
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> list[FlisrIncidentRecord]:
+        return ensure_adapter().list_flisr_incidents(status=status, limit=limit)
+
+    @app.get(
+        "/api/v1/flisr/incidents/{incident_id}",
+        response_model=FlisrIncidentRecord,
+        tags=["Fault & FLISR (Module 2)"],
+        responses={404: {"model": ErrorDetailResponse}},
+    )
+    def get_flisr_incident(incident_id: str) -> FlisrIncidentRecord:
+        incident = ensure_adapter().get_flisr_incident(incident_id)
+        if incident is None:
+            raise KeyError(f"FLISR incident '{incident_id}' not found")
+        return incident
+
+    @app.post(
+        "/api/v1/flisr/incidents/{incident_id}/approve",
+        response_model=FlisrIncidentRecord,
+        tags=["Fault & FLISR (Module 2)"],
+        responses={
+            400: {"model": ErrorDetailResponse},
+            404: {"model": ErrorDetailResponse},
+        },
+    )
+    def approve_flisr_incident(
+        incident_id: str, request: AlertActionRequest
+    ) -> FlisrIncidentRecord:
+        return ensure_adapter().approve_flisr_incident(
+            incident_id, request.operator_id, request.notes
+        )
+
+    @app.post(
+        "/api/v1/flisr/incidents/{incident_id}/reject",
+        response_model=FlisrIncidentRecord,
+        tags=["Fault & FLISR (Module 2)"],
+        responses={
+            400: {"model": ErrorDetailResponse},
+            404: {"model": ErrorDetailResponse},
+        },
+    )
+    def reject_flisr_incident(
+        incident_id: str, request: AlertActionRequest
+    ) -> FlisrIncidentRecord:
+        return ensure_adapter().reject_flisr_incident(
+            incident_id, request.operator_id, request.notes
+        )
+
+    @app.post(
+        "/api/v1/flisr/incidents/{incident_id}/resolve",
+        response_model=FlisrIncidentRecord,
+        tags=["Fault & FLISR (Module 2)"],
+        responses={
+            400: {"model": ErrorDetailResponse},
+            404: {"model": ErrorDetailResponse},
+        },
+    )
+    def resolve_flisr_incident(
+        incident_id: str, request: AlertActionRequest
+    ) -> FlisrIncidentRecord:
+        return ensure_adapter().resolve_flisr_incident(
+            incident_id, request.operator_id, request.notes
+        )
 
     @app.get(
         "/api/v1/connectivity",

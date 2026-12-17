@@ -25,8 +25,8 @@
         }
       ],
       "manifest_path": "data/models/transformer_risk.manifest.json",
-      "measured_p50_ms": 0.022697000000000002,
-      "measured_p95_ms": 0.09247934999999984,
+      "measured_p50_ms": 0.02124,
+      "measured_p95_ms": 0.056821199999999905,
       "model_path": "data/models/transformer_risk.onnx",
       "module_owner": "transformer_intel",
       "name": "transformer_risk",
@@ -80,8 +80,8 @@
         }
       ],
       "manifest_path": "data/models/transformer_fault_mode.manifest.json",
-      "measured_p50_ms": 0.0169115,
-      "measured_p95_ms": 0.049344549999999994,
+      "measured_p50_ms": 0.014633,
+      "measured_p95_ms": 0.028398049999999977,
       "model_path": "data/models/transformer_fault_mode.onnx",
       "module_owner": "transformer_intel",
       "name": "transformer_fault_mode",
@@ -137,8 +137,8 @@
         }
       ],
       "manifest_path": "data/models/fault_classifier.manifest.json",
-      "measured_p50_ms": 0.0,
-      "measured_p95_ms": 0.0,
+      "measured_p50_ms": 0.0556195,
+      "measured_p95_ms": 0.08618939999999996,
       "model_path": "data/models/fault_classifier.onnx",
       "module_owner": "fault_flisr",
       "name": "fault_classifier",
@@ -194,8 +194,8 @@
         }
       ],
       "manifest_path": "data/models/pv_load_forecast.manifest.json",
-      "measured_p50_ms": 0.11150499999999999,
-      "measured_p95_ms": 0.17590575,
+      "measured_p50_ms": 0.094659,
+      "measured_p95_ms": 0.12203975,
       "model_path": "data/models/pv_load_forecast.onnx",
       "module_owner": "renewable_ems",
       "name": "pv_load_forecast",
@@ -239,7 +239,7 @@
         }
       ],
       "manifest_path": "data/models/ntl_ranker.manifest.json",
-      "measured_p50_ms": 0.256904,
+      "measured_p50_ms": 0.150734,
       "measured_p95_ms": null,
       "model_path": "data/models/ntl_ranker.onnx",
       "module_owner": "energy_loss",

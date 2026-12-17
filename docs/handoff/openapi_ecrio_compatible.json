@@ -148,6 +148,64 @@
         "title": "ConnectivityToggleRequest",
         "type": "object"
       },
+      "CustomerImpactSummary": {
+        "additionalProperties": false,
+        "description": "Deterministic customer / critical-load census and modeled SAIDI benefit.",
+        "properties": {
+          "affected_customers": {
+            "minimum": 0.0,
+            "title": "Affected Customers",
+            "type": "integer"
+          },
+          "critical_loads_affected": {
+            "minimum": 0.0,
+            "title": "Critical Loads Affected",
+            "type": "integer"
+          },
+          "critical_loads_restored": {
+            "minimum": 0.0,
+            "title": "Critical Loads Restored",
+            "type": "integer"
+          },
+          "estimated_saidi_minutes_saved": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Estimated Saidi Minutes Saved",
+            "type": "number"
+          },
+          "flisr_switching_assumed_min": {
+            "default": 5.0,
+            "minimum": 0.0,
+            "title": "Flisr Switching Assumed Min",
+            "type": "number"
+          },
+          "isolated_customers": {
+            "minimum": 0.0,
+            "title": "Isolated Customers",
+            "type": "integer"
+          },
+          "manual_restoration_assumed_min": {
+            "default": 90.0,
+            "minimum": 0.0,
+            "title": "Manual Restoration Assumed Min",
+            "type": "number"
+          },
+          "restored_customers": {
+            "minimum": 0.0,
+            "title": "Restored Customers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "affected_customers",
+          "restored_customers",
+          "isolated_customers",
+          "critical_loads_affected",
+          "critical_loads_restored"
+        ],
+        "title": "CustomerImpactSummary",
+        "type": "object"
+      },
       "DispatchPlanEvent": {
         "additionalProperties": false,
         "description": "Contract 5 - Module 3 (renewable EMS) -> decision -> OpenDSS.\n\nBESS setpoints use the project-wide sign convention: positive kW discharges\ninto the feeder, negative kW charges from the feeder.",
@@ -631,6 +689,411 @@
           "detail"
         ],
         "title": "ErrorDetailResponse",
+        "type": "object"
+      },
+      "FaultLocationCandidate": {
+        "additionalProperties": false,
+        "description": "One ranked probable faulted line segment inside an isolated zone.",
+        "properties": {
+          "confidence": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "from_bus": {
+            "title": "From Bus",
+            "type": "string"
+          },
+          "line_name": {
+            "title": "Line Name",
+            "type": "string"
+          },
+          "surge_ratio": {
+            "minimum": 0.0,
+            "title": "Surge Ratio",
+            "type": "number"
+          },
+          "to_bus": {
+            "title": "To Bus",
+            "type": "string"
+          },
+          "zone_id": {
+            "title": "Zone Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "line_name",
+          "from_bus",
+          "to_bus",
+          "zone_id",
+          "confidence",
+          "surge_ratio",
+          "evidence"
+        ],
+        "title": "FaultLocationCandidate",
+        "type": "object"
+      },
+      "FaultType": {
+        "description": "Fault classification shared by Module 2 and the simulation layer.",
+        "enum": [
+          "NONE",
+          "SLG",
+          "LL",
+          "THREE_PHASE"
+        ],
+        "title": "FaultType",
+        "type": "string"
+      },
+      "FlisrCandidateEvaluation": {
+        "additionalProperties": false,
+        "description": "Audit record of one candidate tie-switch restoration evaluation.",
+        "properties": {
+          "from_bus": {
+            "title": "From Bus",
+            "type": "string"
+          },
+          "isolation_passed": {
+            "title": "Isolation Passed",
+            "type": "boolean"
+          },
+          "max_loading_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Loading Pct"
+          },
+          "max_voltage_pu": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Voltage Pu"
+          },
+          "min_voltage_pu": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Voltage Pu"
+          },
+          "powerflow_passed": {
+            "title": "Powerflow Passed",
+            "type": "boolean"
+          },
+          "radiality_passed": {
+            "title": "Radiality Passed",
+            "type": "boolean"
+          },
+          "rejection_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rejection Reason"
+          },
+          "restored_kw": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Restored Kw",
+            "type": "number"
+          },
+          "selected": {
+            "default": false,
+            "title": "Selected",
+            "type": "boolean"
+          },
+          "switching_steps_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Switching Steps Count",
+            "type": "integer"
+          },
+          "tie_switch_name": {
+            "title": "Tie Switch Name",
+            "type": "string"
+          },
+          "to_bus": {
+            "title": "To Bus",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tie_switch_name",
+          "from_bus",
+          "to_bus",
+          "isolation_passed",
+          "radiality_passed",
+          "powerflow_passed"
+        ],
+        "title": "FlisrCandidateEvaluation",
+        "type": "object"
+      },
+      "FlisrIncidentRecord": {
+        "additionalProperties": false,
+        "description": "Durable operator-approval incident record for one detected FLISR fault.",
+        "properties": {
+          "approved_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At Utc"
+          },
+          "detected_step": {
+            "minimum": 0.0,
+            "title": "Detected Step",
+            "type": "integer"
+          },
+          "feeder_id": {
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "incident_id": {
+            "title": "Incident Id",
+            "type": "string"
+          },
+          "operator_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Id"
+          },
+          "operator_notes": {
+            "default": "",
+            "title": "Operator Notes",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/FlisrPlanEvent"
+          },
+          "resolved_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At Utc"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FlisrIncidentStatus",
+            "default": "AWAITING_APPROVAL"
+          },
+          "switching_authorized": {
+            "default": false,
+            "title": "Switching Authorized",
+            "type": "boolean"
+          },
+          "timestamp_utc": {
+            "format": "date-time",
+            "title": "Timestamp Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "incident_id",
+          "feeder_id",
+          "detected_step",
+          "timestamp_utc",
+          "plan"
+        ],
+        "title": "FlisrIncidentRecord",
+        "type": "object"
+      },
+      "FlisrIncidentStatus": {
+        "description": "Human-in-the-loop FLISR incident lifecycle status.",
+        "enum": [
+          "AWAITING_APPROVAL",
+          "APPROVED_SWITCHING_SIMULATED",
+          "REJECTED_MANUAL_HOLD",
+          "RESOLVED"
+        ],
+        "title": "FlisrIncidentStatus",
+        "type": "string"
+      },
+      "FlisrPlanEvent": {
+        "additionalProperties": false,
+        "description": "Contract 4 - Module 2 (fault / FLISR) -> decision engine.\n\nHARD SAFETY INVARIANT: ``requires_operator_approval`` is typed as\n``Literal[True]`` so that autonomous switching can never be expressed in a\nvalidated contract - Pydantic rejects ``False`` with a ``ValidationError``.",
+        "properties": {
+          "affected_buses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Buses",
+            "type": "array"
+          },
+          "candidate_fault_locations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FaultLocationCandidate"
+            },
+            "title": "Candidate Fault Locations",
+            "type": "array"
+          },
+          "candidate_plans_evaluated": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FlisrCandidateEvaluation"
+            },
+            "title": "Candidate Plans Evaluated",
+            "type": "array"
+          },
+          "customer_impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomerImpactSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fault_detected": {
+            "title": "Fault Detected",
+            "type": "boolean"
+          },
+          "fault_type": {
+            "$ref": "#/components/schemas/FaultType"
+          },
+          "feeder_id": {
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "onnx_fault_confidence": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Onnx Fault Confidence"
+          },
+          "powerflow_verified": {
+            "default": false,
+            "title": "Powerflow Verified",
+            "type": "boolean"
+          },
+          "protection_safety": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProtectionSafetyReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "radiality_verified": {
+            "default": false,
+            "title": "Radiality Verified",
+            "type": "boolean"
+          },
+          "requires_operator_approval": {
+            "const": true,
+            "default": true,
+            "title": "Requires Operator Approval",
+            "type": "boolean"
+          },
+          "restored_kw": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Restored Kw",
+            "type": "number"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sim_step": {
+            "minimum": 0.0,
+            "title": "Sim Step",
+            "type": "integer"
+          },
+          "solve_time_ms": {
+            "minimum": 0.0,
+            "title": "Solve Time Ms",
+            "type": "number"
+          },
+          "suspected_section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspected Section"
+          },
+          "switching_sequence": {
+            "items": {
+              "$ref": "#/components/schemas/SwitchingStep"
+            },
+            "title": "Switching Sequence",
+            "type": "array"
+          },
+          "timestamp_utc": {
+            "format": "date-time",
+            "title": "Timestamp Utc",
+            "type": "string"
+          },
+          "unserved_kw": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Unserved Kw",
+            "type": "number"
+          }
+        },
+        "required": [
+          "timestamp_utc",
+          "sim_step",
+          "feeder_id",
+          "fault_detected",
+          "fault_type",
+          "solve_time_ms"
+        ],
+        "title": "FlisrPlanEvent",
         "type": "object"
       },
       "GlassOverlayStep": {
@@ -1152,6 +1615,49 @@
         "title": "PluginTensorSpecView",
         "type": "object"
       },
+      "ProtectionSafetyReport": {
+        "additionalProperties": false,
+        "description": "Four-point protection-system safety pre-check for a FLISR plan.",
+        "properties": {
+          "all_checks_passed": {
+            "title": "All Checks Passed",
+            "type": "boolean"
+          },
+          "fault_zone_fully_isolated": {
+            "title": "Fault Zone Fully Isolated",
+            "type": "boolean"
+          },
+          "notes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "open_before_close_ordered": {
+            "title": "Open Before Close Ordered",
+            "type": "boolean"
+          },
+          "opendss_limits_verified": {
+            "title": "Opendss Limits Verified",
+            "type": "boolean"
+          },
+          "radiality_tree_verified": {
+            "title": "Radiality Tree Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fault_zone_fully_isolated",
+          "open_before_close_ordered",
+          "radiality_tree_verified",
+          "opendss_limits_verified",
+          "all_checks_passed"
+        ],
+        "title": "ProtectionSafetyReport",
+        "type": "object"
+      },
       "RiskLevel": {
         "description": "Asset risk classification used by Module 1.",
         "enum": [
@@ -1383,6 +1889,24 @@
             "title": "Ems Peak Reduction Pct",
             "type": "number"
           },
+          "flisr_candidate_evaluations": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FlisrCandidateEvaluation"
+            },
+            "title": "Flisr Candidate Evaluations",
+            "type": "array"
+          },
+          "flisr_customer_impact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomerImpactSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "flisr_fault_detected": {
             "title": "Flisr Fault Detected",
             "type": "boolean"
@@ -1398,9 +1922,32 @@
             ],
             "title": "Flisr Fault Type"
           },
+          "flisr_onnx_confidence": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flisr Onnx Confidence"
+          },
           "flisr_powerflow_verified": {
             "title": "Flisr Powerflow Verified",
             "type": "boolean"
+          },
+          "flisr_protection_safety": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProtectionSafetyReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "flisr_radiality_verified": {
             "title": "Flisr Radiality Verified",
@@ -1429,6 +1976,17 @@
             },
             "title": "Flisr Switching Steps",
             "type": "array"
+          },
+          "flisr_top_fault_segment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flisr Top Fault Segment"
           },
           "flisr_unserved_kw": {
             "minimum": 0.0,
@@ -1722,6 +2280,41 @@
           "recommended_audit_action"
         ],
         "title": "SuspiciousAccountRecord",
+        "type": "object"
+      },
+      "SwitchingStep": {
+        "additionalProperties": false,
+        "description": "One operator-approved switching action inside a FLISR plan.",
+        "properties": {
+          "action": {
+            "enum": [
+              "OPEN",
+              "CLOSE"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "order": {
+            "minimum": 1.0,
+            "title": "Order",
+            "type": "integer"
+          },
+          "rationale": {
+            "title": "Rationale",
+            "type": "string"
+          },
+          "switch_name": {
+            "title": "Switch Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order",
+          "switch_name",
+          "action",
+          "rationale"
+        ],
+        "title": "SwitchingStep",
         "type": "object"
       },
       "SyncDrainReport": {
@@ -2681,6 +3274,339 @@
         ]
       }
     },
+    "/api/v1/flisr/incidents": {
+      "get": {
+        "operationId": "list_flisr_incidents_api_v1_flisr_incidents_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FlisrIncidentStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FlisrIncidentRecord"
+                  },
+                  "title": "Response List Flisr Incidents Api V1 Flisr Incidents Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Flisr Incidents",
+        "tags": [
+          "Fault & FLISR (Module 2)"
+        ]
+      }
+    },
+    "/api/v1/flisr/incidents/{incident_id}": {
+      "get": {
+        "operationId": "get_flisr_incident_api_v1_flisr_incidents__incident_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlisrIncidentRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Flisr Incident",
+        "tags": [
+          "Fault & FLISR (Module 2)"
+        ]
+      }
+    },
+    "/api/v1/flisr/incidents/{incident_id}/approve": {
+      "post": {
+        "operationId": "approve_flisr_incident_api_v1_flisr_incidents__incident_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlisrIncidentRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Flisr Incident",
+        "tags": [
+          "Fault & FLISR (Module 2)"
+        ]
+      }
+    },
+    "/api/v1/flisr/incidents/{incident_id}/reject": {
+      "post": {
+        "operationId": "reject_flisr_incident_api_v1_flisr_incidents__incident_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlisrIncidentRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject Flisr Incident",
+        "tags": [
+          "Fault & FLISR (Module 2)"
+        ]
+      }
+    },
+    "/api/v1/flisr/incidents/{incident_id}/resolve": {
+      "post": {
+        "operationId": "resolve_flisr_incident_api_v1_flisr_incidents__incident_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlisrIncidentRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Flisr Incident",
+        "tags": [
+          "Fault & FLISR (Module 2)"
+        ]
+      }
+    },
     "/api/v1/infer/{plugin_name}": {
       "post": {
         "operationId": "infer_api_v1_infer__plugin_name__post",
@@ -2975,6 +3901,10 @@
     {
       "description": "MCPTT / IMS / RCS escalation transcripts.",
       "name": "MCPTT Escalations"
+    },
+    {
+      "description": "Operator-approval FLISR incident lifecycle and simulated switching authorization.",
+      "name": "Fault & FLISR (Module 2)"
     },
     {
       "description": "Live 5-module scenario replay through the edge pipeline.",

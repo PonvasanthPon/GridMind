@@ -29,6 +29,7 @@ from gridmind.edge_runtime.decision_engine import (
     GRIDMIND_NAMESPACE_UUID,
     DecisionEngineConfig,
     DecisionFusionEngine,
+    deterministic_flisr_incident_id,
     load_decision_engine_config,
 )
 from gridmind.edge_runtime.offline_store import (
@@ -64,12 +65,17 @@ from gridmind.modules.transformer_intel import (
     load_transformer_intel_config,
 )
 from gridmind.schemas import (
+    CustomerImpactSummary,
     DispatchPlanEvent,
     EcrioAlertEnvelope,
+    FlisrCandidateEvaluation,
+    FlisrIncidentRecord,
+    FlisrIncidentStatus,
     GlassOverlayStep,
     GridMindModel,
     MobileAlertCard,
     NtlAuditEvent,
+    ProtectionSafetyReport,
     SeverityLevel,
     SourceModule,
     SyncStatus,
@@ -393,6 +399,11 @@ class ScenarioStepTrace(GridMindModel):
     flisr_radiality_verified: bool
     flisr_powerflow_verified: bool
     flisr_switching_steps: tuple[str, ...] = ()
+    flisr_top_fault_segment: str | None = None
+    flisr_customer_impact: CustomerImpactSummary | None = None
+    flisr_protection_safety: ProtectionSafetyReport | None = None
+    flisr_candidate_evaluations: tuple[FlisrCandidateEvaluation, ...] = ()
+    flisr_onnx_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     ems_bess_net_kw: float
     ems_bess_mean_soc_pct: float = Field(ge=0.0, le=100.0)
     ems_flexible_load_shed_kw: float = Field(ge=0.0)
@@ -1181,6 +1192,21 @@ class EcrioAdapterService:
             flisr_radiality_verified=bool(flisr.radiality_verified),
             flisr_powerflow_verified=bool(flisr.powerflow_verified),
             flisr_switching_steps=switching_steps,
+            flisr_top_fault_segment=(
+                flisr.candidate_fault_locations[0].line_name
+                if flisr.fault_detected and flisr.candidate_fault_locations
+                else None
+            ),
+            flisr_customer_impact=(
+                flisr.customer_impact if flisr.fault_detected else None
+            ),
+            flisr_protection_safety=(
+                flisr.protection_safety if flisr.fault_detected else None
+            ),
+            flisr_candidate_evaluations=(
+                flisr.candidate_plans_evaluated if flisr.fault_detected else ()
+            ),
+            flisr_onnx_confidence=flisr.onnx_fault_confidence,
             ems_bess_net_kw=float(sum(bess_step0_values)),
             ems_bess_mean_soc_pct=float(mean_soc),
             ems_flexible_load_shed_kw=float(sum(shed_step0_values)),
@@ -1231,6 +1257,7 @@ class EcrioAdapterService:
         offline_alerts_buffered = 0
         escalations_generated = 0
         reconnect_report: SyncDrainReport | None = None
+        active_incidents: dict[tuple[str, str], tuple[int, str]] = {}
         last_step = scenario_config.num_steps - 1
 
         def on_frame(frame: TelemetryFrame) -> None:
@@ -1256,6 +1283,30 @@ class EcrioAdapterService:
             )
             outputs.append(output)
             traces.append(self._build_step_trace(output))
+            plan = output.flisr_plan
+            if plan.fault_detected:
+                section = plan.suspected_section or "unknown_section"
+                incident_key = (section, plan.fault_type.value)
+                if incident_key not in active_incidents:
+                    incident_id = deterministic_flisr_incident_id(
+                        frame.feeder_id,
+                        section,
+                        plan.fault_type.value,
+                        frame.sim_step,
+                    )
+                    incident = FlisrIncidentRecord(
+                        incident_id=incident_id,
+                        feeder_id=frame.feeder_id,
+                        detected_step=frame.sim_step,
+                        timestamp_utc=frame.timestamp_utc,
+                        status=FlisrIncidentStatus.AWAITING_APPROVAL,
+                        plan=plan,
+                        switching_authorized=False,
+                    )
+                    self._store.save_flisr_incident(incident)
+                    active_incidents[incident_key] = (frame.sim_step, incident_id)
+            else:
+                active_incidents.clear()
             if self._resilience.mode is ConnectivityMode.OFFLINE:
                 offline_alerts_buffered += len(output.decision.alerts)
             for alert in output.decision.alerts:
@@ -1320,6 +1371,132 @@ class EcrioAdapterService:
     def get_transformer_fleet(self) -> TransformerFleetSummary | None:
         """Return the most recent ranked transformer fleet health snapshot, if any."""
         return self._latest_fleet
+
+    # ----------------------- FLISR incident lifecycle ----------------------- #
+    def list_flisr_incidents(
+        self,
+        status: FlisrIncidentStatus | None = None,
+        limit: int = 100,
+    ) -> list[FlisrIncidentRecord]:
+        """Return durable FLISR incidents ordered by first detection step."""
+        return self._store.list_flisr_incidents(status=status, limit=limit)
+
+    def get_flisr_incident(self, incident_id: str) -> FlisrIncidentRecord | None:
+        """Return one durable FLISR incident by id, if present."""
+        return self._store.get_flisr_incident(incident_id)
+
+    def _build_flisr_transcript(
+        self,
+        incident: FlisrIncidentRecord,
+        action: Literal["APPROVE", "REJECT", "RESOLVE"],
+        operator_id: str,
+        notes: str,
+    ) -> McpttEscalationTranscript:
+        plan = incident.plan
+        section = plan.suspected_section or "unknown_section"
+        sender_role: Literal["CONTROL_ROOM", "FIELD_CREW"]
+        if action == "APPROVE":
+            sender_role = "CONTROL_ROOM"
+            recipient_roles: tuple[str, ...] = ("FIELD_CREW",)
+            channel_type: _LOCK_TYPE = "MCPTT_PTT"
+            talkgroup = self._config.mcptt.field_crew_talkgroup
+            requires_approval = True
+            message = (
+                f"CONTROL ROOM ({operator_id}) APPROVED simulated FLISR switching "
+                f"for incident {incident.incident_id} ({plan.fault_type.value} "
+                f"{section}, {plan.restored_kw:.1f} kW restored). "
+                "OPERATOR APPROVAL REQUIRED \u2014 DO NOT AUTO-EXECUTE. "
+                f"Notes: {notes or 'approved simulated switching plan'}"
+            )
+            timestamp = incident.approved_at_utc or utc_now()
+        elif action == "REJECT":
+            sender_role = "CONTROL_ROOM"
+            recipient_roles = ("FIELD_CREW",)
+            channel_type = "IMS_SIP"
+            talkgroup = self._config.mcptt.field_crew_talkgroup
+            requires_approval = True
+            message = (
+                f"CONTROL ROOM ({operator_id}) placed FLISR incident "
+                f"{incident.incident_id} ({plan.fault_type.value} {section}) on "
+                "REJECTED_MANUAL_HOLD — no switching authorized. "
+                f"Notes: {notes or 'manual hold requested'}"
+            )
+            timestamp = utc_now()
+        else:
+            sender_role = "FIELD_CREW"
+            recipient_roles = ("CONTROL_ROOM",)
+            channel_type = "IMS_SIP"
+            talkgroup = self._config.mcptt.control_room_talkgroup
+            requires_approval = False
+            message = (
+                f"FIELD CREW ({operator_id}) RESOLVED FLISR incident "
+                f"{incident.incident_id} ({plan.fault_type.value} {section}). "
+                f"Restoration notes: {notes or 'field restoration complete'}"
+            )
+            timestamp = incident.resolved_at_utc or utc_now()
+        return McpttEscalationTranscript(
+            escalation_id=self._escalation_id(
+                incident.incident_id, sender_role, channel_type, message
+            ),
+            alert_id=incident.incident_id,
+            timestamp_utc=timestamp,
+            talkgroup_id=talkgroup,
+            channel_type=channel_type,
+            severity=SeverityLevel.CRITICAL,
+            asset_id=section,
+            sender_role=sender_role,
+            recipient_roles=recipient_roles,
+            message_text=message,
+            requires_operator_approval=requires_approval,
+            auto_disconnect=False,
+            delivery_latency_ms=self._config.mcptt.simulated_delivery_latency_ms,
+            delivery_status=self._delivery_status(),
+        )
+
+    def approve_flisr_incident(
+        self, incident_id: str, operator_id: str, notes: str = ""
+    ) -> FlisrIncidentRecord:
+        try:
+            updated = self._store.approve_flisr_incident(
+                incident_id, operator_id, notes
+            )
+        except ValueError as exc:
+            raise AdapterStateError(str(exc)) from exc
+        transcript = self._build_flisr_transcript(
+            updated, "APPROVE", operator_id, notes
+        )
+        self._persist_escalation(transcript)
+        return updated
+
+    def reject_flisr_incident(
+        self, incident_id: str, operator_id: str, notes: str = ""
+    ) -> FlisrIncidentRecord:
+        try:
+            updated = self._store.reject_flisr_incident(
+                incident_id, operator_id, notes
+            )
+        except ValueError as exc:
+            raise AdapterStateError(str(exc)) from exc
+        transcript = self._build_flisr_transcript(
+            updated, "REJECT", operator_id, notes
+        )
+        self._persist_escalation(transcript)
+        return updated
+
+    def resolve_flisr_incident(
+        self, incident_id: str, operator_id: str, notes: str = ""
+    ) -> FlisrIncidentRecord:
+        try:
+            updated = self._store.resolve_flisr_incident(
+                incident_id, operator_id, notes
+            )
+        except ValueError as exc:
+            raise AdapterStateError(str(exc)) from exc
+        transcript = self._build_flisr_transcript(
+            updated, "RESOLVE", operator_id, notes
+        )
+        self._persist_escalation(transcript)
+        return updated
 
     # ------------------------------- lifecycle ------------------------------ #
     def close(self) -> None:

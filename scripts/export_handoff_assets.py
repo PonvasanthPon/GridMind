@@ -56,7 +56,7 @@ CANONICAL_SCHEMAS: tuple[tuple[str, type[GridMindModel]], ...] = (
     ("ecrio_alert_envelope.schema.json", EcrioAlertEnvelope),
 )
 
-EXPECTED_OPENAPI_PATH_COUNT = 16
+EXPECTED_OPENAPI_PATH_COUNT = 21
 
 
 def _write_json(path: Path, payload: object) -> None:

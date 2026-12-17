@@ -29,6 +29,8 @@ from gridmind.edge_runtime.ecrio_adapter import (
 from gridmind.edge_runtime.offline_store import ConnectivityMode, SyncDrainReport
 from gridmind.schemas import (
     EcrioAlertEnvelope,
+    FlisrIncidentRecord,
+    FlisrIncidentStatus,
     SeverityLevel,
     SyncStatus,
     TransformerFleetSummary,
@@ -339,6 +341,64 @@ class DashboardClient:
             raise DashboardClientError(
                 f"invalid TransformerFleetSummary from gateway: {exc}"
             ) from exc
+
+    # ----------------------- FLISR incident lifecycle ----------------------- #
+    def list_flisr_incidents(
+        self,
+        *,
+        status: FlisrIncidentStatus | None = None,
+        limit: int = 100,
+    ) -> list[FlisrIncidentRecord]:
+        if self._adapter is not None:
+            return self._adapter.list_flisr_incidents(status=status, limit=limit)
+        params: dict[str, str] = {"limit": str(limit)}
+        if status is not None:
+            params["status"] = status.value
+        return self._request_list(
+            "/api/v1/flisr/incidents", FlisrIncidentRecord, params=params
+        )
+
+    def approve_flisr_incident(
+        self, incident_id: str, operator_id: str, notes: str = ""
+    ) -> FlisrIncidentRecord:
+        if self._adapter is not None:
+            return self._adapter.approve_flisr_incident(
+                incident_id, operator_id, notes
+            )
+        return self._request_model(
+            "POST",
+            f"/api/v1/flisr/incidents/{incident_id}/approve",
+            FlisrIncidentRecord,
+            json_body={"operator_id": operator_id, "notes": notes},
+        )
+
+    def reject_flisr_incident(
+        self, incident_id: str, operator_id: str, notes: str = ""
+    ) -> FlisrIncidentRecord:
+        if self._adapter is not None:
+            return self._adapter.reject_flisr_incident(
+                incident_id, operator_id, notes
+            )
+        return self._request_model(
+            "POST",
+            f"/api/v1/flisr/incidents/{incident_id}/reject",
+            FlisrIncidentRecord,
+            json_body={"operator_id": operator_id, "notes": notes},
+        )
+
+    def resolve_flisr_incident(
+        self, incident_id: str, operator_id: str, notes: str = ""
+    ) -> FlisrIncidentRecord:
+        if self._adapter is not None:
+            return self._adapter.resolve_flisr_incident(
+                incident_id, operator_id, notes
+            )
+        return self._request_model(
+            "POST",
+            f"/api/v1/flisr/incidents/{incident_id}/resolve",
+            FlisrIncidentRecord,
+            json_body={"operator_id": operator_id, "notes": notes},
+        )
 
     def close(self) -> None:
         if self._closed:

@@ -192,6 +192,46 @@ class FlisrPlanEvent(GridMindModel):
     onnx_fault_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
+class FlisrIncidentStatus(StrEnum):
+    """Human-in-the-loop FLISR incident lifecycle status."""
+
+    AWAITING_APPROVAL = "AWAITING_APPROVAL"
+    APPROVED_SWITCHING_SIMULATED = "APPROVED_SWITCHING_SIMULATED"
+    REJECTED_MANUAL_HOLD = "REJECTED_MANUAL_HOLD"
+    RESOLVED = "RESOLVED"
+
+
+class FlisrIncidentRecord(GridMindModel):
+    """Durable operator-approval incident record for one detected FLISR fault."""
+
+    incident_id: str
+    feeder_id: str
+    detected_step: int = Field(ge=0)
+    timestamp_utc: UtcDatetime
+    status: FlisrIncidentStatus = FlisrIncidentStatus.AWAITING_APPROVAL
+    plan: FlisrPlanEvent
+    operator_id: str | None = None
+    operator_notes: str = ""
+    approved_at_utc: UtcDatetime | None = None
+    resolved_at_utc: UtcDatetime | None = None
+    switching_authorized: bool = False
+
+    @model_validator(mode="after")
+    def _check_switching_authorization(self) -> "FlisrIncidentRecord":
+        if (
+            self.switching_authorized
+            and self.status is FlisrIncidentStatus.AWAITING_APPROVAL
+        ):
+            raise ValueError(
+                "switching_authorized cannot be True while AWAITING_APPROVAL"
+            )
+        if self.switching_authorized and self.approved_at_utc is None:
+            raise ValueError(
+                "switching_authorized requires an explicit operator approved_at_utc"
+            )
+        return self
+
+
 class DispatchPlanEvent(GridMindModel):
     """Contract 5 - Module 3 (renewable EMS) -> decision -> OpenDSS.
 
