@@ -25,8 +25,8 @@
         }
       ],
       "manifest_path": "data/models/transformer_risk.manifest.json",
-      "measured_p50_ms": 0.0150385,
-      "measured_p95_ms": 0.08655169999999991,
+      "measured_p50_ms": 0.022697000000000002,
+      "measured_p95_ms": 0.09247934999999984,
       "model_path": "data/models/transformer_risk.onnx",
       "module_owner": "transformer_intel",
       "name": "transformer_risk",
@@ -52,6 +52,61 @@
       "plugin_id": "transformer_risk",
       "sha256": "62508bd889b826db15aae26cf09e3ba74b859007f071412af9290d646afdbd6f",
       "size_bytes": 110481,
+      "version": "1.0.0"
+    },
+    {
+      "checksum_verified": true,
+      "description": "Physics-grounded 5-mode distribution transformer fault classifier (NORMAL, OVERLOAD_RAMP, COOLING_DEGRADATION, PHASE_UNBALANCE_STRESS, SENSOR_FAULT_OR_DRIFT)",
+      "inputs": [
+        {
+          "dtype": "float32",
+          "feature_names": [
+            "load_factor_k",
+            "top_oil_c",
+            "hot_spot_c",
+            "thermal_residual_c",
+            "d_hotspot_dt_c_per_hr",
+            "log1p_faa",
+            "phase_unbalance_pct",
+            "neg_seq_ratio",
+            "sensor_delta_abs_c",
+            "residual_to_load_ratio"
+          ],
+          "name": "features",
+          "shape": [
+            null,
+            10
+          ]
+        }
+      ],
+      "manifest_path": "data/models/transformer_fault_mode.manifest.json",
+      "measured_p50_ms": 0.0169115,
+      "measured_p95_ms": 0.049344549999999994,
+      "model_path": "data/models/transformer_fault_mode.onnx",
+      "module_owner": "transformer_intel",
+      "name": "transformer_fault_mode",
+      "outputs": [
+        {
+          "dtype": "int64",
+          "feature_names": null,
+          "name": "label",
+          "shape": [
+            null
+          ]
+        },
+        {
+          "dtype": "float32",
+          "feature_names": null,
+          "name": "probabilities",
+          "shape": [
+            null,
+            5
+          ]
+        }
+      ],
+      "plugin_id": "transformer_fault_mode",
+      "sha256": "aa68f68b7af0e1bc5427de90ade585b42f85d5cb9de0f2912561cdf80b1e9963",
+      "size_bytes": 152177,
       "version": "1.0.0"
     },
     {
@@ -82,8 +137,8 @@
         }
       ],
       "manifest_path": "data/models/pv_load_forecast.manifest.json",
-      "measured_p50_ms": 0.0918585,
-      "measured_p95_ms": 0.219184,
+      "measured_p50_ms": 0.11150499999999999,
+      "measured_p95_ms": 0.17590575,
       "model_path": "data/models/pv_load_forecast.onnx",
       "module_owner": "renewable_ems",
       "name": "pv_load_forecast",
@@ -127,7 +182,7 @@
         }
       ],
       "manifest_path": "data/models/ntl_ranker.manifest.json",
-      "measured_p50_ms": 0.202202,
+      "measured_p50_ms": 0.256904,
       "measured_p95_ms": null,
       "model_path": "data/models/ntl_ranker.onnx",
       "module_owner": "energy_loss",

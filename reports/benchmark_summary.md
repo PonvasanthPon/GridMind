@@ -1,8 +1,8 @@
 # GRIDMIND Part D Stage 1 - Baseline vs GRIDMIND Empirical Benchmark
 
 ## Provenance
-- Generated at (UTC): `2026-12-16T09:44:59.488203+00:00`
-- Git commit: `767e09b`
+- Generated at (UTC): `2026-12-17T08:45:39.148435+00:00`
+- Git commit: `35cfaf2`
 - Python: `3.12.16`
 - Seed: `20260401`
 - proprietary_sdk_used: `False`
@@ -25,8 +25,8 @@
 
 | Feeder | Nodes | Obs % | Baseline RMSE | GRIDMIND RMSE | RMSE improvement | Bias detected baseline/GRIDMIND | Post-rejection RMSE | Median solve ms |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
-| ieee13 | 41 | 31.25 | 0.02347 | 0.00832 | 64.53% | False/True | 0.00831 | 0.499 |
-| ieee123 | 278 | 30.30 | 0.02350 | 0.00930 | 60.42% | False/True | 0.00933 | 1.203 |
+| ieee13 | 41 | 31.25 | 0.02347 | 0.00832 | 64.53% | False/True | 0.00831 | 0.587 |
+| ieee123 | 278 | 30.30 | 0.02350 | 0.00930 | 60.42% | False/True | 0.00933 | 1.551 |
 
 ## Scenario A - Thermal Overload & M1 -> M3 Coupling (IEEE 13)
 
@@ -41,7 +41,7 @@
 - GRIDMIND peak transformer: `5966.36 kVA`
 - GRIDMIND flexible load shed: `5334.47 kWh`
 - GRIDMIND BESS discharge: `544.24 kWh`
-- Transformer ONNX latency p50/p95: `0.0150/0.0866 ms`
+- Transformer ONNX latency p50/p95: `0.0227/0.0925 ms`
 
 ## Scenario B - Fault Intelligence & FLISR (IEEE 123)
 
@@ -54,7 +54,7 @@
 - Radiality / OpenDSS PF pass rate: `100.0% / 100.0%`
 - False positives healthy steps / Scenario A+C: `0 / 0`
 - All plans require operator approval: `True`
-- Median planning latency: `6.241 ms`
+- Median planning latency: `9.185 ms`
 
 ## Scenario C - Renewable EMS & NTL Detection (IEEE 123)
 
@@ -64,8 +64,8 @@
 - Midday max voltage baseline/GRIDMIND: `1.0445 / 1.0435 p.u.`
 - GRIDMIND PV curtailment: `0.000 kWh`
 - SoC / inverter violations: `0 / 0`
-- Median MILP solve time: `24.08 ms`
-- Forecaster ONNX p50/p95: `0.0919/0.2192 ms`
+- Median MILP solve time: `33.29 ms`
+- Forecaster ONNX p50/p95: `0.1115/0.1759 ms`
 
 ### Module 5 - NTL Energy Balance
 - Energy supplied: `53484.94 kWh`
@@ -76,12 +76,12 @@
 - 2% drift account separated as METER_DRIFT: `True`
 - Clean 96-step control false theft flags: `0`
 - All records auto_disconnect=False: `True`
-- NTL ranker ONNX p50: `0.2022 ms`
+- NTL ranker ONNX p50: `0.2569 ms`
 
 ## Edge Offline Resilience (Scenario A WAN Outage)
 
 - Outage steps: `40` to `79` (`40` steps)
 - Baseline cloud-only alerts dropped/recovered: `35 / 0`
 - GRIDMIND alerts buffered/synced/dropped/duplicates: `35 / 35 / 0 / 0`
-- Pipeline median latency IEEE 13 / IEEE 123: `14.95 / 34.01 ms`
-- ONNX plugins loaded / total errors: `3 / 0`
+- Pipeline median latency IEEE 13 / IEEE 123: `22.92 / 52.41 ms`
+- ONNX plugins loaded / total errors: `4 / 0`

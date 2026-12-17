@@ -42,6 +42,7 @@ EXPECTED_OPENAPI_PATHS = {
     "/api/v1/escalations",
     "/api/v1/scenarios/run",
     "/api/v1/scenarios/latest-trace",
+    "/api/v1/transformers/fleet",
 }
 
 EXPECTED_SCHEMA_FILES = (
@@ -54,7 +55,12 @@ EXPECTED_SCHEMA_FILES = (
     "ecrio_alert_envelope.schema.json",
 )
 
-EXPECTED_PLUGINS = {"transformer_risk", "pv_load_forecast", "ntl_ranker"}
+EXPECTED_PLUGINS = {
+    "transformer_risk",
+    "transformer_fault_mode",
+    "pv_load_forecast",
+    "ntl_ranker",
+}
 PLACEHOLDER_MARKERS = ("[TBD]", "[Insert ", "TODO:", "[XX]")
 
 
@@ -105,15 +111,15 @@ def test_export_script_produces_all_nine_artifacts(tmp_path: Path) -> None:
         )
 
 
-def test_committed_openapi_bundle_has_15_paths_and_honest_attribution() -> None:
+def test_committed_openapi_bundle_has_16_paths_and_honest_attribution() -> None:
     spec = _read_json(HANDOFF_DIR / "openapi_ecrio_compatible.json")
     assert str(spec["openapi"]).startswith("3.1")
     paths = spec["paths"]
     assert isinstance(paths, dict)
-    assert len(paths) == 15
+    assert len(paths) == 16
     assert set(paths) == EXPECTED_OPENAPI_PATHS
     operation_count = sum(len(methods) for methods in paths.values())
-    assert operation_count == 16
+    assert operation_count == 17
 
     info = spec["info"]
     assert isinstance(info, dict)
@@ -157,7 +163,7 @@ def test_model_registry_matches_live_onnx_checksums() -> None:
     assert registry["proprietary_sdk_used"] is False
     assert registry["execution_provider"] == "CPUExecutionProvider"
     models = registry["models"]
-    assert isinstance(models, list) and len(models) == 3
+    assert isinstance(models, list) and len(models) == 4
     assert {entry["name"] for entry in models} == EXPECTED_PLUGINS
 
     for entry in models:

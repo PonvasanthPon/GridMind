@@ -388,6 +388,41 @@ def build_transformer_thermal_figure(
         row=1,
         col=1,
     )
+    selected_trace = next(
+        (step for step in steps if step.sim_step == selected_step), None
+    )
+    if selected_trace is not None:
+        forecast_x: list[float] = [float(selected_step)]
+        forecast_y: list[float] = [float(selected_trace.transformer_hot_spot_c)]
+        forecast_text: list[str] = ["Current"]
+        if selected_trace.transformer_predicted_60m_c is not None:
+            forecast_x.append(float(selected_step + 4))
+            forecast_y.append(float(selected_trace.transformer_predicted_60m_c))
+            forecast_text.append("+60 min projection")
+        if selected_trace.transformer_predicted_120m_c is not None:
+            forecast_x.append(float(selected_step + 8))
+            forecast_y.append(float(selected_trace.transformer_predicted_120m_c))
+            forecast_text.append("+120 min projection")
+        if len(forecast_x) > 1:
+            figure.add_trace(
+                go.Scatter(
+                    x=forecast_x,
+                    y=forecast_y,
+                    mode="lines+markers",
+                    name="2h Projected Hot-Spot Forecast",
+                    text=forecast_text,
+                    hoverinfo="text",
+                    line={"color": "#f97316", "width": 2.2, "dash": "dash"},
+                    marker={
+                        "symbol": "diamond",
+                        "size": 10,
+                        "color": "#f97316",
+                        "line": {"color": "#7c2d12", "width": 1},
+                    },
+                ),
+                row=1,
+                col=1,
+            )
     figure.update_layout(
         title="Transformer Thermal Stress & Headroom",
         template="plotly_white",

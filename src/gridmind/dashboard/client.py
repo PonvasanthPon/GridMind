@@ -27,7 +27,12 @@ from gridmind.edge_runtime.ecrio_adapter import (
     ScenarioTracePayload,
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode, SyncDrainReport
-from gridmind.schemas import EcrioAlertEnvelope, SeverityLevel, SyncStatus
+from gridmind.schemas import (
+    EcrioAlertEnvelope,
+    SeverityLevel,
+    SyncStatus,
+    TransformerFleetSummary,
+)
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -318,6 +323,21 @@ class DashboardClient:
         except (ValueError, ValidationError) as exc:
             raise DashboardClientError(
                 f"invalid ScenarioTracePayload from gateway: {exc}"
+            ) from exc
+
+    def get_transformer_fleet(self) -> TransformerFleetSummary | None:
+        if self._adapter is not None:
+            return self._adapter.get_transformer_fleet()
+        response = self._http_request("GET", "/api/v1/transformers/fleet")
+        if response.status_code == 404:
+            return None
+        self._raise_for_status(response)
+        try:
+            payload: Any = response.json()
+            return TransformerFleetSummary.model_validate(payload)
+        except (ValueError, ValidationError) as exc:
+            raise DashboardClientError(
+                f"invalid TransformerFleetSummary from gateway: {exc}"
             ) from exc
 
     def close(self) -> None:

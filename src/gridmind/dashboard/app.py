@@ -30,7 +30,7 @@ from gridmind.edge_runtime.ecrio_adapter import (
     ScenarioTracePayload,
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode
-from gridmind.schemas import EcrioAlertEnvelope
+from gridmind.schemas import EcrioAlertEnvelope, TransformerFleetSummary
 
 SCENARIO_OPTIONS: tuple[str, ...] = ("scenario_a", "scenario_b", "scenario_c")
 SCENARIO_LABELS: dict[str, str] = {
@@ -89,10 +89,19 @@ def _render_topology_tab(
         )
 
 
+def _format_minutes(value: float | None) -> str:
+    if value is None:
+        return "N/A (>120 min)"
+    if value <= 0.0:
+        return "0 min"
+    return f"{value:.0f} min"
+
+
 def _render_transformer_tab(
     trace: ScenarioTracePayload | None,
     selected_step: int,
     selected_trace: ScenarioStepTrace | None,
+    fleet: TransformerFleetSummary | None = None,
 ) -> None:
     if trace is None or selected_trace is None:
         st.info("Run a scenario to populate IEEE C57.91 transformer thermal traces.")
@@ -102,6 +111,20 @@ def _render_transformer_tab(
         width="stretch",
         key="transformer_thermal_figure",
     )
+    pillar1_cols = st.columns(5)
+    pillar1_metrics = (
+        ("Health Index (0-100)", f"{selected_trace.transformer_health_index:.1f}"),
+        ("Fault Mode", selected_trace.transformer_fault_mode),
+        ("Cumulative % LoL", f"{selected_trace.transformer_lol_pct:.5f}%"),
+        ("3-Phase Unbalance %", f"{selected_trace.transformer_unbalance_pct:.1f}%"),
+        (
+            "Est. Time to 120 C",
+            _format_minutes(selected_trace.transformer_minutes_to_120c),
+        ),
+    )
+    for column, (label, value) in zip(pillar1_cols, pillar1_metrics, strict=True):
+        with column:
+            st.metric(label, value)
     cols = st.columns(5)
     metrics = (
         ("Top-Oil (C)", f"{selected_trace.transformer_top_oil_c:.1f}"),
@@ -113,6 +136,40 @@ def _render_transformer_tab(
     for column, (label, value) in zip(cols, metrics, strict=True):
         with column:
             st.metric(label, value)
+
+    st.subheader("Transformer Fleet Health Matrix")
+    if fleet is not None and fleet.assets:
+        st.caption(
+            f"Feeder {fleet.feeder_id or 'n/a'} | {fleet.total_assets} assets | "
+            f"Min HI {fleet.fleet_min_health_index:.1f} | "
+            f"Mean HI {fleet.fleet_mean_health_index:.1f} | "
+            f"At risk {fleet.assets_at_risk_count} | ranked worst-first"
+        )
+        fleet_rows = [
+            {
+                "Rank": rank,
+                "Asset": asset.asset_id,
+                "Health Index": round(asset.health_index, 1),
+                "Band": asset.health_band,
+                "Fault Mode": asset.fault_mode.value,
+                "F_EQA": round(asset.equivalent_aging_feqa, 3),
+                "% LoL": round(asset.cumulative_lol_pct, 5),
+                "Unbalance %": round(asset.phase_unbalance_pct, 2),
+                "Time to 120C (min)": (
+                    round(asset.estimated_minutes_to_120c, 1)
+                    if asset.estimated_minutes_to_120c is not None
+                    else "N/A"
+                ),
+                "Headroom (kVA)": round(asset.recommended_headroom_kva, 1),
+            }
+            for rank, asset in enumerate(
+                sorted(fleet.assets, key=lambda item: (item.health_index, item.asset_id)),
+                start=1,
+            )
+        ]
+        st.dataframe(fleet_rows, width="stretch", hide_index=True)
+    else:
+        st.info("Run a scenario to populate the ranked transformer fleet health matrix.")
 
 
 def _render_flisr_tab(selected_trace: ScenarioStepTrace | None) -> None:
@@ -592,6 +649,7 @@ def render_app(client: DashboardClient) -> None:
         connectivity = connectivity_sidebar or client.get_connectivity()
         escalations = client.list_escalations(limit=500)
         trace = client.get_latest_trace()
+        fleet = client.get_transformer_fleet()
     except Exception as exc:
         st.error(f"Failed to fetch edge gateway state: {exc}")
         return
@@ -621,7 +679,7 @@ def render_app(client: DashboardClient) -> None:
             f"{connectivity.pending_outbox_count} pending",
         )
     with kpi_columns[2]:
-        st.metric("ONNX Plugins (3)", str(len(plugins)))
+        st.metric(f"ONNX Plugins ({len(plugins)})", str(len(plugins)))
     with kpi_columns[3]:
         st.metric("Composite Risk Score", composite_risk)
     with kpi_columns[4]:
@@ -650,7 +708,7 @@ def render_app(client: DashboardClient) -> None:
     with tab_topology:
         _render_topology_tab(trace, selected_step, selected_trace)
     with tab_transformer:
-        _render_transformer_tab(trace, selected_step, selected_trace)
+        _render_transformer_tab(trace, selected_step, selected_trace, fleet)
     with tab_flisr:
         _render_flisr_tab(selected_trace)
     with tab_ems:

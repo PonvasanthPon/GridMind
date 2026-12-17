@@ -45,7 +45,13 @@ from gridmind.edge_runtime.onnx_plugin_host import (
     PluginNotFoundError,
     PluginSchemaError,
 )
-from gridmind.schemas import EcrioAlertEnvelope, GridMindModel, SeverityLevel, SyncStatus
+from gridmind.schemas import (
+    EcrioAlertEnvelope,
+    GridMindModel,
+    SeverityLevel,
+    SyncStatus,
+    TransformerFleetSummary,
+)
 
 _TITLE = "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)"
 _VERSION = "0.1.0"
@@ -289,6 +295,20 @@ def create_app(
         return ensure_adapter().resolve_alert(
             alert_id, request.operator_id, request.notes
         )
+
+    @app.get(
+        "/api/v1/transformers/fleet",
+        response_model=TransformerFleetSummary,
+        tags=["Alerts & Field Workflows"],
+        responses={404: {"model": ErrorDetailResponse}},
+    )
+    def get_transformer_fleet() -> TransformerFleetSummary:
+        fleet = ensure_adapter().get_transformer_fleet()
+        if fleet is None:
+            raise HTTPException(
+                status_code=404, detail="No transformer fleet data available yet."
+            )
+        return fleet
 
     @app.get(
         "/api/v1/connectivity",

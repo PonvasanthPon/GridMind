@@ -1152,6 +1152,17 @@
         "title": "PluginTensorSpecView",
         "type": "object"
       },
+      "RiskLevel": {
+        "description": "Asset risk classification used by Module 1.",
+        "enum": [
+          "NORMAL",
+          "ELEVATED",
+          "HIGH",
+          "CRITICAL"
+        ],
+        "title": "RiskLevel",
+        "type": "string"
+      },
       "ScenarioExecutionSummary": {
         "additionalProperties": false,
         "description": "Aggregate result of one live scenario replay.",
@@ -1463,14 +1474,66 @@
             "title": "Transformer Anomaly Score",
             "type": "number"
           },
+          "transformer_fault_mode": {
+            "default": "NORMAL",
+            "title": "Transformer Fault Mode",
+            "type": "string"
+          },
           "transformer_headroom_kva": {
             "minimum": 0.0,
             "title": "Transformer Headroom Kva",
             "type": "number"
           },
+          "transformer_health_index": {
+            "default": 100.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Transformer Health Index",
+            "type": "number"
+          },
           "transformer_hot_spot_c": {
             "title": "Transformer Hot Spot C",
             "type": "number"
+          },
+          "transformer_lol_pct": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Transformer Lol Pct",
+            "type": "number"
+          },
+          "transformer_minutes_to_120c": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transformer Minutes To 120C"
+          },
+          "transformer_predicted_120m_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transformer Predicted 120M C"
+          },
+          "transformer_predicted_60m_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transformer Predicted 60M C"
           },
           "transformer_risk_level": {
             "title": "Transformer Risk Level",
@@ -1478,6 +1541,12 @@
           },
           "transformer_top_oil_c": {
             "title": "Transformer Top Oil C",
+            "type": "number"
+          },
+          "transformer_unbalance_pct": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Transformer Unbalance Pct",
             "type": "number"
           },
           "voltage_max_pu": {
@@ -1748,6 +1817,266 @@
           "is_closed"
         ],
         "title": "TopologyEdgeView",
+        "type": "object"
+      },
+      "TransformerFaultMode": {
+        "description": "Module 1 physical operating / degradation mode diagnosis.",
+        "enum": [
+          "NORMAL",
+          "OVERLOAD_RAMP",
+          "COOLING_DEGRADATION",
+          "PHASE_UNBALANCE_STRESS",
+          "SENSOR_FAULT_OR_DRIFT"
+        ],
+        "title": "TransformerFaultMode",
+        "type": "string"
+      },
+      "TransformerFleetSummary": {
+        "additionalProperties": false,
+        "description": "Fleet-level ranked transformer health snapshot for Module 1.",
+        "properties": {
+          "assets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TransformerRiskEvent"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "assets_at_risk_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Assets At Risk Count",
+            "type": "integer"
+          },
+          "feeder_id": {
+            "default": "",
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "fleet_mean_health_index": {
+            "default": 100.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Fleet Mean Health Index",
+            "type": "number"
+          },
+          "fleet_min_health_index": {
+            "default": 100.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Fleet Min Health Index",
+            "type": "number"
+          },
+          "sim_step": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sim Step",
+            "type": "integer"
+          },
+          "timestamp_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp Utc"
+          },
+          "total_assets": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Total Assets",
+            "type": "integer"
+          }
+        },
+        "title": "TransformerFleetSummary",
+        "type": "object"
+      },
+      "TransformerRiskEvent": {
+        "additionalProperties": false,
+        "description": "Contract 3 - Module 1 (transformer intelligence) -> decision + Module 3.",
+        "properties": {
+          "aging_factor_faa": {
+            "minimum": 0.0,
+            "title": "Aging Factor Faa",
+            "type": "number"
+          },
+          "anomaly_score": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Anomaly Score",
+            "type": "number"
+          },
+          "asset_id": {
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "cumulative_lol_pct": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Cumulative Lol Pct",
+            "type": "number"
+          },
+          "diagnostic_rationale": {
+            "default": "",
+            "title": "Diagnostic Rationale",
+            "type": "string"
+          },
+          "equivalent_aging_feqa": {
+            "default": 1.0,
+            "minimum": 0.0,
+            "title": "Equivalent Aging Feqa",
+            "type": "number"
+          },
+          "estimated_minutes_to_120c": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Minutes To 120C"
+          },
+          "estimated_minutes_to_140c": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Minutes To 140C"
+          },
+          "fault_mode": {
+            "$ref": "#/components/schemas/TransformerFaultMode",
+            "default": "NORMAL"
+          },
+          "health_band": {
+            "default": "GOOD",
+            "enum": [
+              "GOOD",
+              "FAIR",
+              "POOR",
+              "CRITICAL"
+            ],
+            "title": "Health Band",
+            "type": "string"
+          },
+          "health_index": {
+            "default": 100.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Health Index",
+            "type": "number"
+          },
+          "hot_spot_c": {
+            "title": "Hot Spot C",
+            "type": "number"
+          },
+          "inference_latency_ms": {
+            "minimum": 0.0,
+            "title": "Inference Latency Ms",
+            "type": "number"
+          },
+          "inspection_action": {
+            "title": "Inspection Action",
+            "type": "string"
+          },
+          "load_factor_k": {
+            "minimum": 0.0,
+            "title": "Load Factor K",
+            "type": "number"
+          },
+          "phase_unbalance_pct": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Phase Unbalance Pct",
+            "type": "number"
+          },
+          "predicted_hotspot_120m_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Hotspot 120M C"
+          },
+          "predicted_hotspot_60m_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Hotspot 60M C"
+          },
+          "rate_of_rise_c_per_min": {
+            "title": "Rate Of Rise C Per Min",
+            "type": "number"
+          },
+          "recommended_headroom_kva": {
+            "minimum": 0.0,
+            "title": "Recommended Headroom Kva",
+            "type": "number"
+          },
+          "risk_level": {
+            "$ref": "#/components/schemas/RiskLevel"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "sim_step": {
+            "minimum": 0.0,
+            "title": "Sim Step",
+            "type": "integer"
+          },
+          "thermal_residual_c": {
+            "title": "Thermal Residual C",
+            "type": "number"
+          },
+          "timestamp_utc": {
+            "format": "date-time",
+            "title": "Timestamp Utc",
+            "type": "string"
+          },
+          "top_oil_c": {
+            "title": "Top Oil C",
+            "type": "number"
+          }
+        },
+        "required": [
+          "timestamp_utc",
+          "sim_step",
+          "asset_id",
+          "load_factor_k",
+          "top_oil_c",
+          "hot_spot_c",
+          "thermal_residual_c",
+          "rate_of_rise_c_per_min",
+          "aging_factor_faa",
+          "anomaly_score",
+          "risk_level",
+          "recommended_headroom_kva",
+          "inspection_action",
+          "inference_latency_ms"
+        ],
+        "title": "TransformerRiskEvent",
         "type": "object"
       },
       "ValidationError": {
@@ -2570,6 +2899,37 @@
         "summary": "Run Scenario",
         "tags": [
           "Scenario Replay"
+        ]
+      }
+    },
+    "/api/v1/transformers/fleet": {
+      "get": {
+        "operationId": "get_transformer_fleet_api_v1_transformers_fleet_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransformerFleetSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "Get Transformer Fleet",
+        "tags": [
+          "Alerts & Field Workflows"
         ]
       }
     },

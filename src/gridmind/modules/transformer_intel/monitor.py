@@ -688,7 +688,6 @@ class TransformerIntelligenceMonitor:
             elif (
                 fault_mode is TransformerFaultMode.PHASE_UNBALANCE_STRESS
                 and risk_level is RiskLevel.NORMAL
-                and reading.load_factor_k >= 0.25
                 and reading.phase_unbalance_pct
                 >= self._thermal_config.phase_unbalance_severe_pct
             ):

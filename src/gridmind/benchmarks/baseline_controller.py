@@ -151,6 +151,8 @@ class ScenarioAThermalBenchmarkResult(GridMindModel):
     gridmind_bess_discharge_kwh: float = Field(ge=0.0)
     onnx_p50_latency_ms: float = Field(ge=0.0)
     onnx_p95_latency_ms: float = Field(ge=0.0)
+    fault_mode_onnx_p50_ms: float = Field(default=0.0, ge=0.0)
+    fault_mode_onnx_p95_ms: float = Field(default=0.0, ge=0.0)
 
 
 class ScenarioBFlisrBenchmarkResult(GridMindModel):

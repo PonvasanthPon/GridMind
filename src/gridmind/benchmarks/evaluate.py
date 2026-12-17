@@ -722,6 +722,7 @@ def _evaluate_scenario_a(
         for obs in gridmind_obs
     )
     metrics = gm_host.get_metrics("transformer_risk")
+    fault_mode_metrics = gm_host.get_metrics("transformer_fault_mode")
     result = ScenarioAThermalBenchmarkResult(
         feeder_id="ieee13",
         steps=len(gridmind_obs),
@@ -740,6 +741,8 @@ def _evaluate_scenario_a(
         gridmind_bess_discharge_kwh=float(bess_discharge_kwh),
         onnx_p50_latency_ms=float(metrics.p50_latency_ms or 0.0),
         onnx_p95_latency_ms=float(metrics.p95_latency_ms or 0.0),
+        fault_mode_onnx_p50_ms=float(fault_mode_metrics.p50_latency_ms or 0.0),
+        fault_mode_onnx_p95_ms=float(fault_mode_metrics.p95_latency_ms or 0.0),
     )
     return result, baseline_obs, gridmind_obs
 

@@ -27,6 +27,7 @@ REQUIRED_PATHS = {
     "/api/v1/connectivity/sync",
     "/api/v1/escalations",
     "/api/v1/scenarios/run",
+    "/api/v1/transformers/fleet",
 }
 
 
@@ -43,9 +44,9 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     schema = schema_response.json()
     assert schema["openapi"].startswith("3.1")
     assert set(schema["paths"]) >= REQUIRED_PATHS
-    assert len(schema["paths"]) == 15
+    assert len(schema["paths"]) == 16
     operation_count = sum(len(methods) for methods in schema["paths"].values())
-    assert operation_count == 16
+    assert operation_count == 17
     assert schema["info"]["title"] == (
         "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)"
     )
@@ -77,7 +78,7 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     assert health_response.status_code == 200
     health = health_response.json()
     assert health["status"] == "HEALTHY"
-    assert health["loaded_plugins_count"] == 3
+    assert health["loaded_plugins_count"] == 4
     assert health["connectivity_mode"] == "ONLINE"
     assert health["sqlite_journal_mode"] == "wal"
     assert health["compatibility_profile"]["proprietary_sdk_used"] is False
@@ -91,6 +92,7 @@ def test_onnx_plugin_registry_and_live_inference_endpoints(client: TestClient) -
     registry = registry_response.json()
     assert {entry["plugin_name"] for entry in registry} == {
         "transformer_risk",
+        "transformer_fault_mode",
         "pv_load_forecast",
         "ntl_ranker",
     }

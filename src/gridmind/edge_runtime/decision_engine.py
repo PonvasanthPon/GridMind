@@ -50,6 +50,7 @@ from gridmind.schemas import (
     StateEstimateResult,
     SyncStatus,
     TelemetryFrame,
+    TransformerFaultMode,
     TransformerRiskEvent,
     UtcDatetime,
 )
@@ -198,6 +199,21 @@ def _short_switch_name(switch_name: str) -> str:
         if lowered.startswith(prefix):
             return switch_name[len(prefix) :]
     return switch_name
+
+
+def _format_thermal_countdown(minutes: float | None) -> str:
+    if minutes is None:
+        return "not projected within 2 h"
+    if minutes <= 0.0:
+        return "0 min (limit reached)"
+    return f"{minutes:.0f} min"
+
+
+def _effective_transformer_risk(event: TransformerRiskEvent) -> RiskLevel:
+    """Apply the sensor-fault safety guardrail defensively at fusion time."""
+    if event.fault_mode is TransformerFaultMode.SENSOR_FAULT_OR_DRIFT:
+        return RiskLevel.ELEVATED
+    return event.risk_level
 
 
 class DecisionFusionEngine:
@@ -437,67 +453,237 @@ class DecisionFusionEngine:
         *,
         initial_sync_status: SyncStatus,
     ) -> EcrioAlertEnvelope:
-        severity = _TRANSFORMER_SEVERITY.get(event.risk_level, SeverityLevel.WARNING)
+        effective_risk = _effective_transformer_risk(event)
+        severity = _TRANSFORMER_SEVERITY.get(effective_risk, SeverityLevel.WARNING)
         asset = event.asset_id
+        mode = event.fault_mode
+        countdown = _format_thermal_countdown(event.estimated_minutes_to_120c)
+        residual = event.thermal_residual_c
+        hot_spot = event.hot_spot_c
+        headroom = event.recommended_headroom_kva
+        unbalance = event.phase_unbalance_pct
+
         key_metrics = {
-            "risk_level": event.risk_level.value,
+            "risk_level": effective_risk.value,
+            "fault_mode": mode.value,
+            "health_index": f"{event.health_index:.1f}",
+            "health_band": event.health_band,
             "load_factor_k": f"{event.load_factor_k:.3f}",
             "top_oil_c": f"{event.top_oil_c:.2f}",
-            "hot_spot_c": f"{event.hot_spot_c:.2f}",
-            "thermal_residual_c": f"{event.thermal_residual_c:.2f}",
+            "hot_spot_c": f"{hot_spot:.2f}",
+            "thermal_residual_c": f"{residual:.2f}",
             "aging_factor_faa": f"{event.aging_factor_faa:.4f}",
+            "equivalent_aging_feqa": f"{event.equivalent_aging_feqa:.4f}",
+            "cumulative_lol_pct": f"{event.cumulative_lol_pct:.5f}",
+            "phase_unbalance_pct": f"{unbalance:.2f}",
+            "estimated_minutes_to_120c": countdown,
+            "predicted_hotspot_60m_c": (
+                f"{event.predicted_hotspot_60m_c:.2f}"
+                if event.predicted_hotspot_60m_c is not None
+                else "n/a"
+            ),
+            "predicted_hotspot_120m_c": (
+                f"{event.predicted_hotspot_120m_c:.2f}"
+                if event.predicted_hotspot_120m_c is not None
+                else "n/a"
+            ),
             "anomaly_score": f"{event.anomaly_score:.4f}",
-            "recommended_headroom_kva": f"{event.recommended_headroom_kva:.1f}",
+            "recommended_headroom_kva": f"{headroom:.1f}",
             "inspection_action": event.inspection_action,
         }
-        checklist = [
-            event.inspection_action,
-            f"Verify cooling fans and radiators on {asset}",
-            f"Check oil gauge and IR thermography against {event.hot_spot_c:.1f} C hot spot",
-        ]
-        if event.recommended_headroom_kva <= 0.0:
-            checklist.append(f"Confirm EMS load relief active on {asset} (zero headroom)")
-        glass_steps: list[tuple[str, str | None]] = [
-            (
-                f"Verify cooling fans/radiators on {asset}",
-                "Hot equipment - use PPE",
-            ),
-            (
-                f"Check oil gauge & IR at {event.hot_spot_c:.1f} C",
-                "High surface temperature",
-            ),
-        ]
-        if event.recommended_headroom_kva <= 0.0:
-            glass_steps.append(
-                (f"Confirm EMS load relief active on {asset}", "Zero thermal headroom")
+
+        if mode is TransformerFaultMode.COOLING_DEGRADATION:
+            checklist = [
+                f"Verify ONAF cooling fan breakers and relays on {asset}",
+                f"Inspect radiator fins for fouling or blockage on {asset}",
+                f"Check conservator oil-level sight glass on {asset}",
+                (
+                    f"Perform IR thermography: measured {hot_spot:.1f} C vs C57.91 "
+                    f"expected {hot_spot - residual:.1f} C (residual = {residual:+.1f} C)"
+                ),
+                f"Note estimated time to 120 C countdown: {countdown}",
+            ]
+            glass_steps: list[tuple[str, str | None]] = [
+                (
+                    f"Check {asset} ONAF cooling fan breakers & relays",
+                    "Lock out before fan inspection",
+                ),
+                (
+                    f"Inspect {asset} radiator fins for fouling or blockage",
+                    "Hot surfaces - use PPE",
+                ),
+                (
+                    f"Compare {asset} hot spot {hot_spot:.1f} C vs C57.91 "
+                    f"({residual:+.1f} C residual)",
+                    None,
+                ),
+                (
+                    f"Time to 120 C: {countdown} - monitor {asset} cooling bank",
+                    None,
+                ),
+            ]
+            headline = f"Transformer {asset} {mode.value} ({effective_risk.value})"
+            root_cause = (
+                f"{asset} cooling degradation diagnosed from positive C57.91 thermal "
+                f"residual {residual:+.1f} C (hot spot {hot_spot:.1f} C, load factor "
+                f"{event.load_factor_k:.2f}); health index {event.health_index:.1f} "
+                f"({event.health_band}). {event.inspection_action}"
+            )
+        elif mode is TransformerFaultMode.PHASE_UNBALANCE_STRESS:
+            checklist = [
+                (
+                    f"Measure A/B/C and neutral currents at {asset} with clamp meter "
+                    f"(unbalance = {unbalance:.1f}%)"
+                ),
+                f"Inspect downstream single-phase lateral taps and open-phase fuses on {asset}",
+                f"Verify neutral bushing temperature on {asset}",
+                "Log phase currents and rebalance single-phase load across phases",
+            ]
+            glass_steps = [
+                (
+                    f"Measure {asset} A/B/C and neutral phase currents",
+                    "Use CAT III clamp meter & PPE",
+                ),
+                (
+                    f"Record unbalance = {unbalance:.1f}% on {asset} phase terminals",
+                    None,
+                ),
+                (
+                    f"Inspect {asset} single-phase lateral taps & open-phase fuses",
+                    None,
+                ),
+                (
+                    f"Verify {asset} neutral bushing temperature",
+                    "Hot neutral - use IR scanner",
+                ),
+            ]
+            headline = f"Transformer {asset} {mode.value} ({effective_risk.value})"
+            root_cause = (
+                f"{asset} phase-unbalance stress: NEMA current unbalance {unbalance:.1f}% "
+                f"at load factor {event.load_factor_k:.2f} causing localized winding / "
+                f"neutral heating; health index {event.health_index:.1f} "
+                f"({event.health_band}). {event.inspection_action}"
+            )
+        elif mode is TransformerFaultMode.OVERLOAD_RAMP:
+            checklist = [
+                (
+                    f"Verify Module 3 EMS load-relief dispatch on {asset} "
+                    f"(headroom = {headroom:.1f} kVA)"
+                ),
+                f"Confirm tap-changer position and bus voltage on {asset}",
+                f"Monitor estimated time to 120 C countdown: {countdown}",
+                (
+                    f"Prepare feeder load transfer if hot spot exceeds 130 C "
+                    f"(current {hot_spot:.1f} C)"
+                ),
+            ]
+            glass_steps = [
+                (
+                    f"Verify EMS load relief on {asset} ({headroom:.1f} kVA headroom)",
+                    "Do not exceed thermal limit",
+                ),
+                (
+                    f"Check {asset} tap-changer position & bus voltage",
+                    "Verify regulator tap and voltage",
+                ),
+                (
+                    f"Monitor {asset} time to 120 C: {countdown}",
+                    None,
+                ),
+                (
+                    f"Prepare load transfer if {asset} > 130 C",
+                    f"Hot spot {hot_spot:.0f} C - monitor",
+                ),
+            ]
+            headline = f"Transformer {asset} {mode.value} ({effective_risk.value})"
+            root_cause = (
+                f"{asset} overload ramp diagnosed at load factor {event.load_factor_k:.2f} "
+                f"with hot spot {hot_spot:.1f} C and headroom {headroom:.1f} kVA; "
+                f"health index {event.health_index:.1f} ({event.health_band}). "
+                f"{event.inspection_action}"
+            )
+        elif mode is TransformerFaultMode.SENSOR_FAULT_OR_DRIFT:
+            checklist = [
+                f"DO NOT shed load based on unverified temperature reading on {asset}",
+                f"Inspect top-oil RTD/PT100 wiring and terminal block on {asset}",
+                f"Verify gateway ADC channel and sensor calibration for {asset}",
+                f"Cross-check top-oil temperature on {asset} with handheld IR thermometer",
+            ]
+            glass_steps = [
+                (
+                    f"Verify {asset} RTD/PT100 wiring & terminal block",
+                    "Do not shed load on bad reading",
+                ),
+                (
+                    f"Check {asset} gateway ADC channel & calibration",
+                    None,
+                ),
+                (
+                    f"Cross-check {asset} oil temp with handheld IR thermometer",
+                    "Confirm reading before dispatch",
+                ),
+            ]
+            headline = f"Transformer {asset} {mode.value} ({effective_risk.value})"
+            root_cause = (
+                f"{asset} temperature sensor fault/drift suspected (thermal residual "
+                f"{residual:+.1f} C); DO NOT execute load shedding on unverified "
+                f"temperature. Verify RTD/PT100 wiring and cross-check with handheld IR "
+                f"thermometer. {event.inspection_action}"
             )
         else:
-            glass_steps.append(
+            checklist = [
+                event.inspection_action,
+                f"Verify cooling fans and radiators on {asset}",
+                f"Check oil gauge and IR thermography against {hot_spot:.1f} C hot spot",
+            ]
+            if headroom <= 0.0:
+                checklist.append(f"Confirm EMS load relief active on {asset} (zero headroom)")
+            glass_steps = [
                 (
-                    f"Respect headroom limit {event.recommended_headroom_kva:.0f} kVA",
-                    None,
+                    f"Verify cooling fans/radiators on {asset}",
+                    "Hot equipment - use PPE",
+                ),
+                (
+                    f"Check oil gauge & IR at {hot_spot:.1f} C",
+                    "High surface temperature",
+                ),
+            ]
+            if headroom <= 0.0:
+                glass_steps.append(
+                    (f"Confirm EMS load relief active on {asset}", "Zero thermal headroom")
                 )
+            else:
+                glass_steps.append(
+                    (
+                        f"Respect headroom limit {headroom:.0f} kVA",
+                        None,
+                    )
+                )
+            headline = f"Transformer {asset} thermal {effective_risk.value}"
+            root_cause = (
+                f"{asset} shows {effective_risk.value} thermal stress at load factor "
+                f"{event.load_factor_k:.2f} (hot spot {hot_spot:.1f} C, top oil "
+                f"{event.top_oil_c:.1f} C, residual {residual:.1f} C). "
+                f"{event.inspection_action}"
             )
+
+        summary = (
+            f"Transformer {asset} {mode.value} {effective_risk.value}: hot spot "
+            f"{hot_spot:.1f} C, top oil {event.top_oil_c:.1f} C, load factor "
+            f"{event.load_factor_k:.2f}, health {event.health_index:.1f}/100, "
+            f"headroom {headroom:.1f} kVA, unbalance {unbalance:.1f}%"
+        )
         return self._build_alert(
             frame=frame,
             source_module=SourceModule.TRANSFORMER_INTEL,
             severity=severity,
             asset_id=asset,
-            summary=(
-                f"Transformer {asset} thermal {event.risk_level.value}: hot spot "
-                f"{event.hot_spot_c:.1f} C, top oil {event.top_oil_c:.1f} C, load factor "
-                f"{event.load_factor_k:.2f}, headroom {event.recommended_headroom_kva:.1f} kVA"
-            ),
-            headline=f"Transformer {asset} thermal {event.risk_level.value}",
+            summary=summary,
+            headline=headline,
             key_metrics=key_metrics,
-            root_cause_summary=(
-                f"{asset} shows {event.risk_level.value} thermal stress at load factor "
-                f"{event.load_factor_k:.2f} (hot spot {event.hot_spot_c:.1f} C, top oil "
-                f"{event.top_oil_c:.1f} C, residual {event.thermal_residual_c:.1f} C). "
-                f"{event.inspection_action}"
-            ),
+            root_cause_summary=root_cause,
             inspection_checklist=checklist,
-            hud_banner=f"{event.risk_level.value} {asset} hot spot {event.hot_spot_c:.0f} C",
+            hud_banner=f"{effective_risk.value} {asset} hot spot {hot_spot:.0f} C",
             glass_steps=glass_steps,
             initial_sync_status=initial_sync_status,
         )
@@ -826,18 +1012,19 @@ class DecisionFusionEngine:
         # Module 1 - transformer thermal intelligence.
         transformer_weights: list[float] = []
         for event in transformer_risks:
-            if event.risk_level is RiskLevel.NORMAL:
+            effective_risk = _effective_transformer_risk(event)
+            if effective_risk is RiskLevel.NORMAL:
                 continue
             alert = self._transformer_alert(
                 frame, event, initial_sync_status=initial_sync_status
             )
             candidates.append(alert)
             highest_rank = max(highest_rank, SEVERITY_RANK[alert.severity])
-            if event.risk_level is RiskLevel.CRITICAL:
+            if effective_risk is RiskLevel.CRITICAL:
                 transformer_weights.append(weights.transformer_critical)
-            elif event.risk_level is RiskLevel.HIGH:
+            elif effective_risk is RiskLevel.HIGH:
                 transformer_weights.append(weights.transformer_high)
-            elif event.risk_level is RiskLevel.ELEVATED:
+            elif effective_risk is RiskLevel.ELEVATED:
                 transformer_weights.append(weights.transformer_elevated)
         if transformer_weights:
             score += max(transformer_weights)

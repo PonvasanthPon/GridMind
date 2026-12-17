@@ -56,7 +56,7 @@ CANONICAL_SCHEMAS: tuple[tuple[str, type[GridMindModel]], ...] = (
     ("ecrio_alert_envelope.schema.json", EcrioAlertEnvelope),
 )
 
-EXPECTED_OPENAPI_PATH_COUNT = 15
+EXPECTED_OPENAPI_PATH_COUNT = 16
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -107,6 +107,10 @@ def _build_model_registry() -> dict[str, Any]:
         "transformer_risk": (
             report.scenario_a.onnx_p50_latency_ms,
             report.scenario_a.onnx_p95_latency_ms,
+        ),
+        "transformer_fault_mode": (
+            report.scenario_a.fault_mode_onnx_p50_ms,
+            report.scenario_a.fault_mode_onnx_p95_ms,
         ),
         "pv_load_forecast": (
             report.scenario_c.forecaster_p50_ms,
@@ -174,8 +178,8 @@ def _build_model_registry() -> dict[str, Any]:
                 "measured_p95_ms": measured_p95_ms,
             }
         )
-    if len(models) != 3:
-        raise ValueError(f"expected 3 configured ONNX plugins, found {len(models)}")
+    if len(models) != 4:
+        raise ValueError(f"expected 4 configured ONNX plugins, found {len(models)}")
     return {
         "proprietary_sdk_used": False,
         "execution_provider": "CPUExecutionProvider",

@@ -74,6 +74,7 @@ from gridmind.schemas import (
     SourceModule,
     SyncStatus,
     TelemetryFrame,
+    TransformerFleetSummary,
     TransformerRiskEvent,
     UtcDatetime,
     utc_now,
@@ -377,6 +378,13 @@ class ScenarioStepTrace(GridMindModel):
     transformer_risk_level: str
     transformer_anomaly_score: float = Field(ge=0.0, le=1.0)
     transformer_headroom_kva: float = Field(ge=0.0)
+    transformer_health_index: float = Field(default=100.0, ge=0.0, le=100.0)
+    transformer_fault_mode: str = "NORMAL"
+    transformer_lol_pct: float = Field(default=0.0, ge=0.0)
+    transformer_unbalance_pct: float = Field(default=0.0, ge=0.0)
+    transformer_predicted_60m_c: float | None = None
+    transformer_predicted_120m_c: float | None = None
+    transformer_minutes_to_120c: float | None = Field(default=None, ge=0.0)
     flisr_fault_detected: bool
     flisr_fault_type: str | None = None
     flisr_suspected_section: str | None = None
@@ -515,6 +523,7 @@ class EcrioAdapterService:
         self._started_monotonic = time.monotonic()
         self._scenario_lock = threading.Lock()
         self._latest_trace: ScenarioTracePayload | None = None
+        self._latest_fleet: TransformerFleetSummary | None = None
         self._closed = False
 
     @classmethod
@@ -1067,6 +1076,13 @@ class EcrioAdapterService:
         risk_level = "NORMAL"
         anomaly_score = 0.0
         headroom_kva = 0.0
+        health_index = 100.0
+        fault_mode = "NORMAL"
+        lol_pct = 0.0
+        unbalance_pct = 0.0
+        predicted_60m_c: float | None = None
+        predicted_120m_c: float | None = None
+        minutes_to_120c: float | None = None
         if risk_events:
             worst_risk = max(
                 risk_events,
@@ -1082,6 +1098,13 @@ class EcrioAdapterService:
             risk_level = worst_risk.risk_level.value
             anomaly_score = float(worst_risk.anomaly_score)
             headroom_kva = float(worst_risk.recommended_headroom_kva)
+            health_index = float(worst_risk.health_index)
+            fault_mode = worst_risk.fault_mode.value
+            lol_pct = float(worst_risk.cumulative_lol_pct)
+            unbalance_pct = float(worst_risk.phase_unbalance_pct)
+            predicted_60m_c = worst_risk.predicted_hotspot_60m_c
+            predicted_120m_c = worst_risk.predicted_hotspot_120m_c
+            minutes_to_120c = worst_risk.estimated_minutes_to_120c
         elif frame.transformers:
             worst_reading = max(
                 frame.transformers.values(), key=lambda reading: reading.hot_spot_temp_c
@@ -1089,6 +1112,7 @@ class EcrioAdapterService:
             top_oil_c = float(worst_reading.top_oil_temp_c)
             hot_spot_c = float(worst_reading.hot_spot_temp_c)
             aging_faa = float(worst_reading.aging_factor_faa)
+            unbalance_pct = float(worst_reading.phase_unbalance_pct)
 
         pv_kw = float(sum(frame.pv_outputs_kw.values()))
         bess_kw = float(sum(frame.bess_power_kw.values()))
@@ -1135,6 +1159,13 @@ class EcrioAdapterService:
             transformer_risk_level=risk_level,
             transformer_anomaly_score=anomaly_score,
             transformer_headroom_kva=headroom_kva,
+            transformer_health_index=health_index,
+            transformer_fault_mode=fault_mode,
+            transformer_lol_pct=lol_pct,
+            transformer_unbalance_pct=unbalance_pct,
+            transformer_predicted_60m_c=predicted_60m_c,
+            transformer_predicted_120m_c=predicted_120m_c,
+            transformer_minutes_to_120c=minutes_to_120c,
             flisr_fault_detected=bool(flisr.fault_detected),
             flisr_fault_type=flisr.fault_type.value if flisr.fault_detected else None,
             flisr_suspected_section=(
@@ -1264,6 +1295,8 @@ class EcrioAdapterService:
             (output.ntl_audit for output in reversed(outputs) if output.ntl_audit is not None),
             None,
         )
+        fleet = pipeline.transformer_monitor.get_fleet_summary()
+        self._latest_fleet = fleet if fleet.total_assets > 0 else None
         self._latest_trace = ScenarioTracePayload(
             scenario_id=request.scenario_id,
             feeder_id=summary.feeder_id,
@@ -1278,6 +1311,10 @@ class EcrioAdapterService:
     def get_latest_trace(self) -> ScenarioTracePayload | None:
         """Return the most recent scenario replay trace, if any."""
         return self._latest_trace
+
+    def get_transformer_fleet(self) -> TransformerFleetSummary | None:
+        """Return the most recent ranked transformer fleet health snapshot, if any."""
+        return self._latest_fleet
 
     # ------------------------------- lifecycle ------------------------------ #
     def close(self) -> None:
