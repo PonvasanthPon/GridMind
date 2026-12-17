@@ -172,6 +172,11 @@ class InteractiveSimulationController:
             return self._last_output
 
     @property
+    def pipeline(self) -> GridMindEdgePipeline | None:
+        with self._lock:
+            return self._pipeline
+
+    @property
     def telemetry_source(self) -> str:
         return "REAL_TIME_SIMULATED_TELEMETRY"
 

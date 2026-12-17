@@ -1,0 +1,346 @@
+{
+  "$defs": {
+    "DigitalTwinEdge": {
+      "additionalProperties": false,
+      "description": "One electrical branch or switch edge in the visual digital twin.",
+      "properties": {
+        "edge_id": {
+          "title": "Edge Id",
+          "type": "string"
+        },
+        "edge_type": {
+          "enum": [
+            "FEEDER_LINE",
+            "TRANSFORMER_LINK",
+            "SECTIONALIZING_SWITCH",
+            "TIE_SWITCH"
+          ],
+          "title": "Edge Type",
+          "type": "string"
+        },
+        "from_node": {
+          "title": "From Node",
+          "type": "string"
+        },
+        "is_closed": {
+          "default": true,
+          "title": "Is Closed",
+          "type": "boolean"
+        },
+        "is_faulted_segment": {
+          "default": false,
+          "title": "Is Faulted Segment",
+          "type": "boolean"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
+        "loading_pct": {
+          "default": 0.0,
+          "title": "Loading Pct",
+          "type": "number"
+        },
+        "reverse_power_flow": {
+          "default": false,
+          "title": "Reverse Power Flow",
+          "type": "boolean"
+        },
+        "to_node": {
+          "title": "To Node",
+          "type": "string"
+        }
+      },
+      "required": [
+        "edge_id",
+        "from_node",
+        "to_node",
+        "edge_type"
+      ],
+      "title": "DigitalTwinEdge",
+      "type": "object"
+    },
+    "DigitalTwinNode": {
+      "additionalProperties": false,
+      "description": "One asset node in the visual distribution-grid digital twin.",
+      "properties": {
+        "asset_type": {
+          "enum": [
+            "SUBSTATION",
+            "TRANSFORMER",
+            "BUS",
+            "PV_DER",
+            "WIND_DER",
+            "BESS",
+            "CONSUMER_LOAD"
+          ],
+          "title": "Asset Type",
+          "type": "string"
+        },
+        "inspector_details": {
+          "additionalProperties": true,
+          "title": "Inspector Details",
+          "type": "object"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
+        "loading_pct": {
+          "default": 0.0,
+          "title": "Loading Pct",
+          "type": "number"
+        },
+        "node_id": {
+          "title": "Node Id",
+          "type": "string"
+        },
+        "observability_tier": {
+          "default": "PSEUDO_ESTIMATED",
+          "enum": [
+            "DIRECT_SENSOR",
+            "PSEUDO_ESTIMATED"
+          ],
+          "title": "Observability Tier",
+          "type": "string"
+        },
+        "status": {
+          "default": "NORMAL",
+          "enum": [
+            "NORMAL",
+            "WARNING",
+            "CRITICAL",
+            "FAULTED",
+            "OFFLINE"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "voltage_pu": {
+          "default": 1.0,
+          "title": "Voltage Pu",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "node_id",
+        "asset_type",
+        "x",
+        "y"
+      ],
+      "title": "DigitalTwinNode",
+      "type": "object"
+    },
+    "DigitalTwinSummary": {
+      "additionalProperties": false,
+      "description": "Executive summary counters for the digital twin snapshot.",
+      "properties": {
+        "active_anomalies": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Active Anomalies",
+          "type": "integer"
+        },
+        "active_faults": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Active Faults",
+          "type": "integer"
+        },
+        "atc_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Atc Loss Pct",
+          "type": "number"
+        },
+        "bess_soc_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Bess Soc Pct",
+          "type": "number"
+        },
+        "current_network_loading_pct": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Current Network Loading Pct",
+          "type": "number"
+        },
+        "estimated_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Estimated Loss Pct",
+          "type": "number"
+        },
+        "monitored_transformers": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Monitored Transformers",
+          "type": "integer"
+        },
+        "platform_health_score": {
+          "default": 100.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Platform Health Score",
+          "type": "number"
+        },
+        "renewable_generation_kw": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Renewable Generation Kw",
+          "type": "number"
+        },
+        "suspected_ntl_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Suspected Ntl Pct",
+          "type": "number"
+        }
+      },
+      "title": "DigitalTwinSummary",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Live visual topology snapshot plus executive summary counters.",
+  "properties": {
+    "active_anomalies": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Active Anomalies",
+      "type": "integer"
+    },
+    "active_faults": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Active Faults",
+      "type": "integer"
+    },
+    "atc_loss_pct": {
+      "default": 0.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Atc Loss Pct",
+      "type": "number"
+    },
+    "auto_disconnect": {
+      "const": false,
+      "default": false,
+      "title": "Auto Disconnect",
+      "type": "boolean"
+    },
+    "bess_soc_pct": {
+      "default": 0.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Bess Soc Pct",
+      "type": "number"
+    },
+    "current_network_loading_pct": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Current Network Loading Pct",
+      "type": "number"
+    },
+    "edges": {
+      "items": {
+        "$ref": "#/$defs/DigitalTwinEdge"
+      },
+      "title": "Edges",
+      "type": "array"
+    },
+    "estimated_loss_pct": {
+      "default": 0.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Estimated Loss Pct",
+      "type": "number"
+    },
+    "feeder_id": {
+      "default": "",
+      "title": "Feeder Id",
+      "type": "string"
+    },
+    "integration_mode": {
+      "const": "GENERIC_OPEN_API_EMULATION",
+      "default": "GENERIC_OPEN_API_EMULATION",
+      "title": "Integration Mode",
+      "type": "string"
+    },
+    "monitored_transformers": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Monitored Transformers",
+      "type": "integer"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/DigitalTwinNode"
+      },
+      "title": "Nodes",
+      "type": "array"
+    },
+    "platform_health_score": {
+      "default": 100.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Platform Health Score",
+      "type": "number"
+    },
+    "proprietary_sdk_used": {
+      "const": false,
+      "default": false,
+      "title": "Proprietary Sdk Used",
+      "type": "boolean"
+    },
+    "renewable_generation_kw": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Renewable Generation Kw",
+      "type": "number"
+    },
+    "step": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Step",
+      "type": "integer"
+    },
+    "summary": {
+      "$ref": "#/$defs/DigitalTwinSummary"
+    },
+    "suspected_ntl_pct": {
+      "default": 0.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Suspected Ntl Pct",
+      "type": "number"
+    },
+    "telemetry_source": {
+      "const": "REAL_TIME_SIMULATED_TELEMETRY",
+      "default": "REAL_TIME_SIMULATED_TELEMETRY",
+      "title": "Telemetry Source",
+      "type": "string"
+    },
+    "timestamp_utc": {
+      "format": "date-time",
+      "title": "Timestamp Utc",
+      "type": "string"
+    }
+  },
+  "title": "DigitalTwinTopologySnapshot",
+  "type": "object"
+}

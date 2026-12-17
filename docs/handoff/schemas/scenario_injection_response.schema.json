@@ -1,0 +1,263 @@
+{
+  "$defs": {
+    "ActiveInjectionRecord": {
+      "additionalProperties": false,
+      "description": "One active, reversible disturbance currently applied to the simulator.",
+      "properties": {
+        "applied_at_utc": {
+          "format": "date-time",
+          "title": "Applied At Utc",
+          "type": "string"
+        },
+        "auto_disconnect": {
+          "const": false,
+          "default": false,
+          "title": "Auto Disconnect",
+          "type": "boolean"
+        },
+        "injection_id": {
+          "title": "Injection Id",
+          "type": "string"
+        },
+        "injection_type": {
+          "enum": [
+            "TRANSFORMER_OVERLOAD",
+            "TRANSFORMER_DEGRADATION",
+            "FEEDER_FAULT",
+            "RENEWABLE_FLUCTUATION",
+            "BATTERY_CONSTRAINT",
+            "VOLTAGE_IMBALANCE",
+            "ENERGY_THEFT_DISCREPANCY",
+            "COMMUNICATION_INTERRUPTION"
+          ],
+          "title": "Injection Type",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "requires_operator_approval": {
+          "const": true,
+          "default": true,
+          "title": "Requires Operator Approval",
+          "type": "boolean"
+        },
+        "responding_modules": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Responding Modules",
+          "type": "array"
+        },
+        "reversible": {
+          "const": true,
+          "default": true,
+          "title": "Reversible",
+          "type": "boolean"
+        },
+        "severity": {
+          "default": 1.0,
+          "maximum": 3.0,
+          "minimum": 0.1,
+          "title": "Severity",
+          "type": "number"
+        },
+        "started_step": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Started Step",
+          "type": "integer"
+        },
+        "target_asset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Asset"
+        }
+      },
+      "required": [
+        "injection_id",
+        "injection_type"
+      ],
+      "title": "ActiveInjectionRecord",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Immediate cross-module response after an injected disturbance.",
+  "properties": {
+    "active_injections": {
+      "items": {
+        "$ref": "#/$defs/ActiveInjectionRecord"
+      },
+      "title": "Active Injections",
+      "type": "array"
+    },
+    "applied": {
+      "default": true,
+      "title": "Applied",
+      "type": "boolean"
+    },
+    "auto_disconnect": {
+      "const": false,
+      "default": false,
+      "title": "Auto Disconnect",
+      "type": "boolean"
+    },
+    "details": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          }
+        ]
+      },
+      "title": "Details",
+      "type": "object"
+    },
+    "injection_id": {
+      "title": "Injection Id",
+      "type": "string"
+    },
+    "injection_type": {
+      "enum": [
+        "TRANSFORMER_OVERLOAD",
+        "TRANSFORMER_DEGRADATION",
+        "FEEDER_FAULT",
+        "RENEWABLE_FLUCTUATION",
+        "BATTERY_CONSTRAINT",
+        "VOLTAGE_IMBALANCE",
+        "ENERGY_THEFT_DISCREPANCY",
+        "COMMUNICATION_INTERRUPTION"
+      ],
+      "title": "Injection Type",
+      "type": "string"
+    },
+    "integration_mode": {
+      "const": "GENERIC_OPEN_API_EMULATION",
+      "default": "GENERIC_OPEN_API_EMULATION",
+      "title": "Integration Mode",
+      "type": "string"
+    },
+    "new_alert_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "New Alert Count",
+      "type": "integer"
+    },
+    "new_alerts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "New Alerts",
+      "type": "array"
+    },
+    "proprietary_sdk_used": {
+      "const": false,
+      "default": false,
+      "title": "Proprietary Sdk Used",
+      "type": "boolean"
+    },
+    "requires_operator_approval": {
+      "const": true,
+      "default": true,
+      "title": "Requires Operator Approval",
+      "type": "boolean"
+    },
+    "responding_directives": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Responding Directives",
+      "type": "array"
+    },
+    "responding_modules": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Responding Modules",
+      "type": "array"
+    },
+    "severity": {
+      "maximum": 3.0,
+      "minimum": 0.1,
+      "title": "Severity",
+      "type": "number"
+    },
+    "step": {
+      "minimum": 0,
+      "title": "Step",
+      "type": "integer"
+    },
+    "target_asset": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Asset"
+    },
+    "telemetry_source": {
+      "const": "REAL_TIME_SIMULATED_TELEMETRY",
+      "default": "REAL_TIME_SIMULATED_TELEMETRY",
+      "title": "Telemetry Source",
+      "type": "string"
+    },
+    "updated_health_score": {
+      "default": 100.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Updated Health Score",
+      "type": "number"
+    }
+  },
+  "required": [
+    "injection_id",
+    "injection_type",
+    "severity",
+    "step"
+  ],
+  "title": "ScenarioInjectionResponse",
+  "type": "object"
+}

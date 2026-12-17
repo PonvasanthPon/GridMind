@@ -55,8 +55,8 @@ def test_grid_monitoring_rest_routes_openapi_and_observability_filters(
         assert initial_obs.json()["buses"] == []
 
         paths = client.get("/openapi.json").json()["paths"]
-        assert len(paths) == 33
-        assert sum(len(methods) for methods in paths.values()) == 34
+        assert len(paths) == 38
+        assert sum(len(methods) for methods in paths.values()) == 39
         assert {
             "/api/v1/grid/state",
             "/api/v1/grid/observability",

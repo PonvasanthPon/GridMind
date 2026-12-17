@@ -2,7 +2,7 @@
 
 **Presenter:** Ponvasanth  
 **Audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering  
-**Goal:** Demonstrate the complete GRIDMIND `v2.0.0-ecrio-review` edge AI digital twin live in 10 minutes — Swagger/OpenAPI (33 paths / 34 operations), all five coupled modules, the Unified Operations Overview and closed-loop cross-module fusion, SQLite WAL outage recovery, and `iota-e` / `iota-dm` / `iota-dg` / MCPTT field workflows — using only measured results and honest boundaries.
+**Goal:** Demonstrate the complete GRIDMIND `v3.0.0-ecrio-handover` edge AI digital twin live in 10 minutes — Swagger/OpenAPI (38 paths / 39 operations), all five coupled modules, the Unified Operations Overview and closed-loop cross-module fusion, the interactive Digital Twin Command Center with 8 scenario injectors and CSV/JSON/PDF/PNG downloads, SQLite WAL outage recovery, and `iota-e` / `iota-dm` / `iota-dg` / MCPTT field workflows — using only measured results and honest boundaries.
 
 ## Presenter Ground Rules
 
@@ -58,7 +58,7 @@ Expected key fields:
 ### Browser Tabs to Stage
 
 1. **Tab 1 — Swagger UI / OpenAPI 3.1:** `http://127.0.0.1:8000/docs`
-2. **Tab 2 — Operations & Field Console:** `http://127.0.0.1:8501` (7 tabs; open **Executive Overview — Unified Platform** first)
+2. **Tab 2 — Operations & Field Console:** `http://127.0.0.1:8501` (8 tabs; open **Home — Digital Twin Command Center** or **Executive Overview — Unified Platform** first)
 3. **Tab 3 — Benchmark figures:** open the five interactive HTML files in `reports/figures/`:
    - `reports/figures/fig1_state_estimation_rmse.html`
    - `reports/figures/fig2_scenario_a_thermal_coupling.html`
@@ -75,7 +75,7 @@ Expected key fields:
 
 1. Open `http://127.0.0.1:8000/docs`. Point out:
    - Title **GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)**, OpenAPI `3.1.0`, version `0.1.0`.
-   - **33 paths / 34 operations** spanning health, `iota-e` ONNX plugins, alerts/field workflows, connectivity/offline sync, MCPTT escalations, FLISR incidents, microgrid EMS status/schedule/mode (`Module 3`), grid monitoring state/observability/topology audit (`Module 4`), energy accounting and NTL inspection cases (`Module 5`), unified platform overview and cross-module decision traces (`Unified Platform Intelligence`), and scenario replay.
+   - **38 paths / 39 operations** spanning health, `iota-e` ONNX plugins, alerts/field workflows, connectivity/offline sync, MCPTT escalations, FLISR incidents, microgrid EMS status/schedule/mode (`Module 3`), grid monitoring state/observability/topology audit (`Module 4`), energy accounting and NTL inspection cases (`Module 5`), unified platform overview and cross-module decision traces (`Unified Platform Intelligence`), interactive digital twin topology/simulation controls/scenario injectors/report exports (`Interactive Product & Reporting`), and scenario replay.
    - The OpenAPI description explicitly states `proprietary_sdk_used is False` and that it is a generic open-API compatibility adapter with **no proprietary Ecrio SDK binaries** executed.
 2. Expand `GET /health` → **Try it out** → **Execute**. Highlight `HEALTHY`, `loaded_plugins_count: 8`, `sqlite_journal_mode: "wal"`, `compatibility_profile.proprietary_sdk_used: false`.
 3. Expand `GET /api/v1/plugins` → **Execute**. Show each of the 8 registry entries has `checksum_verified: true`, `execution_providers: ["CPUExecutionProvider"]`, and SHA-256 prefixes:
@@ -164,9 +164,9 @@ Expected key fields:
 1. Open `reports/benchmark_summary.md` and the five figures in `reports/figures/` for a 30-second recap of Modules 4 → 1 → 2 → 3 → 5 → Edge Resilience → Unified Pillar (453 directives, nominal health 99.52 vs. stressed min 70.76). Every figure and number was generated live by `.venv/bin/python -m gridmind.benchmarks.evaluate --output-dir reports`.
 2. Close with the defensive Q&A below; keep each answer to 2–3 sentences.
 
-#### Q1. Why OpenDSS instead of `pandapower`?
+#### Q1. Why OpenDSS instead of a balanced single-phase solver?
 
-OpenDSS solves the three-phase unbalanced IEEE 13-Node and IEEE 123-Node feeders with finite Thevenin source impedance and phase-specific loads, capacitors, regulators and transformer connections. That matches GRIDMIND's three-phase WLS estimator and FLISR voltage checks; a positive-sequence balanced solver would miss the unbalanced physics. OpenDSS is the sole authoritative power-flow engine and `pandapower` is intentionally not used.
+OpenDSS solves the three-phase unbalanced IEEE 13-Node and IEEE 123-Node feeders with finite Thevenin source impedance and phase-specific loads, capacitors, regulators and transformer connections. That matches GRIDMIND's three-phase WLS estimator and FLISR voltage checks; a positive-sequence balanced solver would miss the unbalanced physics. OpenDSS is the sole authoritative power-flow engine.
 
 #### Q2. How would Ecrio's real `iota-e` / `iota-dm` / `iota-dg` SDKs plug in?
 
@@ -186,7 +186,7 @@ Everything runs on `CPUExecutionProvider` with no GPU. Measured medians from the
 
 #### Q6. How do you guarantee no regressions or fabricated numbers?
 
-Every benchmark number is produced live by `gridmind.benchmarks.evaluate` from real OpenDSS, ONNX Runtime and HiGHS executions, then committed as JSON alongside the summary and Plotly figures. The release pytest suite runs `476` collected tests (`475 passed, 1 skipped` when no live MQTT broker is listening on `127.0.0.1:1883`), including the 14-test `tests/integration/test_unified_pillar_cross_module.py` suite, `tests/benchmarks/test_benchmark_invariants.py` beats-baseline gates and `tests/unit/test_handoff_package.py` contract checks, verifying safety locks, exported 33-path OpenAPI/10 JSON Schemas, SHA-256 model checksums and offline invariants. Strict `mypy` passes on all 67 source files with zero `# type: ignore`, and the official IEEE `.dss` feeders have a verified `0`-line diff.
+Every benchmark number is produced live by `gridmind.benchmarks.evaluate` from real OpenDSS, ONNX Runtime and HiGHS executions, then committed as JSON alongside the summary and Plotly figures. The release pytest suite runs `496` collected tests (`495 passed, 1 skipped` when no live MQTT broker is listening on `127.0.0.1:1883`), including the 20-test `tests/integration/test_level3_product_experience.py` product suite, the 14-test `tests/integration/test_unified_pillar_cross_module.py` suite, `tests/benchmarks/test_benchmark_invariants.py` beats-baseline gates and `tests/unit/test_handoff_package.py` contract checks, verifying safety locks, exported 38-path OpenAPI/13 JSON Schemas, SHA-256 model checksums and offline invariants. Strict `mypy` passes on all 74 source files with zero `# type: ignore`, and the official IEEE `.dss` feeders have a verified `0`-line diff.
 
 ---
 
@@ -201,7 +201,7 @@ curl -s http://127.0.0.1:8000/health
 # Inspect offline sync counters after Scenario A
 curl -s http://127.0.0.1:8000/api/v1/connectivity
 
-# Regenerate the handoff contract bundle (33-path OpenAPI, 10 JSON Schemas, 8-plugin ONNX registry)
+# Regenerate the handoff contract bundle (38-path OpenAPI, 13 JSON Schemas, 8-plugin ONNX registry)
 .venv/bin/python scripts/export_handoff_assets.py --output-dir docs/handoff
 
 # Regenerate every benchmark report and figure live

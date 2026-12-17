@@ -1337,8 +1337,8 @@ class DecisionFusionEngine:
                     voltage_guard = VoltageGuardDirective(
                         step=frame.sim_step,
                         timestamp_utc=frame.timestamp_utc,
-                        v_max_pu=float(v_max),
-                        v_min_pu=float(v_min),
+                        v_max_pu=max(1e-3, float(v_max)),
+                        v_min_pu=max(1e-3, float(v_min)),
                         reverse_flow_kw=float(reverse_flow_kw),
                         guard_active=True,
                         trigger_reason=(

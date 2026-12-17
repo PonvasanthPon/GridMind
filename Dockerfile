@@ -1,8 +1,13 @@
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.title="GRIDMIND" \
+      org.opencontainers.image.version="3.0.0" \
+      org.opencontainers.image.description="GRIDMIND Edge AI digital twin and five-module distribution grid intelligence platform"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/src
+    PYTHONPATH=/app/src \
+    GRIDMIND_VERSION=3.0.0
 
 WORKDIR /app
 

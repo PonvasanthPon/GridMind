@@ -1,0 +1,21 @@
+# GRIDMIND v3.0.0 runtime dependencies (pinned verbatim to pyproject.toml).
+# No extra packages: no approximate solver, no neural-network training framework.
+opendssdirect.py==0.9.4
+dss-python==0.15.7
+networkx==3.7
+scipy==1.18.1
+numpy==2.5.5
+pandas==3.1.2
+scikit-learn==1.10.0
+lightgbm==4.7.0
+onnx==1.23.2
+onnxruntime==1.32.0
+skl2onnx==1.21.0
+pydantic==2.14.4
+fastapi==0.168.1
+uvicorn[standard]==0.57.0
+paho-mqtt==2.2.0
+pyyaml==6.0.5
+streamlit==1.68.0
+plotly==7.2.0
+httpx==0.29.0

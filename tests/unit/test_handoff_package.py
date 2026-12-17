@@ -15,6 +15,7 @@ HANDOFF_DIR = ROOT / "docs" / "handoff"
 MODELS_DIR = ROOT / "data" / "models"
 
 EXPECTED_HANDOFF_JSON = (
+    "openapi.json",
     "openapi_ecrio_compatible.json",
     "model_registry.json",
     "schemas/telemetry_frame.schema.json",
@@ -27,6 +28,9 @@ EXPECTED_HANDOFF_JSON = (
     "schemas/cross_module_directive.schema.json",
     "schemas/unified_platform_health_snapshot.schema.json",
     "schemas/unified_decision_log_response.schema.json",
+    "schemas/digital_twin_topology_snapshot.schema.json",
+    "schemas/interactive_simulation_state_response.schema.json",
+    "schemas/scenario_injection_response.schema.json",
 )
 
 EXPECTED_OPENAPI_PATHS = {
@@ -63,6 +67,11 @@ EXPECTED_OPENAPI_PATHS = {
     "/api/v1/ntl/cases/{case_id}/close",
     "/api/v1/unified/overview",
     "/api/v1/unified/decisions",
+    "/api/v1/twin/topology",
+    "/api/v1/simulation/state",
+    "/api/v1/simulation/control",
+    "/api/v1/simulation/inject",
+    "/api/v1/reports/export/{scope}/{fmt}",
 }
 
 EXPECTED_SCHEMA_FILES = (
@@ -76,6 +85,9 @@ EXPECTED_SCHEMA_FILES = (
     "cross_module_directive.schema.json",
     "unified_platform_health_snapshot.schema.json",
     "unified_decision_log_response.schema.json",
+    "digital_twin_topology_snapshot.schema.json",
+    "interactive_simulation_state_response.schema.json",
+    "scenario_injection_response.schema.json",
 )
 
 EXPECTED_PLUGINS = {
@@ -138,15 +150,17 @@ def test_export_script_produces_all_nine_artifacts(tmp_path: Path) -> None:
         )
 
 
-def test_committed_openapi_bundle_has_33_paths_and_honest_attribution() -> None:
+def test_committed_openapi_bundle_has_38_paths_and_honest_attribution() -> None:
     spec = _read_json(HANDOFF_DIR / "openapi_ecrio_compatible.json")
     assert str(spec["openapi"]).startswith("3.1")
     paths = spec["paths"]
     assert isinstance(paths, dict)
-    assert len(paths) == 33
+    assert len(paths) == 38
     assert set(paths) == EXPECTED_OPENAPI_PATHS
     operation_count = sum(len(methods) for methods in paths.values())
-    assert operation_count == 34
+    assert operation_count == 39
+    alias_spec = _read_json(HANDOFF_DIR / "openapi.json")
+    assert alias_spec == spec
 
     info = spec["info"]
     assert isinstance(info, dict)

@@ -1,0 +1,421 @@
+{
+  "$defs": {
+    "ActiveInjectionRecord": {
+      "additionalProperties": false,
+      "description": "One active, reversible disturbance currently applied to the simulator.",
+      "properties": {
+        "applied_at_utc": {
+          "format": "date-time",
+          "title": "Applied At Utc",
+          "type": "string"
+        },
+        "auto_disconnect": {
+          "const": false,
+          "default": false,
+          "title": "Auto Disconnect",
+          "type": "boolean"
+        },
+        "injection_id": {
+          "title": "Injection Id",
+          "type": "string"
+        },
+        "injection_type": {
+          "enum": [
+            "TRANSFORMER_OVERLOAD",
+            "TRANSFORMER_DEGRADATION",
+            "FEEDER_FAULT",
+            "RENEWABLE_FLUCTUATION",
+            "BATTERY_CONSTRAINT",
+            "VOLTAGE_IMBALANCE",
+            "ENERGY_THEFT_DISCREPANCY",
+            "COMMUNICATION_INTERRUPTION"
+          ],
+          "title": "Injection Type",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "requires_operator_approval": {
+          "const": true,
+          "default": true,
+          "title": "Requires Operator Approval",
+          "type": "boolean"
+        },
+        "responding_modules": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Responding Modules",
+          "type": "array"
+        },
+        "reversible": {
+          "const": true,
+          "default": true,
+          "title": "Reversible",
+          "type": "boolean"
+        },
+        "severity": {
+          "default": 1.0,
+          "maximum": 3.0,
+          "minimum": 0.1,
+          "title": "Severity",
+          "type": "number"
+        },
+        "started_step": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Started Step",
+          "type": "integer"
+        },
+        "target_asset": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Asset"
+        }
+      },
+      "required": [
+        "injection_id",
+        "injection_type"
+      ],
+      "title": "ActiveInjectionRecord",
+      "type": "object"
+    },
+    "SimulationTimelineEntry": {
+      "additionalProperties": false,
+      "description": "Compact per-step simulated telemetry record for replay scrubbing.",
+      "properties": {
+        "active_conditions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Active Conditions",
+          "type": "array"
+        },
+        "active_injections": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Active Injections",
+          "type": "array"
+        },
+        "alerts_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Alerts Count",
+          "type": "integer"
+        },
+        "atc_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Atc Loss Pct",
+          "type": "number"
+        },
+        "bad_data_flags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Bad Data Flags",
+          "type": "array"
+        },
+        "bess_power_kw": {
+          "default": 0.0,
+          "title": "Bess Power Kw",
+          "type": "number"
+        },
+        "bess_soc_pct": {
+          "default": 0.0,
+          "title": "Bess Soc Pct",
+          "type": "number"
+        },
+        "directives_count": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Directives Count",
+          "type": "integer"
+        },
+        "estimated_loss_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Estimated Loss Pct",
+          "type": "number"
+        },
+        "feeder_id": {
+          "default": "",
+          "title": "Feeder Id",
+          "type": "string"
+        },
+        "flisr_fault_detected": {
+          "default": false,
+          "title": "Flisr Fault Detected",
+          "type": "boolean"
+        },
+        "flisr_fault_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Flisr Fault Type"
+        },
+        "flisr_restored_kw": {
+          "default": 0.0,
+          "title": "Flisr Restored Kw",
+          "type": "number"
+        },
+        "flisr_suspected_section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Flisr Suspected Section"
+        },
+        "flisr_unserved_kw": {
+          "default": 0.0,
+          "title": "Flisr Unserved Kw",
+          "type": "number"
+        },
+        "grid_anomaly_mode": {
+          "default": "NORMAL_STATE",
+          "title": "Grid Anomaly Mode",
+          "type": "string"
+        },
+        "load_kw": {
+          "default": 0.0,
+          "title": "Load Kw",
+          "type": "number"
+        },
+        "operating_condition": {
+          "default": "NORMAL_GRID_CONNECTED",
+          "title": "Operating Condition",
+          "type": "string"
+        },
+        "platform_health_score": {
+          "default": 100.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Platform Health Score",
+          "type": "number"
+        },
+        "pv_generation_kw": {
+          "default": 0.0,
+          "title": "Pv Generation Kw",
+          "type": "number"
+        },
+        "sim_step": {
+          "minimum": 0,
+          "title": "Sim Step",
+          "type": "integer"
+        },
+        "substation_import_kw": {
+          "default": 0.0,
+          "title": "Substation Import Kw",
+          "type": "number"
+        },
+        "suspected_ntl_pct": {
+          "default": 0.0,
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Suspected Ntl Pct",
+          "type": "number"
+        },
+        "timestamp_utc": {
+          "format": "date-time",
+          "title": "Timestamp Utc",
+          "type": "string"
+        },
+        "transformer_fault_mode": {
+          "default": "NORMAL",
+          "title": "Transformer Fault Mode",
+          "type": "string"
+        },
+        "transformer_health_index": {
+          "default": 100.0,
+          "title": "Transformer Health Index",
+          "type": "number"
+        },
+        "transformer_hot_spot_c": {
+          "default": 0.0,
+          "title": "Transformer Hot Spot C",
+          "type": "number"
+        },
+        "transformer_risk_level": {
+          "default": "NORMAL",
+          "title": "Transformer Risk Level",
+          "type": "string"
+        },
+        "transformer_top_oil_c": {
+          "default": 0.0,
+          "title": "Transformer Top Oil C",
+          "type": "number"
+        },
+        "voltage_max_pu": {
+          "default": 1.0,
+          "title": "Voltage Max Pu",
+          "type": "number"
+        },
+        "voltage_min_pu": {
+          "default": 1.0,
+          "title": "Voltage Min Pu",
+          "type": "number"
+        },
+        "wind_generation_kw": {
+          "default": 0.0,
+          "title": "Wind Generation Kw",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sim_step",
+        "timestamp_utc"
+      ],
+      "title": "SimulationTimelineEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Current state of the interactive in-memory simulation controller.",
+  "properties": {
+    "active_injections": {
+      "items": {
+        "$ref": "#/$defs/ActiveInjectionRecord"
+      },
+      "title": "Active Injections",
+      "type": "array"
+    },
+    "auto_disconnect": {
+      "const": false,
+      "default": false,
+      "title": "Auto Disconnect",
+      "type": "boolean"
+    },
+    "cloud_connected": {
+      "default": true,
+      "title": "Cloud Connected",
+      "type": "boolean"
+    },
+    "current_step": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Current Step",
+      "type": "integer"
+    },
+    "feeder_id": {
+      "default": "",
+      "title": "Feeder Id",
+      "type": "string"
+    },
+    "integration_mode": {
+      "const": "GENERIC_OPEN_API_EMULATION",
+      "default": "GENERIC_OPEN_API_EMULATION",
+      "title": "Integration Mode",
+      "type": "string"
+    },
+    "last_step_latency_ms": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Last Step Latency Ms",
+      "type": "number"
+    },
+    "latest_health_score": {
+      "default": 100.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Latest Health Score",
+      "type": "number"
+    },
+    "latest_platform_status": {
+      "default": "OPTIMAL",
+      "title": "Latest Platform Status",
+      "type": "string"
+    },
+    "proprietary_sdk_used": {
+      "const": false,
+      "default": false,
+      "title": "Proprietary Sdk Used",
+      "type": "boolean"
+    },
+    "recent_timeline": {
+      "items": {
+        "$ref": "#/$defs/SimulationTimelineEntry"
+      },
+      "title": "Recent Timeline",
+      "type": "array"
+    },
+    "scenario_id": {
+      "default": "",
+      "title": "Scenario Id",
+      "type": "string"
+    },
+    "speed_multiplier": {
+      "default": 1.0,
+      "title": "Speed Multiplier",
+      "type": "number"
+    },
+    "status": {
+      "default": "IDLE",
+      "enum": [
+        "IDLE",
+        "RUNNING",
+        "PAUSED",
+        "COMPLETED"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "telemetry_source": {
+      "const": "REAL_TIME_SIMULATED_TELEMETRY",
+      "default": "REAL_TIME_SIMULATED_TELEMETRY",
+      "title": "Telemetry Source",
+      "type": "string"
+    },
+    "total_steps": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Total Steps",
+      "type": "integer"
+    }
+  },
+  "title": "InteractiveSimulationStateResponse",
+  "type": "object"
+}

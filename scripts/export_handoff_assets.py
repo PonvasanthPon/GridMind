@@ -6,10 +6,11 @@ Usage:
 
 Generates directly from live Python code and committed model artefacts:
 
-* ``openapi_ecrio_compatible.json`` - FastAPI OpenAPI 3.1 specification;
+* ``openapi_ecrio_compatible.json`` and ``openapi.json`` - FastAPI OpenAPI 3.1
+  specification (38 paths / 39 operations);
 * ``schemas/*.schema.json`` - JSON Schema (Draft 2020-12 via Pydantic v2) for
-  all seven canonical cross-module contracts plus the three Unified Pillar
-  cross-module fusion contracts;
+  all seven canonical cross-module contracts, the three Unified Pillar
+  cross-module fusion contracts and the three Interactive Product contracts;
 * ``model_registry.json`` - live SHA-256 verified inventory of the eight
   committed ONNX plugins with manifest tensor specs and measured benchmark
   latencies.
@@ -34,11 +35,14 @@ from gridmind.edge_runtime.ecrio_adapter import load_ecrio_adapter_config
 from gridmind.edge_runtime.onnx_plugin_host import ModelManifest
 from gridmind.schemas import (
     CrossModuleDirective,
+    DigitalTwinTopologySnapshot,
     DispatchPlanEvent,
     EcrioAlertEnvelope,
     FlisrPlanEvent,
     GridMindModel,
+    InteractiveSimulationStateResponse,
     NtlAuditEvent,
+    ScenarioInjectionResponse,
     StateEstimateResult,
     TelemetryFrame,
     TransformerRiskEvent,
@@ -61,9 +65,12 @@ CANONICAL_SCHEMAS: tuple[tuple[str, type[GridMindModel]], ...] = (
     ("cross_module_directive.schema.json", CrossModuleDirective),
     ("unified_platform_health_snapshot.schema.json", UnifiedPlatformHealthSnapshot),
     ("unified_decision_log_response.schema.json", UnifiedDecisionLogResponse),
+    ("digital_twin_topology_snapshot.schema.json", DigitalTwinTopologySnapshot),
+    ("interactive_simulation_state_response.schema.json", InteractiveSimulationStateResponse),
+    ("scenario_injection_response.schema.json", ScenarioInjectionResponse),
 )
 
-EXPECTED_OPENAPI_PATH_COUNT = 33
+EXPECTED_OPENAPI_PATH_COUNT = 38
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -215,6 +222,7 @@ def export_handoff_assets(output_dir: Path) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     openapi_spec = _build_openapi_document()
     _write_json(output_dir / "openapi_ecrio_compatible.json", openapi_spec)
+    _write_json(output_dir / "openapi.json", openapi_spec)
 
     schemas_dir = output_dir / "schemas"
     schemas_dir.mkdir(parents=True, exist_ok=True)
@@ -239,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         "Exported handoff assets: "
         f"{output_dir / 'openapi_ecrio_compatible.json'}, "
+        f"{output_dir / 'openapi.json'}, "
         f"{len(CANONICAL_SCHEMAS)} JSON Schemas, "
         f"{output_dir / 'model_registry.json'}"
     )

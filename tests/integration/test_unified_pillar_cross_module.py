@@ -856,8 +856,8 @@ def test_handoff_openapi_registry_and_readme_relative_links_integrity() -> None:
         (HANDOFF_DIR / "openapi_ecrio_compatible.json").read_text(encoding="utf-8")
     )
     paths = spec["paths"]
-    assert len(paths) == 33
-    assert sum(len(methods) for methods in paths.values()) == 34
+    assert len(paths) == 38
+    assert sum(len(methods) for methods in paths.values()) == 39
     assert {
         "/api/v1/unified/overview",
         "/api/v1/unified/decisions",

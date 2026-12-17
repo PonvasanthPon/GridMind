@@ -1,8 +1,8 @@
 # GRIDMIND — Edge AI-Powered Digital Twin for Intelligent Power Distribution & Renewable Energy Management
 
-**Author:** Ponvasanth · **Release:** `v2.0.0-ecrio-review` · **Review audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering
+**Author:** Ponvasanth · **Release:** `v3.0.0-ecrio-handover` · **Review audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering
 
-GRIDMIND is a 100% software-only industrial digital twin that unites authoritative three-phase unbalanced OpenDSS distribution physics and IEEE Std C57.91-2011 transformer thermal ODEs with five coupled edge-intelligence modules. It runs eight SHA-256 verified ONNX Runtime plug-ins, multi-source three-phase WLS state estimation with posterior uncertainty and topology auditing, radiality-verified FLISR restoration, HiGHS MILP renewable/BESS optimization, and physics-informed non-technical-loss detection behind a SQLite WAL offline-resilience store. The platform exposes an Ecrio `iota-e` / `iota-dm` / `iota-dg` / MCPTT-compatible FastAPI gateway with OpenAPI 3.1 docs (33 paths / 34 operations) and a unified Streamlit + Plotly Operations & Field Console with 7 tabs. The Unified Pillar cross-module fusion layer closes five feedback loops between M1–M5, persists deterministic UUIDv5 `CrossModuleDirective` traces in SQLite WAL, computes a composite `platform_health_score`, and exposes unified executive overview and decision-log APIs.
+GRIDMIND is a 100% software-only industrial digital twin that unites authoritative three-phase unbalanced OpenDSS distribution physics and IEEE Std C57.91-2011 transformer thermal ODEs with five coupled edge-intelligence modules. It runs eight SHA-256 verified ONNX Runtime plug-ins, multi-source three-phase WLS state estimation with posterior uncertainty and topology auditing, radiality-verified FLISR restoration, HiGHS MILP renewable/BESS optimization, and physics-informed non-technical-loss detection behind a SQLite WAL offline-resilience store. The platform exposes an Ecrio `iota-e` / `iota-dm` / `iota-dg` / MCPTT-compatible FastAPI gateway with OpenAPI 3.1 docs (38 paths / 39 operations) and an upgraded standalone Streamlit + Plotly product console with 8 tabs. The Unified Pillar cross-module fusion layer closes five feedback loops between M1–M5, persists deterministic UUIDv5 `CrossModuleDirective` traces in SQLite WAL, computes a composite `platform_health_score`, and exposes unified executive overview and decision-log APIs. Level 3 adds an interactive visual Digital Twin, Asset Inspector, playback controls with replay scrubber, eight bounded scenario disturbance injectors, CSV/JSON/PDF/PNG engineering report downloads, cross-platform launchers and a four-volume industrial engineering handbook.
 
 ---
 
@@ -18,7 +18,7 @@ GRIDMIND is built for audited executive and engineering review; claims are delib
 | **FLISR safety lock** | `requires_operator_approval: Literal[True]` in the `FlisrPlanEvent` Pydantic contract. Every switching plan is advisory and displays `OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE`. |
 | **NTL safety lock** | `auto_disconnect: Literal[False]` on every `NtlAuditEvent`, waterfall, candidate, inspection case and SQLite row (`CHECK(auto_disconnect = 0)`). The console displays `AUTO-DISCONNECT: DISABLED (AUDIT ONLY)`; alerts are referral-only and no remote consumer disconnection exists. |
 | **MCPTT / cloud delivery** | Escalation transcripts are simulated structured records (`simulated_delivery_latency_ms: 18.5`) and cloud sync targets a simulated sink over a real SQLite WAL outbox. |
-| **Authoritative physics** | OpenDSS is the sole power-flow solver (three-phase unbalanced with finite Thevenin source impedance); no `pandapower` or positive-sequence shortcut is used. |
+| **Authoritative physics** | OpenDSS is the sole power-flow solver (three-phase unbalanced with finite Thevenin source impedance); no approximate single-phase or positive-sequence shortcut is used. |
 
 ---
 
@@ -44,8 +44,8 @@ flowchart TB
     D2["SQLite WAL store-and-forward<br/>FIFO outbox · retries · dead-letter"]
   end
   subgraph L5["5 · Interfaces & Operations"]
-    E1["Ecrio-compatible FastAPI gateway<br/>33 OpenAPI paths / 34 operations · Swagger /docs"]
-    E2["Streamlit + Plotly Operations Console<br/>7 tabs · executive overview · scenario replay · field workflows"]
+    E1["Ecrio-compatible FastAPI gateway<br/>38 OpenAPI paths / 39 operations · Swagger /docs"]
+    E2["Streamlit + Plotly Product Console<br/>8 tabs · Digital Twin · scenario injector · report center"]
   end
   L1 --> L2 --> L3 --> L4 --> L5
   A1 --> E1
@@ -62,6 +62,7 @@ The five coupled modules are:
 | **M4 · Grid Monitoring & State Estimation** | Multi-source WLS observability, posterior uncertainty, constraint/topology audit and anomaly classification | Heterogeneous R^-1 WLS + sparse LU covariance + LNR + `grid_anomaly_detector.onnx` |
 | **M5 · Energy Loss & NTL** | Hierarchical DT/feeder energy accounting, AT&C vs. suspected NTL decomposition, 4-way root-cause attribution and audit-only field-inspection cases | Energy-balance residual + 12-feature ONNX `ntl_root_cause_classifier` + `ntl_ranker` + SQLite WAL cases |
 | **Unified Pillar** | Closed-loop M1–M5 feedback fusion, composite platform health score, typed cross-module decision traces and executive overview | `DecisionFusionEngine` cross-module directives + SQLite WAL directive store + `GET /api/v1/unified/overview` & `/api/v1/unified/decisions` |
+| **Interactive Product Layer (v3.0.0)** | Visual digital twin topology, asset inspector, deterministic playback controls, 8 scenario injectors, 4-format report downloads and deployable launchers | `InteractiveSimulationController` + `DigitalTwinTopologySnapshot` + pure-Python PDF 1.4 / Pillow PNG exporters + `/api/v1/twin/topology`, `/api/v1/simulation/*`, `/api/v1/reports/export/*` |
 
 ---
 
@@ -127,7 +128,7 @@ False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry 
 | Unified 5-module pipeline latency | — | median `12.12 ms` (IEEE 13) / `28.00 ms` (IEEE 123) |
 | ONNX runtime health | — | `8` plugins loaded, `0` inference errors · `grid_anomaly_detector` p50/p95 `0.1351/0.4275 ms` · `ntl_root_cause_classifier` p50/p95 `0.0121/0.0417 ms` |
 
-### Unified Pillar — Cross-Module Closed-Loop Fusion & Platform Health (`v2.0.0`)
+### Unified Pillar — Cross-Module Closed-Loop Fusion & Platform Health (`v3.0.0`)
 
 Every directive below is emitted live by `DecisionFusionEngine` during the benchmark pipeline replays and persisted idempotently in SQLite WAL (`cross_module_directives`). The composite `platform_health_score` is the weighted mean of M1 Fleet Health (0.25), M2 Fault/Restoration Readiness (0.20), M3 Microgrid Constraint & Autonomy (0.20), M4 WLS Observability & Chi-Square Integrity (0.20), and M5 Energy-Accounting Health (0.15).
 
@@ -174,7 +175,40 @@ All eight plug-ins execute through the SHA-256 verifying `OnnxPluginHost` with `
 
 ---
 
+## Level 3 Interactive Product Experience (`v3.0.0-ecrio-handover`)
+
+| Product capability | Verified implementation |
+| --- | --- |
+| **Visual Digital Twin** | `GET /api/v1/twin/topology` returns live `DigitalTwinTopologySnapshot` nodes (`SUBSTATION`, `TRANSFORMER`, `BUS`, `PV_DER`, `WIND_DER`, `BESS`, `CONSUMER_LOAD`) and edges (`FEEDER_LINE`, `TRANSFORMER_LINK`, `SECTIONALIZING_SWITCH`, `TIE_SWITCH`) laid out deterministically with NetworkX Kamada-Kawai and per-asset `inspector_details`. |
+| **Interactive Simulation Controls** | `GET /api/v1/simulation/state` and `POST /api/v1/simulation/control` support `START`, `PAUSE`, `STEP`, `RESET` and `SET_SPEED` (`1x/2x/5x/10x`) with full `replay_history()` and `telemetry_source: REAL_TIME_SIMULATED_TELEMETRY`. |
+| **8 Scenario Disturbance Injectors** | `POST /api/v1/simulation/inject` supports `TRANSFORMER_OVERLOAD`, `TRANSFORMER_DEGRADATION`, `FEEDER_FAULT` (`SLG`/`LL`/`THREE_PHASE`), `RENEWABLE_FLUCTUATION`, `BATTERY_CONSTRAINT`, `VOLTAGE_IMBALANCE`, `ENERGY_THEFT_DISCREPANCY` and `COMMUNICATION_INTERRUPTION`, reversible on reset with FLISR/NTL safety locks preserved. |
+| **Multi-Format Report Exports** | `GET /api/v1/reports/export/{scope}/{fmt}` streams `CSV`, `JSON`, PDF 1.4 and `PNG` (1200x700) for `unified`, `m1_transformer`, `m2_fault_flisr`, `m3_microgrid`, `m4_state_estimation` and `m5_ntl_accounting` with honest metadata (`gridmind_version: "3.0.0"`, `proprietary_sdk_used: false`, `auto_disconnect: false`). |
+| **Standalone Product UI** | Streamlit Home tab **Distribution Grid Digital Twin Command Center** renders 8 executive KPIs, live Plotly digital twin map, Asset Inspector, playback controls, replay scrubber, 8-scenario injector and a Download Center; each module tab also exposes per-module CSV/JSON/PDF/PNG downloads. |
+| **Deployable Launchers** | `launcher/start.sh` / `launcher/stop.sh` (Linux/macOS) and `launcher/start.bat` / `launcher/stop.bat` (Windows) prefer Docker Compose and fall back to `.venv/bin/python scripts/run_local_stack.py`; `Dockerfile`, `docker-compose.yml` and pinned `requirements.txt` are synchronized to v3.0.0. |
+| **Industrial Handbook** | Four partner-grade handbooks under [`docs/handbook/`](docs/handbook/): installation/user manual, technical design, AI/ML validation report, and limitations/deployment capability matrix. |
+
+---
+
 ## Quickstart
+
+### Quick Launch (`launcher/`)
+
+Linux / macOS:
+
+```bash
+./launcher/start.sh            # Docker Compose if available, else native .venv launcher
+./launcher/start.sh --local    # force native .venv launcher
+./launcher/stop.sh
+```
+
+Windows (CMD / PowerShell):
+
+```bat
+launcher\start.bat
+launcher\stop.bat
+```
+
+Both launchers print the browser URLs: Streamlit product console at <http://localhost:8501> and FastAPI Swagger UI at <http://localhost:8000/docs>.
 
 ### Option A — Native Local Launch (No Docker Required)
 
@@ -215,22 +249,29 @@ The benchmark command re-executes every OpenDSS simulation, ONNX inference, HiGH
 
 | Handoff asset | Path |
 | --- | --- |
+| **Installation & User Manual (with 15-minute demo script)** | [`docs/handbook/01_INSTALLATION_AND_USER_MANUAL.md`](docs/handbook/01_INSTALLATION_AND_USER_MANUAL.md) |
+| **Technical Design & Power Modelling Handbook** | [`docs/handbook/02_TECHNICAL_DESIGN_AND_POWER_MODELLING.md`](docs/handbook/02_TECHNICAL_DESIGN_AND_POWER_MODELLING.md) |
+| **AI/ML & Testing Validation Report** | [`docs/handbook/03_AI_ML_AND_TESTING_VALIDATION_REPORT.md`](docs/handbook/03_AI_ML_AND_TESTING_VALIDATION_REPORT.md) |
+| **Limitations, Assumptions & Industrial Deployment Capability Matrix** | [`docs/handbook/04_LIMITATIONS_ASSUMPTIONS_AND_INDUSTRIAL_DEPLOYMENT.md`](docs/handbook/04_LIMITATIONS_ASSUMPTIONS_AND_INDUSTRIAL_DEPLOYMENT.md) |
 | **10-Minute Ecrio Executive Live Demo Runbook** | [`docs/handoff/DEMO_RUNBOOK_ECRIO.md`](docs/handoff/DEMO_RUNBOOK_ECRIO.md) |
-| **OpenAPI 3.1 specification (33 paths / 34 operations)** | [`docs/handoff/openapi_ecrio_compatible.json`](docs/handoff/openapi_ecrio_compatible.json) |
-| **10 JSON Schemas (Draft 2020-12: 7 module contracts + 3 Unified Pillar contracts)** | [`docs/handoff/schemas/`](docs/handoff/schemas/) |
+| **OpenAPI 3.1 specification (38 paths / 39 operations)** | [`docs/handoff/openapi.json`](docs/handoff/openapi.json) and [`docs/handoff/openapi_ecrio_compatible.json`](docs/handoff/openapi_ecrio_compatible.json) |
+| **13 JSON Schemas (Draft 2020-12: 7 module + 3 Unified Pillar + 3 Interactive Product contracts)** | [`docs/handoff/schemas/`](docs/handoff/schemas/) |
 | **SHA-256 verified ONNX model registry** | [`docs/handoff/model_registry.json`](docs/handoff/model_registry.json) |
 | **Machine-readable benchmark results** | [`reports/benchmark_results.json`](reports/benchmark_results.json) |
 | **Executive benchmark summary** | [`reports/benchmark_summary.md`](reports/benchmark_summary.md) |
 | **Interactive Plotly benchmark figures** | [`reports/figures/`](reports/figures/) |
 
-The ten exported contracts under `docs/handoff/schemas/` are the seven module contracts (`telemetry_frame.schema.json`, `state_estimate_result.schema.json`, `transformer_risk_event.schema.json`, `flisr_plan_event.schema.json` — locks `requires_operator_approval` to `const: true`, `dispatch_plan_event.schema.json`, `ntl_audit_event.schema.json` — locks `auto_disconnect` to `const: false`, and `ecrio_alert_envelope.schema.json`) plus the three Unified Pillar contracts (`cross_module_directive.schema.json`, `unified_platform_health_snapshot.schema.json`, `unified_decision_log_response.schema.json`). Module 4 exposes `GET /api/v1/grid/state`, `GET /api/v1/grid/observability` and `POST /api/v1/grid/topology/audit` for monitoring, observability queries and isolated read-only audit injection (`LIVE_CHECK`, `INJECT_SENSOR_BIAS`, `INJECT_SWITCH_MISMATCH`). Module 5 adds `GET /api/v1/ntl/accounting`, `GET /api/v1/ntl/cases`, `POST /api/v1/ntl/cases/{case_id}/dispatch` and `POST /api/v1/ntl/cases/{case_id}/close` for AT&C vs. suspected-NTL energy accounting, four-way root-cause attribution, and audit-only field-inspection case lifecycle with Ecrio `MCPTT_PTT` dispatch/closure transcripts. The Unified Pillar adds `GET /api/v1/unified/overview` and `GET /api/v1/unified/decisions` for the composite five-module platform health snapshot and filterable cross-module decision trace log.
+The thirteen exported contracts under `docs/handoff/schemas/` are the seven module contracts (`telemetry_frame.schema.json`, `state_estimate_result.schema.json`, `transformer_risk_event.schema.json`, `flisr_plan_event.schema.json` — locks `requires_operator_approval` to `const: true`, `dispatch_plan_event.schema.json`, `ntl_audit_event.schema.json` — locks `auto_disconnect` to `const: false`, and `ecrio_alert_envelope.schema.json`), the three Unified Pillar contracts (`cross_module_directive.schema.json`, `unified_platform_health_snapshot.schema.json`, `unified_decision_log_response.schema.json`), and the three Interactive Product contracts (`digital_twin_topology_snapshot.schema.json`, `interactive_simulation_state_response.schema.json`, `scenario_injection_response.schema.json`). Module 4 exposes `GET /api/v1/grid/state`, `GET /api/v1/grid/observability` and `POST /api/v1/grid/topology/audit` for monitoring, observability queries and isolated read-only audit injection (`LIVE_CHECK`, `INJECT_SENSOR_BIAS`, `INJECT_SWITCH_MISMATCH`). Module 5 adds `GET /api/v1/ntl/accounting`, `GET /api/v1/ntl/cases`, `POST /api/v1/ntl/cases/{case_id}/dispatch` and `POST /api/v1/ntl/cases/{case_id}/close` for AT&C vs. suspected-NTL energy accounting, four-way root-cause attribution, and audit-only field-inspection case lifecycle with Ecrio `MCPTT_PTT` dispatch/closure transcripts. The Unified Pillar adds `GET /api/v1/unified/overview` and `GET /api/v1/unified/decisions` for the composite five-module platform health snapshot and filterable cross-module decision trace log. Level 3 adds `GET /api/v1/twin/topology`, `GET /api/v1/simulation/state`, `POST /api/v1/simulation/control`, `POST /api/v1/simulation/inject` and `GET /api/v1/reports/export/{scope}/{fmt}` under the `Interactive Product & Reporting` OpenAPI tag.
 
 | Repository area | Contents |
 | --- | --- |
-| `src/gridmind/simulation/` | OpenDSS engine, C57.91-2011 thermal model, virtual sensors, scenario runner |
+| `src/gridmind/simulation/` | OpenDSS engine, C57.91-2011 thermal model, virtual sensors, scenario runner, interactive controller, digital twin topology builder |
 | `src/gridmind/modules/` | M1 `transformer_intel`, M2 `fault_flisr`, M3 `renewable_ems`, M4 `state_estimation`, M5 `energy_loss` |
 | `src/gridmind/edge_runtime/` | ONNX host, unified 5-module pipeline, decision fusion, SQLite WAL offline store, Ecrio adapter, FastAPI gateway |
-| `src/gridmind/dashboard/` | Typed dual-mode client, pure Plotly chart builders, Streamlit console |
+| `src/gridmind/dashboard/` | Typed dual-mode client, pure Plotly chart builders, Streamlit product console (8 tabs) |
+| `src/gridmind/reporting/` | CSV/JSON exporter, zero-dependency PDF 1.4 writer and Pillow PNG chart renderer |
+| `launcher/` | Cross-platform `start.sh` / `stop.sh` and `start.bat` / `stop.bat` launchers |
+| `docs/handbook/` | Four-volume industrial engineering handbook suite |
 | `src/gridmind/benchmarks/` | Conventional baseline controller, live evaluator, benchmark schemas |
 | `scripts/` | `run_local_stack.py` native launcher, `export_handoff_assets.py` contract exporter, `verify_env.py` environment check |
 | `configs/`, `data/models/`, `data/feeders/` | Versioned YAML configuration, SHA-256 verified ONNX plugins + manifests, immutable IEEE feeders |
