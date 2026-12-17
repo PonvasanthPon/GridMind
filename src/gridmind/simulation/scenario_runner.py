@@ -139,6 +139,10 @@ class ScenarioConfig(GridMindModel):
     ambient_profile: AmbientProfileConfig
     pv_profile: PvProfileConfig
     bess_initial_soc_pct: float = Field(default=50.0, ge=0.0, le=100.0)
+    wind_enabled: bool = False
+    wind_bus: str = "67"
+    wind_kv: float = Field(default=4.16, gt=0.0)
+    wind_rated_kw: float = Field(default=200.0, gt=0.0)
     cooling_events: list[CoolingEventConfig] = Field(default_factory=list)
     fault_events: list[FaultEventConfig] = Field(default_factory=list)
     sensor_overrides: dict[str, str | int | float | bool | dict[str, float]] = Field(
@@ -214,6 +218,17 @@ class ScenarioRunner:
         )
         self._soc = {bess.name: config.bess_initial_soc_pct for bess in feeder_config.bess_units}
         self._last_snapshot: PowerFlowSnapshot | None = None
+        self._wind_enabled = False
+        self._wind_name = "gridmind_wind_67"
+        self._wind_rated_kw = float(config.wind_rated_kw)
+        self._wind_speed_profile: list[float] = []
+        self._wind_kw_profile: list[float] = []
+        self._last_wind_speed_ms = 0.0
+        self._last_wind_kw = 0.0
+        if config.wind_enabled:
+            self.enable_microgrid_wind(
+                bus=config.wind_bus, kv=config.wind_kv, rated_kw=config.wind_rated_kw
+            )
 
     # ------------------------------ construction --------------------------- #
     @classmethod
@@ -258,6 +273,48 @@ class ScenarioRunner:
     @property
     def emulator(self) -> VirtualSensorEmulator:
         return self._emulator
+
+    @property
+    def wind_enabled(self) -> bool:
+        return self._wind_enabled
+
+    def enable_microgrid_wind(
+        self,
+        *,
+        bus: str = "67",
+        kv: float = 4.16,
+        rated_kw: float = 200.0,
+        name: str = "gridmind_wind_67",
+    ) -> None:
+        """Inject a runtime wind generator into OpenDSS for live microgrid mode."""
+        from gridmind.modules.renewable_ems.microgrid_physics import (
+            generate_wind_speed_profile,
+            wind_turbine_power_kw,
+        )
+
+        self._wind_name = name
+        self._wind_rated_kw = float(rated_kw)
+        self._engine.add_runtime_wind_generator(
+            name=name,
+            bus=bus,
+            phases=(1, 2, 3),
+            kv=kv,
+            rated_kw=rated_kw,
+        )
+        seed = self._config.seed if self._config.seed != 0 else 20260401
+        speeds = generate_wind_speed_profile(
+            self._config.num_steps,
+            seed=seed,
+            step_minutes=self._config.dt_seconds / 60.0,
+            start_hour=float(self._config.start_timestamp_utc.hour),
+        )
+        self._wind_speed_profile = [float(value) for value in speeds]
+        self._wind_kw_profile = [
+            wind_turbine_power_kw(speed, rated_kw=rated_kw) for speed in speeds
+        ]
+        self._wind_enabled = True
+        if self._config.num_steps > 0:
+            self._engine.set_wind_output(name, 0.0, rated_kw=rated_kw)
 
     @property
     def last_snapshot(self) -> PowerFlowSnapshot | None:
@@ -324,6 +381,20 @@ class ScenarioRunner:
             self._engine.set_pv_output(pv.name, output_kw)
             pv_outputs_kw[pv.name] = output_kw
 
+        if self._wind_enabled:
+            if step < len(self._wind_speed_profile):
+                self._last_wind_speed_ms = self._wind_speed_profile[step]
+                self._last_wind_kw = self._wind_kw_profile[step]
+            else:
+                self._last_wind_speed_ms = 0.0
+                self._last_wind_kw = 0.0
+            self._engine.set_wind_output(
+                self._wind_name, self._last_wind_kw, rated_kw=self._wind_rated_kw
+            )
+        else:
+            self._last_wind_speed_ms = 0.0
+            self._last_wind_kw = 0.0
+
         requested: dict[str, float] = {}
         if self._dispatch_callback is not None:
             requested = dict(self._dispatch_callback(step, self._last_snapshot))
@@ -369,7 +440,7 @@ class ScenarioRunner:
             seconds=step * self._config.dt_seconds
         )
 
-        return self._emulator.emulate(
+        frame = self._emulator.emulate(
             snapshot=snapshot,
             thermal_states=thermal_states,
             timestamp_utc=timestamp,
@@ -380,6 +451,14 @@ class ScenarioRunner:
             pv_outputs_kw=pv_outputs_kw,
             meter_loads_kw=self._engine.get_load_kw_by_name(),
         )
+        if self._wind_enabled:
+            frame = frame.model_copy(
+                update={
+                    "wind_speed_ms": float(self._last_wind_speed_ms),
+                    "wind_outputs_kw": {self._wind_name: float(self._last_wind_kw)},
+                }
+            )
+        return frame
 
     def run(self) -> ScenarioRunResult:
         """Replay every configured step and return the collected frames."""

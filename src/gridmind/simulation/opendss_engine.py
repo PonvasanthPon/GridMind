@@ -365,6 +365,7 @@ class OpenDSSEngine:
         self._generator_idx: dict[str, int] = {}
         self._pv_by_name: dict[str, PVUnitConfig] = {}
         self._bess_by_name: dict[str, BESSUnitConfig] = {}
+        self._runtime_generators: dict[str, str] = {}
         self._switch_by_key: dict[str, SwitchConfig] = {}
         self._switch_short: dict[str, str] = {}
         self._switch_base_closed: dict[str, bool] = {}
@@ -559,6 +560,10 @@ class OpenDSSEngine:
             self._apply_pv(pv.name, pv.base_kw, pv.pf)
         for bess in self._config.bess_units:
             self._apply_bess(bess.name, bess.base_kw)
+        for runtime_key in self._runtime_generators:
+            if runtime_key in self._generator_idx:
+                dss.Generators.Idx(self._generator_idx[runtime_key])
+                dss.Generators.kW(0.0)
 
         for key, short_name in self._switch_short.items():
             dss.Lines.Name(short_name)
@@ -1019,6 +1024,56 @@ class OpenDSSEngine:
         if abs(kw) > unit.max_kw:
             raise ValueError(f"BESS power {kw} kW exceeds inverter rating {unit.max_kw} kW")
         self._apply_bess(key, kw)
+
+    def add_runtime_wind_generator(
+        self,
+        name: str,
+        bus: str,
+        phases: Sequence[int],
+        kv: float,
+        rated_kw: float,
+        *,
+        connection: Literal["wye", "delta"] = "wye",
+    ) -> str:
+        """Create a wind generator in memory via runtime OpenDSS commands only.
+
+        No feeder ``.dss`` file is edited; the generator participates in every
+        subsequent power-flow solve until :meth:`reset` (which restores zero
+        output).  Calling again with the same name is idempotent.
+        """
+        self._require_loaded()
+        if rated_kw <= 0.0:
+            raise ValueError("rated_kw must be positive")
+        key = name.lower()
+        if key in self._generator_idx:
+            self._runtime_generators[key] = name
+            return name
+        self._validate_connection(bus, phases, name)
+        self._create_generator(name, bus, phases, kv, 0.0, connection)
+        self._generator_idx[key] = dss.Generators.Count()
+        self._runtime_generators[key] = name
+        return name
+
+    def set_wind_output(self, wind_name: str, kw: float, rated_kw: float = 200.0) -> None:
+        """Dispatch a runtime-injected wind generator (0 <= kw <= rated_kw)."""
+        self._require_loaded()
+        key = wind_name.lower()
+        stored_name = self._runtime_generators.get(key)
+        if stored_name is None:
+            raise KeyError(f"unknown runtime wind generator '{wind_name}'")
+        if not math.isfinite(kw) or kw < 0.0:
+            raise ValueError(f"wind output must be finite and non-negative: {kw}")
+        if kw > rated_kw + 1e-9:
+            raise ValueError(f"wind output {kw} kW exceeds rating {rated_kw} kW")
+        dss.Generators.Idx(self._generator_idx[key])
+        dss.Generators.kW(float(kw))
+        dss.Generators.kvar(0.0)
+        del stored_name
+
+    def runtime_generator_names(self) -> tuple[str, ...]:
+        """Return names of generator elements injected at runtime."""
+        self._require_loaded()
+        return tuple(self._runtime_generators[name] for name in sorted(self._runtime_generators))
 
     def _switch_key(self, switch_name: str) -> str:
         key = switch_name.lower()

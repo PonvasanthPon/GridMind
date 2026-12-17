@@ -5,6 +5,11 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from gridmind.modules.renewable_ems.microgrid_physics import (
+    FlexibleLoadSpec,
+    default_flexible_load_specs,
+)
+
 FEATURE_COUNT = 12
 
 
@@ -44,25 +49,49 @@ class BessConfig(_Frozen):
 
     soc_min_pct: float = Field(default=15.0, ge=0.0, le=100.0)
     soc_max_pct: float = Field(default=90.0, ge=0.0, le=100.0)
+    offline_soc_reserve_pct: float = Field(default=25.0, ge=15.0, le=50.0)
     charge_efficiency: float = Field(default=0.94, gt=0.0, le=1.0)
     discharge_efficiency: float = Field(default=0.94, gt=0.0, le=1.0)
     default_initial_soc_pct: float = Field(default=50.0, ge=0.0, le=100.0)
-    degradation_cost_per_kwh: float = Field(default=0.02, ge=0.0)
+    degradation_cost_per_kwh: float = Field(default=0.04, ge=0.0)
+    terminal_energy_value_per_kwh: float = Field(default=0.0, ge=0.0)
+    p_charge_max_kw: float | None = Field(default=None, gt=0.0)
+    p_discharge_max_kw: float | None = Field(default=None, gt=0.0)
+    s_max_kva: float | None = Field(default=None, gt=0.0)
 
     def model_post_init(self, __context: object) -> None:
         if not self.soc_min_pct < self.soc_max_pct:
             raise ValueError("soc_min_pct must be strictly below soc_max_pct")
+        if not self.soc_min_pct <= self.offline_soc_reserve_pct < self.soc_max_pct:
+            raise ValueError(
+                "offline_soc_reserve_pct must lie in [soc_min_pct, soc_max_pct)"
+            )
+
+    def effective_soc_min_pct(
+        self, *, cloud_connected: bool = True, offline_reserve_pct: float | None = None
+    ) -> float:
+        """Effective BESS lower SoC floor (tightened during WAN/cloud outages)."""
+        floor = self.soc_min_pct
+        if not cloud_connected:
+            reserve = (
+                self.offline_soc_reserve_pct
+                if offline_reserve_pct is None
+                else offline_reserve_pct
+            )
+            floor = max(floor, min(self.soc_max_pct, reserve))
+        return float(floor)
 
 
 class TariffConfig(_Frozen):
     """Time-of-use energy tariff, export penalty and peak demand charge."""
 
-    off_peak_price: float = Field(default=0.08, ge=0.0)
-    mid_peak_price: float = Field(default=0.14, ge=0.0)
-    on_peak_price: float = Field(default=0.28, ge=0.0)
+    off_peak_price: float = Field(default=0.11, ge=0.0)
+    mid_peak_price: float = Field(default=0.18, ge=0.0)
+    on_peak_price: float = Field(default=0.34, ge=0.0)
     on_peak_hours: list[int] = Field(default_factory=lambda: [16, 17, 18, 19, 20, 21])
     off_peak_hours: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 22, 23])
-    export_penalty_per_kwh: float = Field(default=0.03, ge=0.0)
+    export_credit_per_kwh: float = Field(default=0.05, ge=0.0)
+    export_penalty_per_kwh: float = Field(default=0.0, ge=0.0)
     peak_demand_charge_per_kw: float = Field(default=0.45, ge=0.0)
 
     @field_validator("on_peak_hours", "off_peak_hours")
@@ -89,12 +118,17 @@ class TariffConfig(_Frozen):
             return self.off_peak_price
         return self.mid_peak_price
 
+    def export_net_value_per_kwh(self, hour: int) -> float:
+        """Net export cost ($/kWh): negative means feed-in credit revenue."""
+        del hour
+        return float(self.export_penalty_per_kwh - self.export_credit_per_kwh)
+
 
 class PenaltyConfig(_Frozen):
     """Soft-constraint and opportunity-cost penalties ($/kWh or $/kW)."""
 
     pv_curtailment_per_kwh: float = Field(default=0.25, ge=0.0)
-    flexible_load_shed_per_kwh: float = Field(default=0.40, ge=0.0)
+    flexible_load_shed_per_kwh: float = Field(default=2.00, ge=0.0)
     transformer_overload_per_kwh: float = Field(default=5.00, ge=0.0)
     voltage_high_export_penalty_per_kwh: float = Field(default=0.60, ge=0.0)
     voltage_low_import_penalty_per_kwh: float = Field(default=0.35, ge=0.0)
@@ -109,7 +143,8 @@ class ConstraintsConfig(_Frozen):
     voltage_low_margin_pu: float = Field(default=0.960, gt=0.0)
     max_reverse_export_kw_normal: float = Field(default=500.0, ge=0.0)
     max_reverse_export_kw_high_voltage: float = Field(default=50.0, ge=0.0)
-    solver_time_limit_s: float = Field(default=2.0, gt=0.0)
+    solver_time_limit_s: float = Field(default=0.5, gt=0.0)
+    mip_rel_gap: float = Field(default=1e-3, ge=0.0)
 
     risk_gamma_elevated: float = Field(default=0.90, gt=0.0, le=1.0)
     risk_gamma_high: float = Field(default=0.80, gt=0.0, le=1.0)
@@ -127,6 +162,35 @@ class ConstraintsConfig(_Frozen):
             raise ValueError("high-voltage export cap must not exceed the normal export cap")
 
 
+class WindConfig(_Frozen):
+    """Pure-software wind turbine model settings (runtime OpenDSS injection)."""
+
+    name: str = "gridmind_wind_67"
+    bus: str = "67"
+    kv: float = 4.16
+    phases: tuple[int, ...] = (1, 2, 3)
+    rated_kw: float = Field(default=200.0, gt=0.0)
+    cut_in_ms: float = Field(default=3.0, gt=0.0)
+    rated_ms: float = Field(default=12.0, gt=0.0)
+    cut_out_ms: float = Field(default=25.0, gt=0.0)
+    air_density_ratio: float = Field(default=1.0, gt=0.0)
+    default_enabled: bool = False
+
+    def model_post_init(self, __context: object) -> None:
+        if not self.cut_in_ms < self.rated_ms < self.cut_out_ms:
+            raise ValueError("wind speeds must satisfy cut_in < rated < cut_out")
+
+
+class MicrogridForecastConfig(_Frozen):
+    """Sixth ONNX plugin: multi-output solar + wind + load forecast horizon."""
+
+    plugin_name: str = "microgrid_renewable_forecast"
+    model_path: str = "data/models/microgrid_renewable_forecast.onnx"
+    manifest_path: str = "data/models/microgrid_renewable_forecast.manifest.json"
+    n_features: int = 16
+    horizon_steps: int = 16
+
+
 class RenewableEmsConfig(_Frozen):
     """Top-level Module 3 configuration (``configs/renewable_ems.yaml``)."""
 
@@ -134,10 +198,17 @@ class RenewableEmsConfig(_Frozen):
     step_minutes: float = Field(default=15.0, gt=0.0)
     horizon_steps: int = Field(default=16, ge=1, le=96)
     forecaster: ForecasterConfig = Field(default_factory=ForecasterConfig)
+    microgrid_forecaster: MicrogridForecastConfig = Field(
+        default_factory=MicrogridForecastConfig
+    )
     bess: BessConfig = Field(default_factory=BessConfig)
     tariff: TariffConfig = Field(default_factory=TariffConfig)
     penalties: PenaltyConfig = Field(default_factory=PenaltyConfig)
     constraints: ConstraintsConfig = Field(default_factory=ConstraintsConfig)
+    flexible_loads: tuple[FlexibleLoadSpec, ...] = Field(
+        default_factory=default_flexible_load_specs
+    )
+    wind: WindConfig = Field(default_factory=WindConfig)
 
     @property
     def step_hours(self) -> float:

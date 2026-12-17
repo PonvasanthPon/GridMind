@@ -90,10 +90,12 @@ def test_config_loads_canonical_yaml() -> None:
     assert config.bess.soc_max_pct == 90.0
     assert config.bess.charge_efficiency == 0.94
     assert config.bess.discharge_efficiency == 0.94
-    assert config.bess.degradation_cost_per_kwh == 0.02
-    assert config.tariff.on_peak_price == 0.28
-    assert config.tariff.off_peak_price == 0.08
-    assert config.tariff.mid_peak_price == 0.14
+    assert config.bess.degradation_cost_per_kwh == 0.04
+    assert config.bess.offline_soc_reserve_pct == 25.0
+    assert config.tariff.on_peak_price == 0.34
+    assert config.tariff.off_peak_price == 0.11
+    assert config.tariff.mid_peak_price == 0.18
+    assert config.tariff.export_credit_per_kwh == 0.05
     assert config.tariff.peak_demand_charge_per_kw == 0.45
     assert config.penalties.transformer_overload_per_kwh == 5.00
     assert config.constraints.max_flexible_load_shed_fraction == 0.15
@@ -102,10 +104,10 @@ def test_config_loads_canonical_yaml() -> None:
     assert config.constraints.voltage_low_margin_pu == 0.960
     assert config.constraints.max_reverse_export_kw_normal == 500.0
     assert config.constraints.max_reverse_export_kw_high_voltage == 50.0
-    assert config.constraints.solver_time_limit_s == 2.0
-    assert config.tariff.tou_price_per_kwh(18) == 0.28
-    assert config.tariff.tou_price_per_kwh(3) == 0.08
-    assert config.tariff.tou_price_per_kwh(12) == 0.14
+    assert config.constraints.solver_time_limit_s == 0.5
+    assert config.tariff.tou_price_per_kwh(18) == 0.34
+    assert config.tariff.tou_price_per_kwh(3) == 0.11
+    assert config.tariff.tou_price_per_kwh(12) == 0.18
 
 
 def test_config_rejects_invalid_values() -> None:

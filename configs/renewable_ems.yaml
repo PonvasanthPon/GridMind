@@ -1,4 +1,4 @@
-# Module 3 - Renewable Energy & Microgrid EMS (ONNX forecaster + HiGHS MILP optimizer).
+# Module 3 - Renewable Energy & Microgrid EMS (ONNX forecasters + HiGHS optimizer).
 #
 # step_minutes: simulation/control step (15 min = 0.25 h)
 # horizon_steps: 4-hour rolling horizon (16 x 15 min)
@@ -16,27 +16,37 @@ forecaster:
   n_features: 12
   history_lags: [0, 1, 2, 4]
 
+microgrid_forecaster:
+  plugin_name: microgrid_renewable_forecast
+  model_path: data/models/microgrid_renewable_forecast.onnx
+  manifest_path: data/models/microgrid_renewable_forecast.manifest.json
+  n_features: 16
+  horizon_steps: 16
+
 bess:
   soc_min_pct: 15.0
   soc_max_pct: 90.0
+  offline_soc_reserve_pct: 25.0
   charge_efficiency: 0.94
   discharge_efficiency: 0.94
   default_initial_soc_pct: 50.0
-  degradation_cost_per_kwh: 0.02
+  degradation_cost_per_kwh: 0.04
+  terminal_energy_value_per_kwh: 0.0
 
 tariff:
   # Time-of-use energy price in $/kWh by hour-of-day (UTC)
-  off_peak_price: 0.08
-  mid_peak_price: 0.14
-  on_peak_price: 0.28
+  off_peak_price: 0.11
+  mid_peak_price: 0.18
+  on_peak_price: 0.34
   on_peak_hours: [16, 17, 18, 19, 20, 21]
   off_peak_hours: [0, 1, 2, 3, 4, 5, 22, 23]
-  export_penalty_per_kwh: 0.03
+  export_credit_per_kwh: 0.05
+  export_penalty_per_kwh: 0.0
   peak_demand_charge_per_kw: 0.45
 
 penalties:
   pv_curtailment_per_kwh: 0.25
-  flexible_load_shed_per_kwh: 0.40
+  flexible_load_shed_per_kwh: 2.00
   transformer_overload_per_kwh: 5.00
   voltage_high_export_penalty_per_kwh: 0.60
   voltage_low_import_penalty_per_kwh: 0.35
@@ -48,7 +58,8 @@ constraints:
   voltage_low_margin_pu: 0.960
   max_reverse_export_kw_normal: 500.0
   max_reverse_export_kw_high_voltage: 50.0
-  solver_time_limit_s: 2.0
+  solver_time_limit_s: 0.5
+  mip_rel_gap: 0.001
 
   # Module 1 thermal headroom coupling
   risk_gamma_elevated: 0.90
@@ -60,3 +71,31 @@ constraints:
   near_term_steps: 4
   flexible_load_id: feeder_flexible_load
   peak_tolerance_kw: 0.0001
+
+flexible_loads:
+  - load_id: ev_fleet_depot
+    p_min_kw: 0.0
+    p_max_kw: 120.0
+    required_energy_kwh: 360.0
+    baseline_kw: 15.0
+    window_hours: 24.0
+    allowable_window: "00:00-24:00"
+  - load_id: hvac_thermal_shift
+    p_min_kw: 15.0
+    p_max_kw: 90.0
+    required_energy_kwh: 840.0
+    baseline_kw: 35.0
+    window_hours: 24.0
+    allowable_window: "00:00-24:00"
+
+wind:
+  name: "gridmind_wind_67"
+  bus: "67"
+  kv: 4.16
+  phases: [1, 2, 3]
+  rated_kw: 200.0
+  cut_in_ms: 3.0
+  rated_ms: 12.0
+  cut_out_ms: 25.0
+  air_density_ratio: 1.0
+  default_enabled: false

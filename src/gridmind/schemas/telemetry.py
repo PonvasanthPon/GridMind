@@ -105,6 +105,8 @@ class TelemetryFrame(GridMindModel):
     bess_power_kw: dict[str, float]
     switch_states: dict[str, bool]
     ambient_temp_c: float
+    wind_speed_ms: float = Field(default=0.0, ge=0.0)
+    wind_outputs_kw: dict[str, float] = Field(default_factory=dict)
     sensor_observability_pct: float = Field(ge=0.0, le=100.0)
     metadata: dict[str, str | int | float | bool] = Field(default_factory=dict)
 

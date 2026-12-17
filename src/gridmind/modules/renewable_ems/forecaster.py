@@ -424,6 +424,10 @@ class PvLoadForecaster:
         return self._manifest
 
     @property
+    def host(self) -> OnnxPluginHost:
+        return self._host
+
+    @property
     def pv_nameplate_kw(self) -> float:
         return self._pv_nameplate_kw
 

@@ -252,6 +252,19 @@ class DispatchPlanEvent(GridMindModel):
     expected_peak_reduction_pct: float
     transformer_headroom_respected: bool = True
     solve_time_ms: float = Field(ge=0.0)
+    predicted_wind_kw: list[float] = Field(default_factory=list)
+    flexible_load_baseline_kw: dict[str, list[float]] = Field(default_factory=dict)
+    flexible_load_scheduled_kw: dict[str, list[float]] = Field(default_factory=dict)
+    flexible_load_shifted_kw: dict[str, list[float]] = Field(default_factory=dict)
+    energy_cost_usd: float = 0.0
+    baseline_energy_cost_usd: float = 0.0
+    cost_savings_usd: float = 0.0
+    renewable_self_consumption_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    renewable_penetration_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    total_curtailment_kwh: float = Field(default=0.0, ge=0.0)
+    avoided_conventional_import_kwh: float = Field(default=0.0, ge=0.0)
+    bess_efc_cumulative: float = Field(default=0.0, ge=0.0)
+    operating_condition: str = "NORMAL_GRID_CONNECTED"
 
     @model_validator(mode="after")
     def _check_horizon_lengths(self) -> "DispatchPlanEvent":
@@ -271,12 +284,24 @@ class DispatchPlanEvent(GridMindModel):
                     f"bess_setpoints_kw['{asset_id}'] must have "
                     f"horizon_steps={self.horizon_steps} entries, got {len(schedule)}"
                 )
-        for asset_id, schedule in self.flexible_load_shed_kw.items():
-            if len(schedule) != self.horizon_steps:
-                raise ValueError(
-                    f"flexible_load_shed_kw['{asset_id}'] must have "
-                    f"horizon_steps={self.horizon_steps} entries, got {len(schedule)}"
-                )
+        for field_name in (
+            "flexible_load_shed_kw",
+            "flexible_load_baseline_kw",
+            "flexible_load_scheduled_kw",
+            "flexible_load_shifted_kw",
+        ):
+            schedules = getattr(self, field_name)
+            for asset_id, schedule in schedules.items():
+                if len(schedule) != self.horizon_steps:
+                    raise ValueError(
+                        f"{field_name}['{asset_id}'] must have "
+                        f"horizon_steps={self.horizon_steps} entries, got {len(schedule)}"
+                    )
+        if self.predicted_wind_kw and len(self.predicted_wind_kw) != self.horizon_steps:
+            raise ValueError(
+                f"predicted_wind_kw must have horizon_steps={self.horizon_steps} "
+                f"entries, got {len(self.predicted_wind_kw)}"
+            )
         return self
 
 
@@ -325,3 +350,26 @@ class NtlAuditEvent(GridMindModel):
         if self.window_end_utc <= self.window_start_utc:
             raise ValueError("window_end_utc must be strictly after window_start_utc")
         return self
+
+
+class MicrogridAdvisorySyncStatus(StrEnum):
+    """Durable delivery state of one queued microgrid advisory."""
+
+    PENDING = "PENDING"
+    SYNCED = "SYNCED"
+
+
+class MicrogridAdvisory(GridMindModel):
+    """Outbox record for Ecrio ``iota-e`` / ``iota-dm`` / ``iota-dg`` delivery."""
+
+    advisory_id: str
+    idempotency_key: str
+    feeder_id: str
+    sim_step: int = Field(ge=0)
+    timestamp_utc: UtcDatetime
+    interface_tag: Literal["iota-e", "iota-dm", "iota-dg"]
+    condition: str
+    message: str
+    recommendation: str
+    sync_status: MicrogridAdvisorySyncStatus = MicrogridAdvisorySyncStatus.PENDING
+    synced_at_utc: UtcDatetime | None = None
