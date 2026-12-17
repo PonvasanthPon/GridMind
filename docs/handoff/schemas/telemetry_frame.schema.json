@@ -331,6 +331,19 @@
       },
       "title": "Transformers",
       "type": "object"
+    },
+    "wind_outputs_kw": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Wind Outputs Kw",
+      "type": "object"
+    },
+    "wind_speed_ms": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Wind Speed Ms",
+      "type": "number"
     }
   },
   "required": [

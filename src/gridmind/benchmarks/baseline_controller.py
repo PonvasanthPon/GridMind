@@ -213,6 +213,16 @@ class ScenarioCEmsNtlBenchmarkResult(GridMindModel):
     clean_control_false_theft_flags: int = Field(ge=0)
     all_records_auto_disconnect_false: bool
     ntl_onnx_p50_ms: float = Field(ge=0.0)
+    microgrid_forecaster_p50_ms: float = Field(default=0.0, ge=0.0)
+    microgrid_forecaster_p95_ms: float = Field(default=0.0, ge=0.0)
+    microgrid_forecast_inferences: int = Field(default=0, ge=0)
+    gridmind_flexible_load_shifted_kwh: float = Field(default=0.0, ge=0.0)
+    gridmind_flex_energy_obligation_met: bool = True
+    gridmind_cumulative_efc: float = Field(default=0.0, ge=0.0)
+    gridmind_tou_cost_usd: float = 0.0
+    gridmind_tou_savings_usd: float = 0.0
+    gridmind_renewable_self_consumption_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    gridmind_operating_condition: str = "NORMAL_GRID_CONNECTED"
 
 
 class OfflineResilienceBenchmarkResult(GridMindModel):

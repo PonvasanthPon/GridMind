@@ -14,7 +14,12 @@ import networkx as nx
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from gridmind.edge_runtime.ecrio_adapter import ScenarioStepTrace, TopologyEdgeView
+from gridmind.edge_runtime.ecrio_adapter import (
+    MicrogridScheduleResponse,
+    MicrogridStatusResponse,
+    ScenarioStepTrace,
+    TopologyEdgeView,
+)
 from gridmind.schemas import LossClassification, NtlAuditEvent
 
 _CLOSED_LINE_COLOR = "#64748b"
@@ -595,5 +600,153 @@ def build_ntl_suspicious_accounts_figure(audit: NtlAuditEvent) -> go.Figure:
         xaxis_title="Estimated Missing Energy (kWh)",
         yaxis_title="Meter ID",
         showlegend=False,
+    )
+    return figure
+
+
+def build_microgrid_dispatch_figure(
+    schedule: MicrogridScheduleResponse,
+    status: MicrogridStatusResponse | None = None,
+) -> go.Figure:
+    """Interactive forward microgrid generation, storage & flexible-load dispatch."""
+    steps = list(schedule.steps)
+    x_values = [step.step_offset for step in steps]
+    pv_kw = [step.pv_forecast_kw for step in steps]
+    wind_kw = [step.wind_forecast_kw for step in steps]
+    load_kw = [step.load_forecast_kw for step in steps]
+    flex_kw = [step.flexible_load_kw for step in steps]
+    bess_kw = [step.bess_power_kw for step in steps]
+    import_kw = [step.projected_grid_import_kw for step in steps]
+    figure = go.Figure()
+    for name, y_values, color, dash in (
+        ("Solar PV forecast (kW)", pv_kw, "#f59e0b", "solid"),
+        ("Wind forecast (kW)", wind_kw, "#0ea5e9", "solid"),
+        ("Total demand forecast (kW)", load_kw, "#475569", "solid"),
+        ("Flexible load scheduled (kW)", flex_kw, "#8b5cf6", "dot"),
+        ("BESS power (+dis / -chg, kW)", bess_kw, "#16a34a", "solid"),
+        ("Projected grid import (kW)", import_kw, "#dc2626", "dash"),
+    ):
+        figure.add_trace(
+            go.Scatter(
+                x=x_values,
+                y=y_values,
+                mode="lines+markers",
+                name=name,
+                line={"color": color, "width": 1.8, "dash": dash},
+            )
+        )
+    title = "Microgrid Generation, Storage & Flexible Load Dispatch"
+    if status is not None:
+        title += (
+            f" (SoC {status.bess_soc_pct:.1f}%, "
+            f"EFC {status.bess_efc_cumulative:.4f})"
+        )
+    figure.update_layout(
+        title=title,
+        xaxis_title="Step offset (15 min)",
+        yaxis_title="Power (kW)",
+        template="plotly_white",
+        legend={"orientation": "h", "y": -0.20},
+    )
+    return figure
+
+
+def build_microgrid_forecast_figure(
+    schedule: MicrogridScheduleResponse,
+) -> go.Figure:
+    """4-hour ONNX solar + wind + load forecast and planned schedule view."""
+    steps = list(schedule.steps)
+    x_values = [step.step_offset for step in steps]
+    figure = go.Figure()
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=[step.pv_forecast_kw for step in steps],
+            mode="lines+markers",
+            name="PV forecast (kW)",
+            line={"color": "#f59e0b", "width": 2},
+        )
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=[step.wind_forecast_kw for step in steps],
+            mode="lines+markers",
+            name="Wind forecast (kW)",
+            line={"color": "#0ea5e9", "width": 2},
+        )
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=[step.load_forecast_kw for step in steps],
+            mode="lines+markers",
+            name="Load forecast (kW)",
+            line={"color": "#475569", "width": 2},
+        )
+    )
+    figure.add_trace(
+        go.Bar(
+            x=x_values,
+            y=[step.projected_grid_import_kw for step in steps],
+            name="Projected grid import (kW)",
+            marker_color="#dc2626",
+            opacity=0.35,
+        )
+    )
+    figure.update_layout(
+        title="4-Hour ONNX Forecast & Planned Schedule",
+        xaxis_title="Step offset (15 min)",
+        yaxis_title="Power (kW)",
+        template="plotly_white",
+        barmode="overlay",
+        legend={"orientation": "h", "y": -0.20},
+    )
+    return figure
+
+
+def build_microgrid_soc_figure(
+    schedule: MicrogridScheduleResponse,
+    status: MicrogridStatusResponse | None = None,
+) -> go.Figure:
+    """Battery SoC trajectory with hard bounds and offline reserve reference lines."""
+    steps = list(schedule.steps)
+    x_values = [step.step_offset for step in steps]
+    soc_values = [step.projected_soc_pct for step in steps]
+    figure = go.Figure()
+    figure.add_trace(
+        go.Scatter(
+            x=x_values,
+            y=soc_values,
+            mode="lines+markers",
+            name="Projected SoC (%)",
+            line={"color": "#2563eb", "width": 2.2},
+        )
+    )
+    offline_reserve = (
+        status.bess_soc_min_effective_pct if status is not None else 25.0
+    )
+    max_soc = 90.0
+    for label, value, color in (
+        (f"Effective SoC floor {offline_reserve:.1f}%", offline_reserve, "#dc2626"),
+        ("Offline reserve 25%", 25.0, "#7c3aed"),
+        (f"Hard SoC max {max_soc:.1f}%", max_soc, "#f59e0b"),
+    ):
+        figure.add_trace(
+            go.Scatter(
+                x=x_values if x_values else [0],
+                y=[value for _ in (x_values or [0])],
+                mode="lines",
+                name=label,
+                line={"color": color, "width": 1.2, "dash": "dash"},
+            )
+        )
+    figure.update_layout(
+        title="Battery Health & Constraint Audit: SoC Trajectory",
+        xaxis_title="Step offset (15 min)",
+        yaxis_title="State of charge (%)",
+        yaxis={"range": [0.0, 100.0]},
+        template="plotly_white",
+        legend={"orientation": "h", "y": -0.25},
     )
     return figure

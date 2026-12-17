@@ -210,6 +210,23 @@
         "additionalProperties": false,
         "description": "Contract 5 - Module 3 (renewable EMS) -> decision -> OpenDSS.\n\nBESS setpoints use the project-wide sign convention: positive kW discharges\ninto the feeder, negative kW charges from the feeder.",
         "properties": {
+          "avoided_conventional_import_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Avoided Conventional Import Kwh",
+            "type": "number"
+          },
+          "baseline_energy_cost_usd": {
+            "default": 0.0,
+            "title": "Baseline Energy Cost Usd",
+            "type": "number"
+          },
+          "bess_efc_cumulative": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Bess Efc Cumulative",
+            "type": "number"
+          },
           "bess_setpoints_kw": {
             "additionalProperties": {
               "items": {
@@ -219,6 +236,16 @@
             },
             "title": "Bess Setpoints Kw",
             "type": "object"
+          },
+          "cost_savings_usd": {
+            "default": 0.0,
+            "title": "Cost Savings Usd",
+            "type": "number"
+          },
+          "energy_cost_usd": {
+            "default": 0.0,
+            "title": "Energy Cost Usd",
+            "type": "number"
           },
           "expected_curtailment_kwh": {
             "minimum": 0.0,
@@ -233,6 +260,26 @@
             "title": "Feeder Id",
             "type": "string"
           },
+          "flexible_load_baseline_kw": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Flexible Load Baseline Kw",
+            "type": "object"
+          },
+          "flexible_load_scheduled_kw": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Flexible Load Scheduled Kw",
+            "type": "object"
+          },
           "flexible_load_shed_kw": {
             "additionalProperties": {
               "items": {
@@ -243,10 +290,25 @@
             "title": "Flexible Load Shed Kw",
             "type": "object"
           },
+          "flexible_load_shifted_kw": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Flexible Load Shifted Kw",
+            "type": "object"
+          },
           "horizon_steps": {
             "minimum": 1.0,
             "title": "Horizon Steps",
             "type": "integer"
+          },
+          "operating_condition": {
+            "default": "NORMAL_GRID_CONNECTED",
+            "title": "Operating Condition",
+            "type": "string"
           },
           "predicted_load_kw": {
             "items": {
@@ -261,6 +323,27 @@
             },
             "title": "Predicted Pv Kw",
             "type": "array"
+          },
+          "predicted_wind_kw": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Predicted Wind Kw",
+            "type": "array"
+          },
+          "renewable_penetration_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Renewable Penetration Pct",
+            "type": "number"
+          },
+          "renewable_self_consumption_pct": {
+            "default": 0.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Renewable Self Consumption Pct",
+            "type": "number"
           },
           "schema_version": {
             "default": "1.0.0",
@@ -281,6 +364,12 @@
             "format": "date-time",
             "title": "Timestamp Utc",
             "type": "string"
+          },
+          "total_curtailment_kwh": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Total Curtailment Kwh",
+            "type": "number"
           },
           "transformer_headroom_respected": {
             "default": true,
@@ -1283,6 +1372,437 @@
         "title": "McpttEscalationTranscript",
         "type": "object"
       },
+      "MicrogridConstraintsVerified": {
+        "additionalProperties": false,
+        "description": "Constraint verification flags for the forward microgrid schedule.",
+        "properties": {
+          "flex_energy_obligation_ok": {
+            "title": "Flex Energy Obligation Ok",
+            "type": "boolean"
+          },
+          "inverter_limits_ok": {
+            "title": "Inverter Limits Ok",
+            "type": "boolean"
+          },
+          "no_simultaneous_charge_discharge": {
+            "title": "No Simultaneous Charge Discharge",
+            "type": "boolean"
+          },
+          "soc_bounds_ok": {
+            "title": "Soc Bounds Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "soc_bounds_ok",
+          "inverter_limits_ok",
+          "flex_energy_obligation_ok",
+          "no_simultaneous_charge_discharge"
+        ],
+        "title": "MicrogridConstraintsVerified",
+        "type": "object"
+      },
+      "MicrogridModeRequest": {
+        "additionalProperties": false,
+        "description": "Operator control of microgrid cloud connectivity / reserve / tariff mode.",
+        "properties": {
+          "cloud_connected": {
+            "title": "Cloud Connected",
+            "type": "boolean"
+          },
+          "offline_soc_reserve_pct": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 15.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offline Soc Reserve Pct"
+          },
+          "operator_id": {
+            "minLength": 1,
+            "title": "Operator Id",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "tariff_override_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "STANDARD_TOU",
+                  "PEAK_EVENT"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tariff Override Mode"
+          },
+          "wind_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wind Enabled"
+          }
+        },
+        "required": [
+          "cloud_connected",
+          "operator_id"
+        ],
+        "title": "MicrogridModeRequest",
+        "type": "object"
+      },
+      "MicrogridScheduleResponse": {
+        "additionalProperties": false,
+        "description": "Typed 16-step forward microgrid dispatch schedule.",
+        "properties": {
+          "constraints_verified": {
+            "$ref": "#/components/schemas/MicrogridConstraintsVerified"
+          },
+          "forecast_plugin_id": {
+            "const": "microgrid_renewable_forecast",
+            "default": "microgrid_renewable_forecast",
+            "title": "Forecast Plugin Id",
+            "type": "string"
+          },
+          "horizon_steps": {
+            "minimum": 1.0,
+            "title": "Horizon Steps",
+            "type": "integer"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "milp_solve_ms": {
+            "minimum": 0.0,
+            "title": "Milp Solve Ms",
+            "type": "number"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "solver_status": {
+            "title": "Solver Status",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/MicrogridScheduleStepResponse"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "horizon_steps",
+          "solver_status",
+          "milp_solve_ms",
+          "constraints_verified"
+        ],
+        "title": "MicrogridScheduleResponse",
+        "type": "object"
+      },
+      "MicrogridScheduleStepResponse": {
+        "additionalProperties": false,
+        "description": "One forward-horizon step of the microgrid dispatch schedule.",
+        "properties": {
+          "bess_power_kw": {
+            "title": "Bess Power Kw",
+            "type": "number"
+          },
+          "flexible_load_kw": {
+            "minimum": 0.0,
+            "title": "Flexible Load Kw",
+            "type": "number"
+          },
+          "load_forecast_kw": {
+            "minimum": 0.0,
+            "title": "Load Forecast Kw",
+            "type": "number"
+          },
+          "projected_grid_import_kw": {
+            "minimum": 0.0,
+            "title": "Projected Grid Import Kw",
+            "type": "number"
+          },
+          "projected_soc_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Projected Soc Pct",
+            "type": "number"
+          },
+          "pv_forecast_kw": {
+            "minimum": 0.0,
+            "title": "Pv Forecast Kw",
+            "type": "number"
+          },
+          "step_offset": {
+            "minimum": 0.0,
+            "title": "Step Offset",
+            "type": "integer"
+          },
+          "tou_tariff_usd_per_kwh": {
+            "minimum": 0.0,
+            "title": "Tou Tariff Usd Per Kwh",
+            "type": "number"
+          },
+          "wind_forecast_kw": {
+            "minimum": 0.0,
+            "title": "Wind Forecast Kw",
+            "type": "number"
+          }
+        },
+        "required": [
+          "step_offset",
+          "pv_forecast_kw",
+          "wind_forecast_kw",
+          "load_forecast_kw",
+          "bess_power_kw",
+          "projected_soc_pct",
+          "flexible_load_kw",
+          "projected_grid_import_kw",
+          "tou_tariff_usd_per_kwh"
+        ],
+        "title": "MicrogridScheduleStepResponse",
+        "type": "object"
+      },
+      "MicrogridStatusResponse": {
+        "additionalProperties": false,
+        "description": "Live microgrid EMS operating status and operator recommendations.",
+        "properties": {
+          "active_conditions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Conditions",
+            "type": "array"
+          },
+          "active_recommendations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Recommendations",
+            "type": "array"
+          },
+          "bess_efc_cumulative": {
+            "minimum": 0.0,
+            "title": "Bess Efc Cumulative",
+            "type": "number"
+          },
+          "bess_power_kw": {
+            "title": "Bess Power Kw",
+            "type": "number"
+          },
+          "bess_soc_min_effective_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Bess Soc Min Effective Pct",
+            "type": "number"
+          },
+          "bess_soc_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Bess Soc Pct",
+            "type": "number"
+          },
+          "cloud_connected": {
+            "title": "Cloud Connected",
+            "type": "boolean"
+          },
+          "cumulative_cost_usd": {
+            "title": "Cumulative Cost Usd",
+            "type": "number"
+          },
+          "cumulative_savings_usd": {
+            "title": "Cumulative Savings Usd",
+            "type": "number"
+          },
+          "energy_obligation_met": {
+            "default": true,
+            "title": "Energy Obligation Met",
+            "type": "boolean"
+          },
+          "feeder_id": {
+            "title": "Feeder Id",
+            "type": "string"
+          },
+          "flexible_load_kw": {
+            "minimum": 0.0,
+            "title": "Flexible Load Kw",
+            "type": "number"
+          },
+          "flexible_load_shifted_kw": {
+            "title": "Flexible Load Shifted Kw",
+            "type": "number"
+          },
+          "forecast_plugin_id": {
+            "default": "microgrid_renewable_forecast",
+            "title": "Forecast Plugin Id",
+            "type": "string"
+          },
+          "grid_import_kw": {
+            "minimum": 0.0,
+            "title": "Grid Import Kw",
+            "type": "number"
+          },
+          "integration_mode": {
+            "const": "GENERIC_OPEN_API_EMULATION",
+            "default": "GENERIC_OPEN_API_EMULATION",
+            "title": "Integration Mode",
+            "type": "string"
+          },
+          "microgrid_forecast_latency_ms": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Microgrid Forecast Latency Ms",
+            "type": "number"
+          },
+          "milp_solve_ms": {
+            "minimum": 0.0,
+            "title": "Milp Solve Ms",
+            "type": "number"
+          },
+          "offline_autonomy_active": {
+            "title": "Offline Autonomy Active",
+            "type": "boolean"
+          },
+          "operating_condition": {
+            "title": "Operating Condition",
+            "type": "string"
+          },
+          "pending_offline_advisories": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Pending Offline Advisories",
+            "type": "integer"
+          },
+          "proprietary_sdk_used": {
+            "const": false,
+            "default": false,
+            "title": "Proprietary Sdk Used",
+            "type": "boolean"
+          },
+          "pv_available_kw": {
+            "minimum": 0.0,
+            "title": "Pv Available Kw",
+            "type": "number"
+          },
+          "pv_dispatched_kw": {
+            "minimum": 0.0,
+            "title": "Pv Dispatched Kw",
+            "type": "number"
+          },
+          "renewable_self_consumption_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Renewable Self Consumption Pct",
+            "type": "number"
+          },
+          "sim_step": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Sim Step",
+            "type": "integer"
+          },
+          "synced_offline_advisories": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Synced Offline Advisories",
+            "type": "integer"
+          },
+          "tariff_override_mode": {
+            "default": "STANDARD_TOU",
+            "title": "Tariff Override Mode",
+            "type": "string"
+          },
+          "timestamp_utc": {
+            "format": "date-time",
+            "title": "Timestamp Utc",
+            "type": "string"
+          },
+          "total_curtailment_kwh": {
+            "minimum": 0.0,
+            "title": "Total Curtailment Kwh",
+            "type": "number"
+          },
+          "total_load_kw": {
+            "minimum": 0.0,
+            "title": "Total Load Kw",
+            "type": "number"
+          },
+          "tou_tariff_usd_per_kwh": {
+            "minimum": 0.0,
+            "title": "Tou Tariff Usd Per Kwh",
+            "type": "number"
+          },
+          "wind_available_kw": {
+            "minimum": 0.0,
+            "title": "Wind Available Kw",
+            "type": "number"
+          },
+          "wind_dispatched_kw": {
+            "minimum": 0.0,
+            "title": "Wind Dispatched Kw",
+            "type": "number"
+          },
+          "wind_enabled": {
+            "default": false,
+            "title": "Wind Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "feeder_id",
+          "timestamp_utc",
+          "cloud_connected",
+          "offline_autonomy_active",
+          "operating_condition",
+          "pv_available_kw",
+          "pv_dispatched_kw",
+          "wind_available_kw",
+          "wind_dispatched_kw",
+          "total_load_kw",
+          "flexible_load_kw",
+          "flexible_load_shifted_kw",
+          "bess_soc_pct",
+          "bess_power_kw",
+          "bess_efc_cumulative",
+          "bess_soc_min_effective_pct",
+          "grid_import_kw",
+          "tou_tariff_usd_per_kwh",
+          "cumulative_cost_usd",
+          "cumulative_savings_usd",
+          "renewable_self_consumption_pct",
+          "total_curtailment_kwh",
+          "milp_solve_ms",
+          "active_recommendations"
+        ],
+        "title": "MicrogridStatusResponse",
+        "type": "object"
+      },
       "MobileAlertCard": {
         "additionalProperties": false,
         "description": "``iota-dm`` mobile alert card.",
@@ -1716,6 +2236,36 @@
             "minimum": 0.0,
             "title": "Mean Step Latency Ms",
             "type": "number"
+          },
+          "microgrid_advisories_buffered": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Microgrid Advisories Buffered",
+            "type": "integer"
+          },
+          "microgrid_advisories_dropped": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Microgrid Advisories Dropped",
+            "type": "integer"
+          },
+          "microgrid_advisories_duplicates": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Microgrid Advisories Duplicates",
+            "type": "integer"
+          },
+          "microgrid_advisories_pending": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Microgrid Advisories Pending",
+            "type": "integer"
+          },
+          "microgrid_advisories_synced": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Microgrid Advisories Synced",
+            "type": "integer"
           },
           "offline_alerts_buffered": {
             "minimum": 0.0,
@@ -2338,6 +2888,30 @@
           },
           "final_mode": {
             "$ref": "#/components/schemas/ConnectivityMode"
+          },
+          "microgrid_advisories_attempted": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Microgrid Advisories Attempted",
+            "type": "integer"
+          },
+          "microgrid_advisories_duplicates": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Microgrid Advisories Duplicates",
+            "type": "integer"
+          },
+          "microgrid_advisories_pending": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Microgrid Advisories Pending",
+            "type": "integer"
+          },
+          "microgrid_advisories_synced": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Microgrid Advisories Synced",
+            "type": "integer"
           },
           "remaining_pending": {
             "minimum": 0.0,
@@ -3669,6 +4243,99 @@
         ]
       }
     },
+    "/api/v1/microgrid/mode": {
+      "post": {
+        "operationId": "set_microgrid_mode_api_v1_microgrid_mode_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MicrogridModeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicrogridStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetailResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "Set Microgrid Mode",
+        "tags": [
+          "Microgrid EMS (Module 3)"
+        ]
+      }
+    },
+    "/api/v1/microgrid/schedule": {
+      "get": {
+        "operationId": "get_microgrid_schedule_api_v1_microgrid_schedule_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicrogridScheduleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Microgrid Schedule",
+        "tags": [
+          "Microgrid EMS (Module 3)"
+        ]
+      }
+    },
+    "/api/v1/microgrid/status": {
+      "get": {
+        "operationId": "get_microgrid_status_api_v1_microgrid_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MicrogridStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Microgrid Status",
+        "tags": [
+          "Microgrid EMS (Module 3)"
+        ]
+      }
+    },
     "/api/v1/plugins": {
       "get": {
         "operationId": "list_plugins_api_v1_plugins_get",
@@ -3905,6 +4572,10 @@
     {
       "description": "Operator-approval FLISR incident lifecycle and simulated switching authorization.",
       "name": "Fault & FLISR (Module 2)"
+    },
+    {
+      "description": "Renewable microgrid status, 16-step ONNX/MILP dispatch schedule and local edge autonomy mode control.",
+      "name": "Microgrid EMS (Module 3)"
     },
     {
       "description": "Live 5-module scenario replay through the edge pipeline.",

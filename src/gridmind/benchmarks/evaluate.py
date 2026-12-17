@@ -938,6 +938,16 @@ def _evaluate_scenario_c(
         for record in audit.suspicious_accounts
     )
     ntl_metrics = ntl_host.get_metrics("ntl_ranker")
+    microgrid_forecast_metrics = gm_host.get_metrics("microgrid_renewable_forecast")
+    flexible_shifted_kwh = sum(
+        abs(float(obs.diagnostics.flexible_load_shifted_kw)) * step_hours
+        for obs in gridmind_obs
+        if obs.diagnostics is not None
+    )
+    last_diag = next(
+        (obs.diagnostics for obs in reversed(gridmind_obs) if obs.diagnostics is not None),
+        None,
+    )
 
     clean_scenario = load_scenario_config(scenario_path).model_copy(
         update={"sensor_overrides": {"ntl_bypass_meters": {}}}
@@ -982,6 +992,38 @@ def _evaluate_scenario_c(
         clean_control_false_theft_flags=int(clean_false_theft),
         all_records_auto_disconnect_false=bool(all_auto_disconnect_false),
         ntl_onnx_p50_ms=float(ntl_metrics.p50_latency_ms or 0.0),
+        microgrid_forecaster_p50_ms=float(
+            microgrid_forecast_metrics.p50_latency_ms or 0.0
+        ),
+        microgrid_forecaster_p95_ms=float(
+            microgrid_forecast_metrics.p95_latency_ms or 0.0
+        ),
+        microgrid_forecast_inferences=int(microgrid_forecast_metrics.total_inferences),
+        gridmind_flexible_load_shifted_kwh=float(flexible_shifted_kwh),
+        gridmind_flex_energy_obligation_met=(
+            bool(last_diag.flexible_load_energy_obligation_met)
+            if last_diag is not None
+            else True
+        ),
+        gridmind_cumulative_efc=(
+            float(last_diag.bess_efc_cumulative) if last_diag is not None else 0.0
+        ),
+        gridmind_tou_cost_usd=(
+            float(last_diag.cumulative_cost_usd) if last_diag is not None else 0.0
+        ),
+        gridmind_tou_savings_usd=(
+            float(last_diag.cumulative_savings_usd) if last_diag is not None else 0.0
+        ),
+        gridmind_renewable_self_consumption_pct=(
+            float(last_diag.renewable_self_consumption_pct)
+            if last_diag is not None
+            else 0.0
+        ),
+        gridmind_operating_condition=(
+            last_diag.operating_condition
+            if last_diag is not None
+            else "NORMAL_GRID_CONNECTED"
+        ),
     )
     return result, gridmind_obs, audit
 
@@ -1251,6 +1293,20 @@ def _write_markdown(report: BenchmarkSuiteReport) -> str:
             f"- Median MILP solve time: `{c.ems_median_milp_ms:.2f} ms`",
             f"- Forecaster ONNX p50/p95: "
             f"`{c.forecaster_p50_ms:.4f}/{c.forecaster_p95_ms:.4f} ms`",
+            f"- 6th plugin microgrid_renewable_forecast ONNX p50/p95: "
+            f"`{c.microgrid_forecaster_p50_ms:.4f}/"
+            f"{c.microgrid_forecaster_p95_ms:.4f} ms` "
+            f"(inferences: {c.microgrid_forecast_inferences})",
+            f"- Flexible-load energy shifted: "
+            f"`{c.gridmind_flexible_load_shifted_kwh:.2f} kWh` "
+            f"(obligation met: {c.gridmind_flex_energy_obligation_met})",
+            f"- Cumulative BESS EFC: `{c.gridmind_cumulative_efc:.4f}`",
+            f"- ToU cumulative cost/savings: "
+            f"`${c.gridmind_tou_cost_usd:.2f} / ${c.gridmind_tou_savings_usd:.2f}`",
+            f"- Renewable self-consumption: "
+            f"`{c.gridmind_renewable_self_consumption_pct:.2f}%`",
+            f"- Final microgrid operating condition: "
+            f"`{c.gridmind_operating_condition}`",
             "",
             "### Module 5 - NTL Energy Balance",
             f"- Energy supplied: `{c.energy_supplied_kwh:.2f} kWh`",

@@ -48,7 +48,7 @@ curl -s http://127.0.0.1:8000/health
 Expected key fields:
 
 - `"status": "HEALTHY"`
-- `"loaded_plugins_count": 3` (plug-in names include `transformer_risk`, `pv_load_forecast`, `ntl_ranker`)
+- `"loaded_plugins_count": 6` (plug-in names include `transformer_risk`, `transformer_fault_mode`, `fault_classifier`, `microgrid_renewable_forecast`, `pv_load_forecast`, `ntl_ranker`)
 - `"sqlite_journal_mode": "wal"`
 - `"connectivity_mode": "ONLINE"`
 - `"compatibility_profile": {"mode": "GENERIC_OPEN_API_EMULATION", "proprietary_sdk_used": false, ...}` with disclaimer `"Generic open-API compatibility adapter modeled on Ecrio documented interfaces; no proprietary Ecrio SDK binaries are executed."`
@@ -75,11 +75,14 @@ Expected key fields:
 
 1. Open `http://127.0.0.1:8000/docs`. Point out:
    - Title **GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)**, OpenAPI `3.1.0`, version `0.1.0`.
-   - **15 paths / 16 operations** spanning health, `iota-e` ONNX plugins, alerts/field workflows, connectivity/offline sync, MCPTT escalations, and scenario replay.
+   - **24 paths / 25 operations** spanning health, `iota-e` ONNX plugins, alerts/field workflows, connectivity/offline sync, MCPTT escalations, FLISR incidents, microgrid EMS status/schedule/mode (`Module 3`), and scenario replay.
    - The OpenAPI description explicitly states `proprietary_sdk_used is False` and that it is a generic open-API compatibility adapter with **no proprietary Ecrio SDK binaries** executed.
-2. Expand `GET /health` → **Try it out** → **Execute**. Highlight `HEALTHY`, `loaded_plugins_count: 3`, `sqlite_journal_mode: "wal"`, `compatibility_profile.proprietary_sdk_used: false`.
-3. Expand `GET /api/v1/plugins` → **Execute**. Show each registry entry has `checksum_verified: true`, `execution_providers: ["CPUExecutionProvider"]`, and SHA-256 prefixes:
+2. Expand `GET /health` → **Try it out** → **Execute**. Highlight `HEALTHY`, `loaded_plugins_count: 6`, `sqlite_journal_mode: "wal"`, `compatibility_profile.proprietary_sdk_used: false`.
+3. Expand `GET /api/v1/plugins` → **Execute**. Show each of the 6 registry entries has `checksum_verified: true`, `execution_providers: ["CPUExecutionProvider"]`, and SHA-256 prefixes:
    - `transformer_risk`: `62508bd889b8`
+   - `transformer_fault_mode`: `aa68f68b7af0`
+   - `fault_classifier`: `9d612bf9a0d4`
+   - `microgrid_renewable_forecast`: `15fe9f4cf947`
    - `pv_load_forecast`: `bd140e9e5f30`
    - `ntl_ranker`: `5d95f242491d`
 4. Expand `POST /api/v1/infer/transformer_risk` → **Try it out**, paste this live inference payload, and **Execute**:

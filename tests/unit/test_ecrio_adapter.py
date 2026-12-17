@@ -96,7 +96,7 @@ def test_config_loads_and_rejects_proprietary_claims() -> None:
     assert config.gateway_id == "gridmind-edge-01"
     assert config.compatibility_mode == "GENERIC_OPEN_API_EMULATION"
     assert config.proprietary_sdk_used is False
-    assert len(config.default_plugins) == 5
+    assert len(config.default_plugins) == 6
     assert config.mcptt.simulated_delivery_latency_ms == 18.5
     assert SeverityLevel.WARNING in config.mcptt.escalate_severities
     assert config.scenarios.scenario_a == "configs/scenarios/scenario_a_overload.yaml"
@@ -115,11 +115,12 @@ def test_heartbeat_reports_healthy_non_proprietary_gateway(tmp_path: Path) -> No
         assert heartbeat.adapter_version == "0.1.0"
         assert heartbeat.status == "HEALTHY"
         assert heartbeat.connectivity_mode is ConnectivityMode.ONLINE
-        assert heartbeat.loaded_plugins_count == 5
+        assert heartbeat.loaded_plugins_count == 6
         assert set(heartbeat.plugin_names) == {
             "transformer_risk",
             "transformer_fault_mode",
             "fault_classifier",
+            "microgrid_renewable_forecast",
             "pv_load_forecast",
             "ntl_ranker",
         }
@@ -146,6 +147,7 @@ def test_adapter_loads_plugins_and_runs_live_inference(tmp_path: Path) -> None:
             "transformer_risk",
             "transformer_fault_mode",
             "fault_classifier",
+            "microgrid_renewable_forecast",
             "pv_load_forecast",
             "ntl_ranker",
         }

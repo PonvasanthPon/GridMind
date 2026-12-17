@@ -33,6 +33,9 @@ REQUIRED_PATHS = {
     "/api/v1/flisr/incidents/{incident_id}/approve",
     "/api/v1/flisr/incidents/{incident_id}/reject",
     "/api/v1/flisr/incidents/{incident_id}/resolve",
+    "/api/v1/microgrid/status",
+    "/api/v1/microgrid/schedule",
+    "/api/v1/microgrid/mode",
 }
 
 
@@ -49,9 +52,9 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     schema = schema_response.json()
     assert schema["openapi"].startswith("3.1")
     assert set(schema["paths"]) >= REQUIRED_PATHS
-    assert len(schema["paths"]) == 21
+    assert len(schema["paths"]) == 24
     operation_count = sum(len(methods) for methods in schema["paths"].values())
-    assert operation_count == 22
+    assert operation_count == 25
     assert schema["info"]["title"] == (
         "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)"
     )
@@ -73,6 +76,7 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
         "MCPTT Escalations",
         "Scenario Replay",
         "Fault & FLISR (Module 2)",
+        "Microgrid EMS (Module 3)",
     ):
         assert tag in tag_names
 
@@ -84,7 +88,7 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     assert health_response.status_code == 200
     health = health_response.json()
     assert health["status"] == "HEALTHY"
-    assert health["loaded_plugins_count"] == 5
+    assert health["loaded_plugins_count"] == 6
     assert health["connectivity_mode"] == "ONLINE"
     assert health["sqlite_journal_mode"] == "wal"
     assert health["compatibility_profile"]["proprietary_sdk_used"] is False
@@ -100,6 +104,7 @@ def test_onnx_plugin_registry_and_live_inference_endpoints(client: TestClient) -
         "transformer_risk",
         "transformer_fault_mode",
         "fault_classifier",
+        "microgrid_renewable_forecast",
         "pv_load_forecast",
         "ntl_ranker",
     }

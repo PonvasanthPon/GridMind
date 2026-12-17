@@ -16,6 +16,9 @@ import streamlit as st
 from gridmind.dashboard.charts import (
     build_ems_dispatch_figure,
     build_feeder_topology_figure,
+    build_microgrid_dispatch_figure,
+    build_microgrid_forecast_figure,
+    build_microgrid_soc_figure,
     build_ntl_energy_balance_figure,
     build_ntl_suspicious_accounts_figure,
     build_transformer_thermal_figure,
@@ -478,41 +481,254 @@ def _render_flisr_tab(
 
 
 def _render_ems_tab(
+    client: DashboardClient,
     trace: ScenarioTracePayload | None,
     selected_step: int,
     selected_trace: ScenarioStepTrace | None,
 ) -> None:
-    if trace is None or selected_trace is None:
-        st.info("Run a scenario to populate Module 3 forecast, dispatch and SoC traces.")
+    """Upgraded Module 3 renewable microgrid EMS, autonomy and schedule tab."""
+    try:
+        status = client.get_microgrid_status()
+        schedule = client.get_microgrid_schedule()
+    except Exception as exc:
+        st.error(f"Failed to fetch microgrid EMS state: {exc}")
         return
-    st.plotly_chart(
-        build_ems_dispatch_figure(trace.steps, selected_step),
-        width="stretch",
-        key="ems_dispatch_figure",
+
+    st.subheader("Renewable Microgrid EMS & Local Edge Autonomy")
+    st.caption(
+        f"Feeder {status.feeder_id or 'n/a'} | step {status.sim_step} | "
+        f"condition {status.operating_condition} | "
+        f"forecast plugin {status.forecast_plugin_id} | "
+        f"proprietary_sdk_used: {status.proprietary_sdk_used}"
     )
-    cols = st.columns(5)
-    with cols[0]:
-        st.metric("BESS Net kW", f"{selected_trace.ems_bess_net_kw:.1f}")
-    with cols[1]:
-        st.metric("BESS Mean SoC (%)", f"{selected_trace.ems_bess_mean_soc_pct:.1f}")
-    with cols[2]:
+
+    kpi_columns = st.columns(6)
+    with kpi_columns[0]:
         st.metric(
-            "Flex Load Shed (kW)", f"{selected_trace.ems_flexible_load_shed_kw:.1f}"
+            "Solar + Wind Output (kW)",
+            f"{status.pv_dispatched_kw + status.wind_dispatched_kw:.1f}",
+            f"available {status.pv_available_kw + status.wind_available_kw:.1f}",
         )
-    with cols[3]:
-        st.metric("Curtailment (kWh)", f"{selected_trace.ems_curtailment_kwh:.2f}")
-    with cols[4]:
+    with kpi_columns[1]:
         st.metric(
-            "EMS Permitted",
-            "YES" if selected_trace.ems_dispatch_permitted else "NO (FLISR conflict)",
+            "BESS SoC & Cumulative EFC",
+            f"{status.bess_soc_pct:.1f}%",
+            f"{status.bess_efc_cumulative:.4f} EFC",
         )
-    plan = trace.last_dispatch_plan
-    if plan is not None and plan.predicted_load_kw and plan.predicted_pv_kw:
-        st.caption(
-            f"4-hour forecast preview ({plan.horizon_steps} steps): "
-            f"step-0 predicted load {plan.predicted_load_kw[0]:.1f} kW, "
-            f"predicted PV {plan.predicted_pv_kw[0]:.1f} kW, "
-            f"expected peak reduction {plan.expected_peak_reduction_pct:.2f}%"
+    with kpi_columns[2]:
+        st.metric(
+            "Flexible Load Shifted (kW)",
+            f"{status.flexible_load_shifted_kw:.1f}",
+            f"scheduled {status.flexible_load_kw:.1f} kW",
+        )
+    with kpi_columns[3]:
+        st.metric(
+            "ToU Cost Savings ($)",
+            f"{status.cumulative_savings_usd:.2f}",
+            f"net cost ${status.cumulative_cost_usd:.2f}",
+        )
+    with kpi_columns[4]:
+        st.metric(
+            "Renewable Self-Consumption (%)",
+            f"{status.renewable_self_consumption_pct:.1f}",
+            f"curtailment {status.total_curtailment_kwh:.2f} kWh",
+        )
+    with kpi_columns[5]:
+        st.metric(
+            "Edge Mode",
+            "CLOUD_SYNCED" if status.cloud_connected else "LOCAL_EDGE_AUTONOMOUS",
+            f"SoC floor {status.bess_soc_min_effective_pct:.1f}%",
+        )
+
+    st.plotly_chart(
+        build_microgrid_dispatch_figure(schedule, status),
+        width="stretch",
+        key="microgrid_dispatch_figure",
+    )
+    st.plotly_chart(
+        build_microgrid_forecast_figure(schedule),
+        width="stretch",
+        key="microgrid_forecast_figure",
+    )
+    st.subheader("4-Hour ONNX Forecast & Planned Schedule")
+    st.caption(
+        f"solver={schedule.solver_status} | MILP {schedule.milp_solve_ms:.3f} ms | "
+        f"plugin={schedule.forecast_plugin_id} | "
+        f"integration_mode={schedule.integration_mode}"
+    )
+    if schedule.steps:
+        st.dataframe(
+            [
+                {
+                    "step_offset": step.step_offset,
+                    "pv_forecast_kw": round(step.pv_forecast_kw, 2),
+                    "wind_forecast_kw": round(step.wind_forecast_kw, 2),
+                    "load_forecast_kw": round(step.load_forecast_kw, 2),
+                    "bess_power_kw": round(step.bess_power_kw, 2),
+                    "projected_soc_pct": round(step.projected_soc_pct, 2),
+                    "flexible_load_kw": round(step.flexible_load_kw, 2),
+                    "projected_grid_import_kw": round(
+                        step.projected_grid_import_kw, 2
+                    ),
+                    "tou_tariff_usd_per_kwh": round(
+                        step.tou_tariff_usd_per_kwh, 4
+                    ),
+                }
+                for step in schedule.steps
+            ],
+            width="stretch",
+            hide_index=True,
+            key="microgrid_schedule_table",
+        )
+
+    st.subheader("Battery Health & Constraint Audit")
+    constraints = schedule.constraints_verified
+    violations = sum(
+        1
+        for ok in (
+            constraints.soc_bounds_ok,
+            constraints.inverter_limits_ok,
+            constraints.flex_energy_obligation_ok,
+            constraints.no_simultaneous_charge_discharge,
+        )
+        if not ok
+    )
+    battery_cols = st.columns(4)
+    with battery_cols[0]:
+        st.metric("Cumulative EFC", f"{status.bess_efc_cumulative:.4f}")
+    with battery_cols[1]:
+        st.metric(
+            "Effective SoC Floor (%)", f"{status.bess_soc_min_effective_pct:.1f}"
+        )
+    with battery_cols[2]:
+        st.metric("Constraint Violations", f"{violations} constraint violations")
+    with battery_cols[3]:
+        st.metric(
+            "Energy Obligation",
+            "MET" if constraints.flex_energy_obligation_ok else "VIOLATED",
+        )
+    st.caption(
+        f"soc_bounds_ok={constraints.soc_bounds_ok} | "
+        f"inverter_limits_ok={constraints.inverter_limits_ok} | "
+        f"flex_energy_obligation_ok={constraints.flex_energy_obligation_ok} | "
+        f"no_simultaneous_charge_discharge="
+        f"{constraints.no_simultaneous_charge_discharge}"
+    )
+    st.plotly_chart(
+        build_microgrid_soc_figure(schedule, status),
+        width="stretch",
+        key="microgrid_soc_figure",
+    )
+
+    st.subheader("Abnormal Operating Conditions & Ecrio Operational Recommendations")
+    if status.active_conditions:
+        st.caption("Active condition badges: " + " | ".join(status.active_conditions))
+    if status.operating_condition != "NORMAL_GRID_CONNECTED":
+        st.warning(f"Abnormal condition: {status.operating_condition}")
+    else:
+        st.success(f"Operating condition: {status.operating_condition}")
+    for recommendation in status.active_recommendations:
+        st.markdown(f"- {recommendation}")
+    if not status.active_recommendations:
+        st.info("No active microgrid operational advisories.")
+    st.caption(
+        f"Offline SQLite WAL advisories: {status.pending_offline_advisories} pending / "
+        f"{status.synced_offline_advisories} synced | wind_enabled={status.wind_enabled}"
+    )
+
+    st.subheader("Edge Autonomy Control & Operational Recommendations")
+    operator_id = str(
+        st.text_input(
+            "Microgrid Operator ID", value="op-rajesh", key="microgrid_operator_id"
+        )
+    )
+    control_cols = st.columns(3)
+    with control_cols[0]:
+        toggle_label = (
+            "Cut WAN Link (Local Edge Autonomy)"
+            if status.cloud_connected
+            else "Restore WAN Link (Cloud Sync)"
+        )
+        if st.button(toggle_label, key="microgrid_mode_toggle_button"):
+            try:
+                updated = client.set_microgrid_mode(
+                    cloud_connected=not status.cloud_connected,
+                    operator_id=operator_id,
+                    reason="dashboard_operator_toggle",
+                    wind_enabled=status.wind_enabled,
+                )
+                st.success(
+                    f"Edge mode updated: cloud_connected={updated.cloud_connected} "
+                    f"offline_autonomy_active={updated.offline_autonomy_active} "
+                    f"condition={updated.operating_condition}"
+                )
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Microgrid mode update failed: {exc}")
+    with control_cols[1]:
+        wind_label = (
+            "Disable Microgrid Wind Mode"
+            if status.wind_enabled
+            else "Enable Microgrid Wind Mode"
+        )
+        if st.button(wind_label, key="microgrid_wind_toggle_button"):
+            try:
+                updated = client.set_microgrid_mode(
+                    cloud_connected=status.cloud_connected,
+                    operator_id=operator_id,
+                    reason="dashboard_wind_toggle",
+                    wind_enabled=not status.wind_enabled,
+                )
+                st.success(
+                    f"Microgrid wind mode: wind_enabled={updated.wind_enabled}"
+                )
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Microgrid wind mode update failed: {exc}")
+    with control_cols[2]:
+        if st.button("Refresh Microgrid Status", key="microgrid_refresh_button"):
+            st.rerun()
+
+    if trace is not None and selected_trace is not None:
+        st.plotly_chart(
+            build_ems_dispatch_figure(trace.steps, selected_step),
+            width="stretch",
+            key="ems_dispatch_figure",
+        )
+        legacy_cols = st.columns(5)
+        with legacy_cols[0]:
+            st.metric("BESS Net kW", f"{selected_trace.ems_bess_net_kw:.1f}")
+        with legacy_cols[1]:
+            st.metric(
+                "BESS Mean SoC (%)", f"{selected_trace.ems_bess_mean_soc_pct:.1f}"
+            )
+        with legacy_cols[2]:
+            st.metric(
+                "Flex Load Shed (kW)",
+                f"{selected_trace.ems_flexible_load_shed_kw:.1f}",
+            )
+        with legacy_cols[3]:
+            st.metric(
+                "Curtailment (kWh)", f"{selected_trace.ems_curtailment_kwh:.2f}"
+            )
+        with legacy_cols[4]:
+            st.metric(
+                "EMS Permitted",
+                "YES"
+                if selected_trace.ems_dispatch_permitted
+                else "NO (FLISR conflict)",
+            )
+        plan = trace.last_dispatch_plan
+        if plan is not None and plan.predicted_load_kw and plan.predicted_pv_kw:
+            st.caption(
+                f"4-hour forecast preview ({plan.horizon_steps} steps): "
+                f"step-0 predicted load {plan.predicted_load_kw[0]:.1f} kW, "
+                f"predicted PV {plan.predicted_pv_kw[0]:.1f} kW, "
+                f"expected peak reduction {plan.expected_peak_reduction_pct:.2f}%"
+            )
+    elif trace is None or selected_trace is None:
+        st.info(
+            "Run a scenario to populate Module 3 historical dispatch and SoC traces."
         )
 
 
@@ -968,7 +1184,7 @@ def render_app(client: DashboardClient) -> None:
             "Topology & Visibility (M4)",
             "Transformer Health (M1)",
             "Fault & FLISR (M2)",
-            "Renewable EMS (M3)",
+            "Renewable EMS / Microgrid (M3)",
             "Energy Loss & NTL (M5)",
             "Ecrio Field Console (iota-e/dm/dg)",
         ]
@@ -980,7 +1196,7 @@ def render_app(client: DashboardClient) -> None:
     with tab_flisr:
         _render_flisr_tab(client, selected_trace, selected_step, flisr_incidents)
     with tab_ems:
-        _render_ems_tab(trace, selected_step, selected_trace)
+        _render_ems_tab(client, trace, selected_step, selected_trace)
     with tab_ntl:
         _render_ntl_tab(trace)
     with tab_field:

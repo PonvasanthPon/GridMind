@@ -32,6 +32,9 @@ from gridmind.edge_runtime.ecrio_adapter import (
     EcrioMobilePayload,
     EdgeGatewayHeartbeat,
     McpttEscalationTranscript,
+    MicrogridModeRequest,
+    MicrogridScheduleResponse,
+    MicrogridStatusResponse,
     PluginInferenceRequest,
     PluginInferenceResponse,
     PluginRegistryEntry,
@@ -161,6 +164,13 @@ def create_app(
                 "description": (
                     "Operator-approval FLISR incident lifecycle and simulated "
                     "switching authorization."
+                ),
+            },
+            {
+                "name": "Microgrid EMS (Module 3)",
+                "description": (
+                    "Renewable microgrid status, 16-step ONNX/MILP dispatch schedule "
+                    "and local edge autonomy mode control."
                 ),
             },
             {
@@ -427,6 +437,31 @@ def create_app(
         limit: int = Query(default=100, ge=1, le=500),
     ) -> list[McpttEscalationTranscript]:
         return ensure_adapter().list_escalations(alert_id=alert_id, limit=limit)
+
+    @app.get(
+        "/api/v1/microgrid/status",
+        response_model=MicrogridStatusResponse,
+        tags=["Microgrid EMS (Module 3)"],
+    )
+    def get_microgrid_status() -> MicrogridStatusResponse:
+        return ensure_adapter().get_microgrid_status()
+
+    @app.get(
+        "/api/v1/microgrid/schedule",
+        response_model=MicrogridScheduleResponse,
+        tags=["Microgrid EMS (Module 3)"],
+    )
+    def get_microgrid_schedule() -> MicrogridScheduleResponse:
+        return ensure_adapter().get_microgrid_schedule()
+
+    @app.post(
+        "/api/v1/microgrid/mode",
+        response_model=MicrogridStatusResponse,
+        tags=["Microgrid EMS (Module 3)"],
+        responses={400: {"model": ErrorDetailResponse}, 422: {"model": ErrorDetailResponse}},
+    )
+    def set_microgrid_mode(request: MicrogridModeRequest) -> MicrogridStatusResponse:
+        return ensure_adapter().set_microgrid_mode(request)
 
     @app.post(
         "/api/v1/scenarios/run",

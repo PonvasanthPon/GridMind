@@ -21,6 +21,9 @@ from gridmind.edge_runtime.ecrio_adapter import (
     EcrioMobilePayload,
     EdgeGatewayHeartbeat,
     McpttEscalationTranscript,
+    MicrogridModeRequest,
+    MicrogridScheduleResponse,
+    MicrogridStatusResponse,
     PluginRegistryEntry,
     ScenarioExecutionSummary,
     ScenarioRunRequest,
@@ -398,6 +401,61 @@ class DashboardClient:
             f"/api/v1/flisr/incidents/{incident_id}/resolve",
             FlisrIncidentRecord,
             json_body={"operator_id": operator_id, "notes": notes},
+        )
+
+    # --------------------------- microgrid EMS ----------------------------- #
+    def get_microgrid_status(self) -> MicrogridStatusResponse:
+        if self._adapter is not None:
+            return self._adapter.get_microgrid_status()
+        return self._request_model(
+            "GET", "/api/v1/microgrid/status", MicrogridStatusResponse
+        )
+
+    def get_microgrid_schedule(self) -> MicrogridScheduleResponse:
+        if self._adapter is not None:
+            return self._adapter.get_microgrid_schedule()
+        return self._request_model(
+            "GET", "/api/v1/microgrid/schedule", MicrogridScheduleResponse
+        )
+
+    def set_microgrid_mode(
+        self,
+        *,
+        cloud_connected: bool,
+        operator_id: str,
+        reason: str = "",
+        offline_soc_reserve_pct: float | None = None,
+        tariff_override_mode: str | None = None,
+        wind_enabled: bool | None = None,
+    ) -> MicrogridStatusResponse:
+        if self._adapter is not None:
+            request = MicrogridModeRequest.model_validate(
+                {
+                    "cloud_connected": cloud_connected,
+                    "operator_id": operator_id,
+                    "reason": reason,
+                    "offline_soc_reserve_pct": offline_soc_reserve_pct,
+                    "tariff_override_mode": tariff_override_mode,
+                    "wind_enabled": wind_enabled,
+                }
+            )
+            return self._adapter.set_microgrid_mode(request)
+        body: dict[str, object] = {
+            "cloud_connected": cloud_connected,
+            "operator_id": operator_id,
+            "reason": reason,
+        }
+        if offline_soc_reserve_pct is not None:
+            body["offline_soc_reserve_pct"] = offline_soc_reserve_pct
+        if tariff_override_mode is not None:
+            body["tariff_override_mode"] = tariff_override_mode
+        if wind_enabled is not None:
+            body["wind_enabled"] = wind_enabled
+        return self._request_model(
+            "POST",
+            "/api/v1/microgrid/mode",
+            MicrogridStatusResponse,
+            json_body=body,
         )
 
     def close(self) -> None:

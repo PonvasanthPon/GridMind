@@ -388,7 +388,15 @@ class PvLoadForecaster:
         manifest_path = Path(config.forecaster.manifest_path)
         if not manifest_path.is_absolute():
             manifest_path = root.resolve() / manifest_path
-        manifest = plugin_host.load_plugin(manifest_path)
+        existing = next(
+            (
+                item
+                for item in plugin_host.list_plugins()
+                if item.plugin_id == config.forecaster.plugin_name
+            ),
+            None,
+        )
+        manifest = existing if existing is not None else plugin_host.load_plugin(manifest_path)
         if manifest.plugin_id != config.forecaster.plugin_name:
             raise ValueError(
                 f"manifest plugin_id '{manifest.plugin_id}' does not match "

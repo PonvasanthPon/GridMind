@@ -1,8 +1,8 @@
 # GRIDMIND Part D Stage 1 - Baseline vs GRIDMIND Empirical Benchmark
 
 ## Provenance
-- Generated at (UTC): `2026-12-17T09:44:27.472284+00:00`
-- Git commit: `a8164c4`
+- Generated at (UTC): `2026-12-17T11:00:11.304747+00:00`
+- Git commit: `44b1476`
 - Python: `3.12.16`
 - Seed: `20260401`
 - proprietary_sdk_used: `False`
@@ -15,18 +15,18 @@
 | Module 4 - Grid Visibility (ieee123) | Voltage RMSE (p.u., sparse 30% sensing) | 0.02350 | 0.00930 | 60.4% lower RMSE |
 | Module 4 - Bad-Data Detection | +0.10 p.u. sensor bias detection | NOT DETECTED (no estimator) | FLAGGED & REJECTED BY LNR (2/2) | 0/2 baseline vs 2/2 GRIDMIND |
 | Module 1 - Transformer Intelligence | Scenario A thermal early-warning lead | 0 min (static 56 alarm) | 60 min lead | warning at step 52 |
-| Module 1+3 - Scenario A Coupling | Peak substation import / transformer loading | 5225.7 kW / 6065.8 kVA | 5124.3 kW / 5966.4 kVA | 1.94% import reduction |
+| Module 1+3 - Scenario A Coupling | Peak substation import / transformer loading | 5225.7 kW / 6065.8 kVA | 5139.1 kW / 5980.8 kVA | 1.66% import reduction |
 | Module 2 - Self-Healing FLISR | Restored load across 2 fault events | 0.0 kW restored (manual) | 1745.0 kW (51.3%) | +1745.0 kW restored; radiality/PF 100%/100% |
-| Module 3 - Renewable EMS | Scenario C peak import / transformer loading | 2357.0 kW / 2397.6 kVA | 2242.5 kW / 2291.2 kVA | 4.86% import reduction |
+| Module 3 - Renewable EMS | Scenario C peak import / transformer loading | 2357.0 kW / 2397.6 kVA | 2243.8 kW / 2292.5 kVA | 4.80% import reduction |
 | Module 5 - Energy Loss & NTL | Suspected theft accounts identified / drift separation | 0 identified | 3 identified (s48, s49b, s47) | s50c drift separated=True; clean control false flags=0 |
-| Edge Resilience - Offline Store-and-Forward | Alerts during WAN outage | 35 dropped, 0 recovered | 35 buffered, 35 synced | 0 drops, 0 duplicates |
+| Edge Resilience - Offline Store-and-Forward | Alerts during WAN outage | 34 dropped, 0 recovered | 34 buffered, 34 synced | 0 drops, 0 duplicates |
 
 ## Module 4 - State Estimation
 
 | Feeder | Nodes | Obs % | Baseline RMSE | GRIDMIND RMSE | RMSE improvement | Bias detected baseline/GRIDMIND | Post-rejection RMSE | Median solve ms |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
-| ieee13 | 41 | 31.25 | 0.02347 | 0.00832 | 64.53% | False/True | 0.00831 | 0.577 |
-| ieee123 | 278 | 30.30 | 0.02350 | 0.00930 | 60.42% | False/True | 0.00933 | 1.593 |
+| ieee13 | 41 | 31.25 | 0.02347 | 0.00832 | 64.53% | False/True | 0.00831 | 1.433 |
+| ieee123 | 278 | 30.30 | 0.02350 | 0.00930 | 60.42% | False/True | 0.00933 | 3.657 |
 
 ## Scenario A - Thermal Overload & M1 -> M3 Coupling (IEEE 13)
 
@@ -36,12 +36,12 @@
 - Peak substation hot-spot: `158.34 C`
 - Zero-headroom M1 steps: `23`
 - Baseline peak import: `5225.73 kW`
-- GRIDMIND peak import: `5124.29 kW` (`1.94%` reduction)
+- GRIDMIND peak import: `5139.09 kW` (`1.66%` reduction)
 - Baseline peak transformer: `6065.77 kVA`
-- GRIDMIND peak transformer: `5966.36 kVA`
-- GRIDMIND flexible load shed: `5334.47 kWh`
-- GRIDMIND BESS discharge: `544.24 kWh`
-- Transformer ONNX latency p50/p95: `0.0212/0.0568 ms`
+- GRIDMIND peak transformer: `5980.77 kVA`
+- GRIDMIND flexible load shed: `4252.53 kWh`
+- GRIDMIND BESS discharge: `588.62 kWh`
+- Transformer ONNX latency p50/p95: `0.0579/0.1335 ms`
 
 ## Scenario B - Fault Intelligence & FLISR (IEEE 123)
 
@@ -54,34 +54,40 @@
 - Radiality / OpenDSS PF pass rate: `100.0% / 100.0%`
 - False positives healthy steps / Scenario A+C: `0 / 0`
 - All plans require operator approval: `True`
-- Median planning latency: `14.610 ms`
+- Median planning latency: `16.022 ms`
 
 ## Scenario C - Renewable EMS & NTL Detection (IEEE 123)
 
 ### Module 3 - EMS
-- Peak import baseline/GRIDMIND: `2357.01 / 2242.48 kW` (`4.86%`)
-- Peak transformer baseline/GRIDMIND: `2397.55 / 2291.20 kVA` (`4.44%`)
+- Peak import baseline/GRIDMIND: `2357.01 / 2243.82 kW` (`4.80%`)
+- Peak transformer baseline/GRIDMIND: `2397.55 / 2292.49 kVA` (`4.38%`)
 - Midday max voltage baseline/GRIDMIND: `1.0445 / 1.0435 p.u.`
 - GRIDMIND PV curtailment: `0.000 kWh`
 - SoC / inverter violations: `0 / 0`
-- Median MILP solve time: `32.82 ms`
-- Forecaster ONNX p50/p95: `0.0947/0.1220 ms`
+- Median MILP solve time: `2.55 ms`
+- Forecaster ONNX p50/p95: `0.1083/0.1570 ms`
+- 6th plugin microgrid_renewable_forecast ONNX p50/p95: `0.0194/0.0444 ms` (inferences: 96)
+- Flexible-load energy shifted: `458.65 kWh` (obligation met: True)
+- Cumulative BESS EFC: `1.9062`
+- ToU cumulative cost/savings: `$8769.48 / $117.71`
+- Renewable self-consumption: `100.00%`
+- Final microgrid operating condition: `NORMAL_GRID_CONNECTED`
 
 ### Module 5 - NTL Energy Balance
-- Energy supplied: `53484.94 kWh`
+- Energy supplied: `53485.48 kWh`
 - Energy metered: `49928.77 kWh`
-- OpenDSS technical losses: `723.55 kWh`
-- Unexplained NTL residual: `2832.62 kWh` (`5.296%`)
+- OpenDSS technical losses: `723.98 kWh`
+- Unexplained NTL residual: `2832.73 kWh` (`5.296%`)
 - Theft accounts baseline/GRIDMIND: `0 / 3` (s48, s49b, s47)
 - 2% drift account separated as METER_DRIFT: `True`
 - Clean 96-step control false theft flags: `0`
 - All records auto_disconnect=False: `True`
-- NTL ranker ONNX p50: `0.1507 ms`
+- NTL ranker ONNX p50: `0.1621 ms`
 
 ## Edge Offline Resilience (Scenario A WAN Outage)
 
 - Outage steps: `40` to `79` (`40` steps)
-- Baseline cloud-only alerts dropped/recovered: `35 / 0`
-- GRIDMIND alerts buffered/synced/dropped/duplicates: `35 / 35 / 0 / 0`
-- Pipeline median latency IEEE 13 / IEEE 123: `22.08 / 50.44 ms`
-- ONNX plugins loaded / total errors: `5 / 0`
+- Baseline cloud-only alerts dropped/recovered: `34 / 0`
+- GRIDMIND alerts buffered/synced/dropped/duplicates: `34 / 34 / 0 / 0`
+- Pipeline median latency IEEE 13 / IEEE 123: `13.95 / 16.98 ms`
+- ONNX plugins loaded / total errors: `6 / 0`

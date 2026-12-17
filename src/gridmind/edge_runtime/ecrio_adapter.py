@@ -52,6 +52,8 @@ from gridmind.edge_runtime.pipeline import EdgeStepOutput, GridMindEdgePipeline
 from gridmind.modules.energy_loss import NtlCoordinator, load_energy_loss_config
 from gridmind.modules.fault_flisr import FlisrCoordinator, load_flisr_config
 from gridmind.modules.renewable_ems import (
+    MicrogridScheduleSnapshot,
+    MicrogridStatusSnapshot,
     RenewableEmsCoordinator,
     load_renewable_ems_config,
 )
@@ -73,6 +75,8 @@ from gridmind.schemas import (
     FlisrIncidentStatus,
     GlassOverlayStep,
     GridMindModel,
+    MicrogridAdvisory,
+    MicrogridAdvisorySyncStatus,
     MobileAlertCard,
     NtlAuditEvent,
     ProtectionSafetyReport,
@@ -326,6 +330,99 @@ class ConnectivityStatusResponse(GridMindModel):
     audit_trail: tuple[ConnectivityAuditEntry, ...]
 
 
+class MicrogridScheduleStepResponse(GridMindModel):
+    """One forward-horizon step of the microgrid dispatch schedule."""
+
+    step_offset: int = Field(ge=0)
+    pv_forecast_kw: float = Field(ge=0.0)
+    wind_forecast_kw: float = Field(ge=0.0)
+    load_forecast_kw: float = Field(ge=0.0)
+    bess_power_kw: float
+    projected_soc_pct: float = Field(ge=0.0, le=100.0)
+    flexible_load_kw: float = Field(ge=0.0)
+    projected_grid_import_kw: float = Field(ge=0.0)
+    tou_tariff_usd_per_kwh: float = Field(ge=0.0)
+
+
+class MicrogridConstraintsVerified(GridMindModel):
+    """Constraint verification flags for the forward microgrid schedule."""
+
+    soc_bounds_ok: bool
+    inverter_limits_ok: bool
+    flex_energy_obligation_ok: bool
+    no_simultaneous_charge_discharge: bool
+
+
+class MicrogridScheduleResponse(GridMindModel):
+    """Typed 16-step forward microgrid dispatch schedule."""
+
+    steps: tuple[MicrogridScheduleStepResponse, ...]
+    horizon_steps: int = Field(ge=1)
+    solver_status: str
+    milp_solve_ms: float = Field(ge=0.0)
+    constraints_verified: MicrogridConstraintsVerified
+    forecast_plugin_id: Literal["microgrid_renewable_forecast"] = (
+        "microgrid_renewable_forecast"
+    )
+    integration_mode: Literal["GENERIC_OPEN_API_EMULATION"] = (
+        "GENERIC_OPEN_API_EMULATION"
+    )
+    proprietary_sdk_used: Literal[False] = False
+
+
+class MicrogridStatusResponse(GridMindModel):
+    """Live microgrid EMS operating status and operator recommendations."""
+
+    feeder_id: str
+    timestamp_utc: UtcDatetime
+    sim_step: int = Field(default=0, ge=0)
+    cloud_connected: bool
+    offline_autonomy_active: bool
+    operating_condition: str
+    pv_available_kw: float = Field(ge=0.0)
+    pv_dispatched_kw: float = Field(ge=0.0)
+    wind_available_kw: float = Field(ge=0.0)
+    wind_dispatched_kw: float = Field(ge=0.0)
+    total_load_kw: float = Field(ge=0.0)
+    flexible_load_kw: float = Field(ge=0.0)
+    flexible_load_shifted_kw: float
+    bess_soc_pct: float = Field(ge=0.0, le=100.0)
+    bess_power_kw: float
+    bess_efc_cumulative: float = Field(ge=0.0)
+    bess_soc_min_effective_pct: float = Field(ge=0.0, le=100.0)
+    grid_import_kw: float = Field(ge=0.0)
+    tou_tariff_usd_per_kwh: float = Field(ge=0.0)
+    cumulative_cost_usd: float
+    cumulative_savings_usd: float
+    renewable_self_consumption_pct: float = Field(ge=0.0, le=100.0)
+    total_curtailment_kwh: float = Field(ge=0.0)
+    milp_solve_ms: float = Field(ge=0.0)
+    active_recommendations: tuple[str, ...]
+    integration_mode: Literal["GENERIC_OPEN_API_EMULATION"] = (
+        "GENERIC_OPEN_API_EMULATION"
+    )
+    proprietary_sdk_used: Literal[False] = False
+    active_conditions: tuple[str, ...] = ()
+    wind_enabled: bool = False
+    tariff_override_mode: str = "STANDARD_TOU"
+    energy_obligation_met: bool = True
+    forecast_plugin_id: str = "microgrid_renewable_forecast"
+    microgrid_forecast_latency_ms: float = Field(default=0.0, ge=0.0)
+    pending_offline_advisories: int = Field(default=0, ge=0)
+    synced_offline_advisories: int = Field(default=0, ge=0)
+
+
+class MicrogridModeRequest(GridMindModel):
+    """Operator control of microgrid cloud connectivity / reserve / tariff mode."""
+
+    cloud_connected: bool
+    offline_soc_reserve_pct: float | None = Field(default=None, ge=15.0, le=50.0)
+    tariff_override_mode: Literal["STANDARD_TOU", "PEAK_EVENT"] | None = None
+    operator_id: str = Field(min_length=1)
+    reason: str = ""
+    wind_enabled: bool | None = None
+
+
 class ScenarioRunRequest(GridMindModel):
     """Replay one canonical scenario through the live edge pipeline."""
 
@@ -351,6 +448,11 @@ class ScenarioExecutionSummary(GridMindModel):
     duplicate_deliveries: int = Field(ge=0)
     final_connectivity_mode: ConnectivityMode
     mean_step_latency_ms: float = Field(ge=0.0)
+    microgrid_advisories_buffered: int = Field(default=0, ge=0)
+    microgrid_advisories_synced: int = Field(default=0, ge=0)
+    microgrid_advisories_dropped: int = Field(default=0, ge=0)
+    microgrid_advisories_duplicates: int = Field(default=0, ge=0)
+    microgrid_advisories_pending: int = Field(default=0, ge=0)
 
 
 class TopologyEdgeView(GridMindModel):
@@ -535,6 +637,19 @@ class EcrioAdapterService:
         self._scenario_lock = threading.Lock()
         self._latest_trace: ScenarioTracePayload | None = None
         self._latest_fleet: TransformerFleetSummary | None = None
+        self._ems_config = load_renewable_ems_config(
+            self._project_root / "configs" / "renewable_ems.yaml"
+        )
+        self._microgrid_cloud_connected = (
+            self._resilience.mode is not ConnectivityMode.OFFLINE
+        )
+        self._microgrid_offline_soc_reserve_pct: float | None = None
+        self._microgrid_tariff_override_mode: Literal[
+            "STANDARD_TOU", "PEAK_EVENT"
+        ] = "STANDARD_TOU"
+        self._microgrid_wind_enabled = bool(self._ems_config.wind.default_enabled)
+        self._last_microgrid_status: MicrogridStatusSnapshot | None = None
+        self._last_microgrid_schedule: MicrogridScheduleSnapshot | None = None
         self._closed = False
 
     @classmethod
@@ -1251,7 +1366,26 @@ class EcrioAdapterService:
         runner = ScenarioRunner(
             scenario_config, project_root=self._project_root, publisher=publisher
         )
+        wind_injected = False
+        if self._microgrid_wind_enabled:
+            feeder_buses = {bus.lower() for bus in runner.engine.bus_names}
+            if self._ems_config.wind.bus.lower() in feeder_buses:
+                runner.enable_microgrid_wind(
+                    bus=self._ems_config.wind.bus,
+                    kv=self._ems_config.wind.kv,
+                    rated_kw=self._ems_config.wind.rated_kw,
+                    name=self._ems_config.wind.name,
+                )
+                wind_injected = True
         pipeline = self._build_pipeline(runner)
+        pipeline.ems_coordinator.set_connectivity(
+            cloud_connected=self._microgrid_cloud_connected,
+            offline_soc_reserve_pct=self._microgrid_offline_soc_reserve_pct,
+        )
+        pipeline.ems_coordinator.set_wind_enabled(wind_injected)
+        pipeline.ems_coordinator.set_tariff_override_mode(
+            self._microgrid_tariff_override_mode
+        )
         outputs: list[EdgeStepOutput] = []
         traces: list[ScenarioStepTrace] = []
         offline_alerts_buffered = 0
@@ -1259,9 +1393,12 @@ class EcrioAdapterService:
         reconnect_report: SyncDrainReport | None = None
         active_incidents: dict[tuple[str, str], tuple[int, str]] = {}
         last_step = scenario_config.num_steps - 1
+        microgrid_buffered = 0
+        microgrid_duplicates = 0
 
         def on_frame(frame: TelemetryFrame) -> None:
             nonlocal offline_alerts_buffered, escalations_generated, reconnect_report
+            nonlocal microgrid_buffered, microgrid_duplicates
             if request.disconnect_step is not None and frame.sim_step == request.disconnect_step:
                 if isinstance(self._cloud_sink, SimulatedCloudSink):
                     self._cloud_sink.is_reachable = False
@@ -1282,6 +1419,8 @@ class EcrioAdapterService:
                 ),
             )
             outputs.append(output)
+            microgrid_buffered += output.microgrid_advisories_queued
+            microgrid_duplicates += output.microgrid_advisories_duplicate
             traces.append(self._build_step_trace(output))
             plan = output.flisr_plan
             if plan.fault_detected:
@@ -1321,6 +1460,22 @@ class EcrioAdapterService:
         total_alerts = sum(len(output.decision.alerts) for output in outputs)
         max_risk = max(output.decision.composite_risk_score for output in outputs)
         latencies = [output.pipeline_latency_ms for output in outputs]
+        microgrid_synced = (
+            reconnect_report.microgrid_advisories_synced
+            if reconnect_report is not None
+            else 0
+        )
+        microgrid_pending = self._store.pending_microgrid_advisory_count()
+        microgrid_dropped = (
+            max(0, microgrid_buffered - microgrid_synced)
+            if reconnect_report is not None
+            else 0
+        )
+        report_duplicates = (
+            reconnect_report.microgrid_advisories_duplicates
+            if reconnect_report is not None
+            else 0
+        )
         summary = ScenarioExecutionSummary(
             scenario_id=request.scenario_id,
             feeder_id=outputs[0].frame.feeder_id,
@@ -1335,7 +1490,20 @@ class EcrioAdapterService:
             duplicate_deliveries=self._duplicate_delivery_count(),
             final_connectivity_mode=self._resilience.mode,
             mean_step_latency_ms=float(statistics.mean(latencies)),
+            microgrid_advisories_buffered=microgrid_buffered,
+            microgrid_advisories_synced=microgrid_synced,
+            microgrid_advisories_dropped=microgrid_dropped,
+            microgrid_advisories_duplicates=max(
+                microgrid_duplicates, report_duplicates
+            ),
+            microgrid_advisories_pending=microgrid_pending,
         )
+        self._microgrid_cloud_connected = (
+            pipeline.ems_coordinator.cloud_connected
+            and self._resilience.mode is not ConnectivityMode.OFFLINE
+        )
+        self._last_microgrid_status = pipeline.ems_coordinator.status_snapshot()
+        self._last_microgrid_schedule = pipeline.ems_coordinator.last_schedule
         topology_edges = tuple(
             TopologyEdgeView(
                 name=edge.element_name,
@@ -1371,6 +1539,253 @@ class EcrioAdapterService:
     def get_transformer_fleet(self) -> TransformerFleetSummary | None:
         """Return the most recent ranked transformer fleet health snapshot, if any."""
         return self._latest_fleet
+
+    # --------------------------- microgrid EMS API ------------------------- #
+    def _microgrid_effective_soc_min_pct(self) -> float:
+        return self._ems_config.bess.effective_soc_min_pct(
+            cloud_connected=self._microgrid_cloud_connected,
+            offline_reserve_pct=self._microgrid_offline_soc_reserve_pct,
+        )
+
+    def get_microgrid_status(self) -> MicrogridStatusResponse:
+        """Return the live Module 3 microgrid EMS status snapshot."""
+        stats = self._store.get_store_stats()
+        snapshot = self._last_microgrid_status
+        effective_soc_min = self._microgrid_effective_soc_min_pct()
+        cloud = self._microgrid_cloud_connected
+        if snapshot is not None:
+            condition = snapshot.operating_condition
+            active_conditions = snapshot.active_conditions
+            recommendations = snapshot.active_recommendations
+            if not cloud:
+                condition = "AUTONOMOUS_OFFLINE_MODE"
+                if "AUTONOMOUS_OFFLINE_MODE" not in active_conditions:
+                    active_conditions = (*active_conditions, "AUTONOMOUS_OFFLINE_MODE")
+                offline_rec = (
+                    "Continue local ONNX forecasting and HiGHS MILP dispatch with "
+                    "zero cloud calls; enforce the offline SoC reserve and queue "
+                    "Ecrio advisories in the SQLite WAL outbox until WAN connectivity "
+                    "returns."
+                )
+                if offline_rec not in recommendations:
+                    recommendations = (offline_rec, *recommendations)
+            elif condition == "AUTONOMOUS_OFFLINE_MODE":
+                condition = "NORMAL_GRID_CONNECTED"
+                active_conditions = ("NORMAL_GRID_CONNECTED",)
+                recommendations = (
+                    "No abnormal microgrid condition; maintain ToU-aware battery "
+                    "dispatch, flexible-load shifting and renewable self-consumption.",
+                )
+            return MicrogridStatusResponse(
+                feeder_id=snapshot.feeder_id,
+                timestamp_utc=snapshot.timestamp_utc or utc_now(),
+                sim_step=snapshot.sim_step,
+                cloud_connected=cloud,
+                offline_autonomy_active=not cloud,
+                operating_condition=condition,
+                pv_available_kw=max(0.0, snapshot.pv_available_kw),
+                pv_dispatched_kw=max(0.0, snapshot.pv_dispatched_kw),
+                wind_available_kw=max(0.0, snapshot.wind_available_kw),
+                wind_dispatched_kw=max(0.0, snapshot.wind_dispatched_kw),
+                total_load_kw=max(0.0, snapshot.total_load_kw),
+                flexible_load_kw=max(0.0, snapshot.flexible_load_kw),
+                flexible_load_shifted_kw=snapshot.flexible_load_shifted_kw,
+                bess_soc_pct=min(100.0, max(0.0, snapshot.bess_soc_pct)),
+                bess_power_kw=snapshot.bess_power_kw,
+                bess_efc_cumulative=max(0.0, snapshot.bess_efc_cumulative),
+                bess_soc_min_effective_pct=effective_soc_min,
+                grid_import_kw=max(0.0, snapshot.grid_import_kw),
+                tou_tariff_usd_per_kwh=max(
+                    0.0, snapshot.tou_tariff_usd_per_kwh
+                ),
+                cumulative_cost_usd=snapshot.cumulative_cost_usd,
+                cumulative_savings_usd=snapshot.cumulative_savings_usd,
+                renewable_self_consumption_pct=min(
+                    100.0,
+                    max(0.0, snapshot.renewable_self_consumption_pct),
+                ),
+                total_curtailment_kwh=max(0.0, snapshot.total_curtailment_kwh),
+                milp_solve_ms=max(0.0, snapshot.milp_solve_ms),
+                active_recommendations=recommendations,
+                active_conditions=active_conditions,
+                wind_enabled=self._microgrid_wind_enabled,
+                tariff_override_mode=self._microgrid_tariff_override_mode,
+                energy_obligation_met=snapshot.energy_obligation_met,
+                forecast_plugin_id=snapshot.forecast_plugin_id,
+                microgrid_forecast_latency_ms=snapshot.microgrid_forecast_latency_ms,
+                pending_offline_advisories=stats.microgrid_advisories_pending,
+                synced_offline_advisories=stats.microgrid_advisories_synced,
+            )
+        condition = (
+            "NORMAL_GRID_CONNECTED" if cloud else "AUTONOMOUS_OFFLINE_MODE"
+        )
+        rec = (
+            "No abnormal microgrid condition; maintain ToU-aware dispatch."
+            if cloud
+            else "Offline autonomy active: local ONNX + MILP dispatch with "
+            "offline SoC reserve."
+        )
+        return MicrogridStatusResponse(
+            feeder_id="",
+            timestamp_utc=utc_now(),
+            sim_step=0,
+            cloud_connected=cloud,
+            offline_autonomy_active=not cloud,
+            operating_condition=condition,
+            pv_available_kw=0.0,
+            pv_dispatched_kw=0.0,
+            wind_available_kw=0.0,
+            wind_dispatched_kw=0.0,
+            total_load_kw=0.0,
+            flexible_load_kw=0.0,
+            flexible_load_shifted_kw=0.0,
+            bess_soc_pct=self._ems_config.bess.default_initial_soc_pct,
+            bess_power_kw=0.0,
+            bess_efc_cumulative=0.0,
+            bess_soc_min_effective_pct=effective_soc_min,
+            grid_import_kw=0.0,
+            tou_tariff_usd_per_kwh=0.0,
+            cumulative_cost_usd=0.0,
+            cumulative_savings_usd=0.0,
+            renewable_self_consumption_pct=0.0,
+            total_curtailment_kwh=0.0,
+            milp_solve_ms=0.0,
+            active_recommendations=(rec,),
+            active_conditions=(condition,),
+            wind_enabled=self._microgrid_wind_enabled,
+            tariff_override_mode=self._microgrid_tariff_override_mode,
+            energy_obligation_met=True,
+            pending_offline_advisories=stats.microgrid_advisories_pending,
+            synced_offline_advisories=stats.microgrid_advisories_synced,
+        )
+
+    def get_microgrid_schedule(self) -> MicrogridScheduleResponse:
+        """Return the last 16-step forward schedule or a deterministic zero horizon."""
+        horizon = self._ems_config.horizon_steps
+        snapshot = self._last_microgrid_schedule
+        if snapshot is None:
+            steps = tuple(
+                MicrogridScheduleStepResponse(
+                    step_offset=offset,
+                    pv_forecast_kw=0.0,
+                    wind_forecast_kw=0.0,
+                    load_forecast_kw=0.0,
+                    bess_power_kw=0.0,
+                    projected_soc_pct=self._ems_config.bess.default_initial_soc_pct,
+                    flexible_load_kw=0.0,
+                    projected_grid_import_kw=0.0,
+                    tou_tariff_usd_per_kwh=0.0,
+                )
+                for offset in range(horizon)
+            )
+            return MicrogridScheduleResponse(
+                steps=steps,
+                horizon_steps=horizon,
+                solver_status="NO_SOLUTION",
+                milp_solve_ms=0.0,
+                constraints_verified=MicrogridConstraintsVerified(
+                    soc_bounds_ok=True,
+                    inverter_limits_ok=True,
+                    flex_energy_obligation_ok=True,
+                    no_simultaneous_charge_discharge=True,
+                ),
+            )
+        steps = tuple(
+            MicrogridScheduleStepResponse(
+                step_offset=step.step_offset,
+                pv_forecast_kw=max(0.0, step.pv_forecast_kw),
+                wind_forecast_kw=max(0.0, step.wind_forecast_kw),
+                load_forecast_kw=max(0.0, step.load_forecast_kw),
+                bess_power_kw=step.bess_power_kw,
+                projected_soc_pct=min(100.0, max(0.0, step.projected_soc_pct)),
+                flexible_load_kw=max(0.0, step.flexible_load_kw),
+                projected_grid_import_kw=max(0.0, step.projected_grid_import_kw),
+                tou_tariff_usd_per_kwh=max(0.0, step.tou_tariff_usd_per_kwh),
+            )
+            for step in snapshot.steps
+        )
+        return MicrogridScheduleResponse(
+            steps=steps,
+            horizon_steps=len(steps),
+            solver_status=snapshot.solver_status,
+            milp_solve_ms=snapshot.milp_solve_ms,
+            constraints_verified=MicrogridConstraintsVerified(
+                soc_bounds_ok=snapshot.soc_bounds_ok,
+                inverter_limits_ok=snapshot.inverter_limits_ok,
+                flex_energy_obligation_ok=snapshot.flex_energy_obligation_ok,
+                no_simultaneous_charge_discharge=(
+                    snapshot.no_simultaneous_charge_discharge
+                ),
+            ),
+            forecast_plugin_id="microgrid_renewable_forecast",
+        )
+
+    def set_microgrid_mode(
+        self, request: MicrogridModeRequest
+    ) -> MicrogridStatusResponse:
+        """Update local cloud-autonomy, SoC reserve, tariff and wind mode."""
+        if request.offline_soc_reserve_pct is not None:
+            self._microgrid_offline_soc_reserve_pct = float(
+                request.offline_soc_reserve_pct
+            )
+        if request.tariff_override_mode is not None:
+            self._microgrid_tariff_override_mode = request.tariff_override_mode
+        if request.wind_enabled is not None:
+            self._microgrid_wind_enabled = bool(request.wind_enabled)
+        self._microgrid_cloud_connected = bool(request.cloud_connected)
+        if request.cloud_connected and self._resilience.mode is ConnectivityMode.OFFLINE:
+            self.set_connectivity(
+                ConnectivityMode.ONLINE,
+                f"microgrid_mode:{request.operator_id}:{request.reason}",
+            )
+        elif not request.cloud_connected and self._resilience.mode is not ConnectivityMode.OFFLINE:
+            self.set_connectivity(
+                ConnectivityMode.OFFLINE,
+                f"microgrid_mode:{request.operator_id}:{request.reason}",
+            )
+        now = utc_now()
+        advisory_id = str(
+            uuid.uuid5(
+                GRIDMIND_NAMESPACE_UUID,
+                "microgrid_mode|"
+                f"{request.operator_id}|{request.cloud_connected}|"
+                f"{request.tariff_override_mode}|{request.offline_soc_reserve_pct}|"
+                f"{request.wind_enabled}|{request.reason}|{now.isoformat()}",
+            )
+        )
+        message = (
+            f"OPERATOR {request.operator_id} set cloud_connected="
+            f"{request.cloud_connected} offline_soc_reserve_pct="
+            f"{self._microgrid_offline_soc_reserve_pct} tariff_override_mode="
+            f"{self._microgrid_tariff_override_mode} wind_enabled="
+            f"{self._microgrid_wind_enabled}: {request.reason}"
+        )
+        advisory = MicrogridAdvisory(
+            advisory_id=advisory_id,
+            idempotency_key=f"mgmode:{advisory_id}",
+            feeder_id=self._last_microgrid_status.feeder_id
+            if self._last_microgrid_status is not None
+            else (self._config.site_name),
+            sim_step=self._last_microgrid_status.sim_step
+            if self._last_microgrid_status is not None
+            else 0,
+            timestamp_utc=now,
+            interface_tag="iota-dm",
+            condition="MICROGRID_MODE_CHANGE",
+            message=message,
+            recommendation=(
+                "Local edge microgrid mode updated; monitor offline advisory "
+                "outbox and preserve safety reserve."
+            ),
+            sync_status=(
+                MicrogridAdvisorySyncStatus.SYNCED
+                if self._microgrid_cloud_connected
+                else MicrogridAdvisorySyncStatus.PENDING
+            ),
+            synced_at_utc=now if self._microgrid_cloud_connected else None,
+        )
+        self._store.save_microgrid_advisory(advisory)
+        return self.get_microgrid_status()
 
     # ----------------------- FLISR incident lifecycle ----------------------- #
     def list_flisr_incidents(

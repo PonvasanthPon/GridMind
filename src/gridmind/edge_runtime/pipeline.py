@@ -18,12 +18,15 @@ operational dashboard.
 """
 
 import time
+import uuid
 from collections import deque
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 
 from gridmind.edge_runtime.decision_engine import (
+    GRIDMIND_NAMESPACE_UUID,
     DecisionEngineConfig,
     DecisionFusionEngine,
     FusedDecisionSnapshot,
@@ -32,6 +35,7 @@ from gridmind.edge_runtime.decision_engine import (
 )
 from gridmind.edge_runtime.offline_store import (
     CloudSyncSink,
+    ConnectivityMode,
     OfflineEdgeStore,
     OfflineResilienceManager,
     SimulatedCloudSink,
@@ -45,6 +49,7 @@ from gridmind.modules.energy_loss import (
 )
 from gridmind.modules.fault_flisr import FlisrConfig, FlisrCoordinator, load_flisr_config
 from gridmind.modules.renewable_ems import (
+    MicrogridStatusSnapshot,
     RenewableEmsConfig,
     RenewableEmsCoordinator,
     load_renewable_ems_config,
@@ -66,6 +71,8 @@ from gridmind.schemas import (
     FlisrIncidentStatus,
     FlisrPlanEvent,
     GridMindModel,
+    MicrogridAdvisory,
+    MicrogridAdvisorySyncStatus,
     NtlAuditEvent,
     StateEstimateResult,
     TelemetryFrame,
@@ -87,6 +94,8 @@ class EdgeStepOutput(GridMindModel):
     decision: FusedDecisionSnapshot
     persistence: StepPersistenceResult
     pipeline_latency_ms: float = Field(ge=0.0)
+    microgrid_advisories_queued: int = Field(default=0, ge=0)
+    microgrid_advisories_duplicate: int = Field(default=0, ge=0)
 
 
 class GridMindEdgePipeline:
@@ -278,6 +287,83 @@ class GridMindEdgePipeline:
     def resilience(self) -> OfflineResilienceManager:
         return self._resilience
 
+    @staticmethod
+    def _microgrid_advisory_id(
+        feeder_id: str, sim_step: int, tag: str
+    ) -> str:
+        key = f"microgrid_advisory|{feeder_id}|{sim_step}|{tag}"
+        return str(uuid.uuid5(GRIDMIND_NAMESPACE_UUID, key))
+
+    def _queue_microgrid_advisories(
+        self,
+        frame: TelemetryFrame,
+        snapshot: MicrogridStatusSnapshot,
+    ) -> tuple[int, int]:
+        """Buffer Ecrio-tagged microgrid advisories while the WAN link is down."""
+        queued = 0
+        duplicates = 0
+        rec = (
+            snapshot.active_recommendations[0]
+            if snapshot.active_recommendations
+            else "Continue local ONNX + HiGHS MILP dispatch with offline SoC reserve."
+        )
+        specs: tuple[tuple[Literal["iota-e", "iota-dm", "iota-dg"], str, str, str], ...] = (
+            (
+                "iota-e",
+                "OFFLINE_FORECAST_DISPATCH_TELEMETRY",
+                (
+                    f"Local edge dispatch buffered: pv={snapshot.pv_dispatched_kw:.1f} kW, "
+                    f"wind={snapshot.wind_dispatched_kw:.1f} kW, "
+                    f"load={snapshot.total_load_kw:.1f} kW, "
+                    f"bess={snapshot.bess_power_kw:.1f} kW, "
+                    f"grid_import={snapshot.grid_import_kw:.1f} kW, "
+                    f"milp={snapshot.milp_solve_ms:.2f} ms"
+                ),
+                "Deliver buffered iota-e ONNX/MILP telemetry when WAN reconnects.",
+            ),
+            (
+                "iota-dm",
+                snapshot.operating_condition,
+                (
+                    f"Microgrid {snapshot.operating_condition}: SoC "
+                    f"{snapshot.bess_soc_pct:.1f}%, effective floor "
+                    f"{snapshot.bess_soc_min_effective_pct:.1f}%, EFC "
+                    f"{snapshot.bess_efc_cumulative:.4f}"
+                ),
+                rec,
+            ),
+            (
+                "iota-dg",
+                "AUTONOMOUS_OFFLINE_MODE",
+                (
+                    "LOCAL EDGE AUTONOMY ACTIVE - field HUD advisory queued; "
+                    "no cloud dependency for dispatch"
+                ),
+                rec,
+            ),
+        )
+        for tag, condition, message, recommendation in specs:
+            advisory_id = self._microgrid_advisory_id(
+                frame.feeder_id, frame.sim_step, tag
+            )
+            record = MicrogridAdvisory(
+                advisory_id=advisory_id,
+                idempotency_key=f"mgadvisory:{advisory_id}",
+                feeder_id=frame.feeder_id,
+                sim_step=frame.sim_step,
+                timestamp_utc=frame.timestamp_utc,
+                interface_tag=tag,
+                condition=condition,
+                message=message,
+                recommendation=recommendation,
+                sync_status=MicrogridAdvisorySyncStatus.PENDING,
+            )
+            if self._store.save_microgrid_advisory(record):
+                queued += 1
+            else:
+                duplicates += 1
+        return queued, duplicates
+
     # ------------------------------- processing ----------------------------- #
     def process_frame(
         self, frame: TelemetryFrame, *, run_ntl_audit: bool = False
@@ -321,9 +407,18 @@ class GridMindEdgePipeline:
                 self._active_flisr_incidents.add(incident_key)
         else:
             self._active_flisr_incidents.clear()
+        offline_now = self._resilience.mode is ConnectivityMode.OFFLINE
+        self._ems_coordinator.set_connectivity(cloud_connected=not offline_now)
         dispatch_plan = self._ems_coordinator.process(
             frame, state_estimate, transformer_risks
         )
+        microgrid_snapshot = self._ems_coordinator.status_snapshot()
+        advisories_queued = 0
+        advisories_duplicate = 0
+        if offline_now:
+            advisories_queued, advisories_duplicate = (
+                self._queue_microgrid_advisories(frame, microgrid_snapshot)
+            )
 
         self._ntl_frames.append(frame)
         ntl_audit = self._ntl_coordinator.ingest(frame)
@@ -350,6 +445,8 @@ class GridMindEdgePipeline:
             decision=decision,
             persistence=persistence,
             pipeline_latency_ms=latency_ms,
+            microgrid_advisories_queued=advisories_queued,
+            microgrid_advisories_duplicate=advisories_duplicate,
         )
 
     # ------------------------------- lifecycle ------------------------------ #

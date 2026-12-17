@@ -48,6 +48,9 @@ EXPECTED_OPENAPI_PATHS = {
     "/api/v1/flisr/incidents/{incident_id}/approve",
     "/api/v1/flisr/incidents/{incident_id}/reject",
     "/api/v1/flisr/incidents/{incident_id}/resolve",
+    "/api/v1/microgrid/status",
+    "/api/v1/microgrid/schedule",
+    "/api/v1/microgrid/mode",
 }
 
 EXPECTED_SCHEMA_FILES = (
@@ -64,6 +67,7 @@ EXPECTED_PLUGINS = {
     "transformer_risk",
     "transformer_fault_mode",
     "fault_classifier",
+    "microgrid_renewable_forecast",
     "pv_load_forecast",
     "ntl_ranker",
 }
@@ -117,15 +121,15 @@ def test_export_script_produces_all_nine_artifacts(tmp_path: Path) -> None:
         )
 
 
-def test_committed_openapi_bundle_has_21_paths_and_honest_attribution() -> None:
+def test_committed_openapi_bundle_has_24_paths_and_honest_attribution() -> None:
     spec = _read_json(HANDOFF_DIR / "openapi_ecrio_compatible.json")
     assert str(spec["openapi"]).startswith("3.1")
     paths = spec["paths"]
     assert isinstance(paths, dict)
-    assert len(paths) == 21
+    assert len(paths) == 24
     assert set(paths) == EXPECTED_OPENAPI_PATHS
     operation_count = sum(len(methods) for methods in paths.values())
-    assert operation_count == 22
+    assert operation_count == 25
 
     info = spec["info"]
     assert isinstance(info, dict)
@@ -169,7 +173,7 @@ def test_model_registry_matches_live_onnx_checksums() -> None:
     assert registry["proprietary_sdk_used"] is False
     assert registry["execution_provider"] == "CPUExecutionProvider"
     models = registry["models"]
-    assert isinstance(models, list) and len(models) == 5
+    assert isinstance(models, list) and len(models) == 6
     assert {entry["name"] for entry in models} == EXPECTED_PLUGINS
 
     for entry in models:

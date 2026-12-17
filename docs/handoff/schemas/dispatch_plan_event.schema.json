@@ -2,6 +2,23 @@
   "additionalProperties": false,
   "description": "Contract 5 - Module 3 (renewable EMS) -> decision -> OpenDSS.\n\nBESS setpoints use the project-wide sign convention: positive kW discharges\ninto the feeder, negative kW charges from the feeder.",
   "properties": {
+    "avoided_conventional_import_kwh": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Avoided Conventional Import Kwh",
+      "type": "number"
+    },
+    "baseline_energy_cost_usd": {
+      "default": 0.0,
+      "title": "Baseline Energy Cost Usd",
+      "type": "number"
+    },
+    "bess_efc_cumulative": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Bess Efc Cumulative",
+      "type": "number"
+    },
     "bess_setpoints_kw": {
       "additionalProperties": {
         "items": {
@@ -11,6 +28,16 @@
       },
       "title": "Bess Setpoints Kw",
       "type": "object"
+    },
+    "cost_savings_usd": {
+      "default": 0.0,
+      "title": "Cost Savings Usd",
+      "type": "number"
+    },
+    "energy_cost_usd": {
+      "default": 0.0,
+      "title": "Energy Cost Usd",
+      "type": "number"
     },
     "expected_curtailment_kwh": {
       "minimum": 0.0,
@@ -25,6 +52,26 @@
       "title": "Feeder Id",
       "type": "string"
     },
+    "flexible_load_baseline_kw": {
+      "additionalProperties": {
+        "items": {
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "title": "Flexible Load Baseline Kw",
+      "type": "object"
+    },
+    "flexible_load_scheduled_kw": {
+      "additionalProperties": {
+        "items": {
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "title": "Flexible Load Scheduled Kw",
+      "type": "object"
+    },
     "flexible_load_shed_kw": {
       "additionalProperties": {
         "items": {
@@ -35,10 +82,25 @@
       "title": "Flexible Load Shed Kw",
       "type": "object"
     },
+    "flexible_load_shifted_kw": {
+      "additionalProperties": {
+        "items": {
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "title": "Flexible Load Shifted Kw",
+      "type": "object"
+    },
     "horizon_steps": {
       "minimum": 1,
       "title": "Horizon Steps",
       "type": "integer"
+    },
+    "operating_condition": {
+      "default": "NORMAL_GRID_CONNECTED",
+      "title": "Operating Condition",
+      "type": "string"
     },
     "predicted_load_kw": {
       "items": {
@@ -53,6 +115,27 @@
       },
       "title": "Predicted Pv Kw",
       "type": "array"
+    },
+    "predicted_wind_kw": {
+      "items": {
+        "type": "number"
+      },
+      "title": "Predicted Wind Kw",
+      "type": "array"
+    },
+    "renewable_penetration_pct": {
+      "default": 0.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Renewable Penetration Pct",
+      "type": "number"
+    },
+    "renewable_self_consumption_pct": {
+      "default": 0.0,
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Renewable Self Consumption Pct",
+      "type": "number"
     },
     "schema_version": {
       "default": "1.0.0",
@@ -73,6 +156,12 @@
       "format": "date-time",
       "title": "Timestamp Utc",
       "type": "string"
+    },
+    "total_curtailment_kwh": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Total Curtailment Kwh",
+      "type": "number"
     },
     "transformer_headroom_respected": {
       "default": true,

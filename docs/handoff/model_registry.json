@@ -25,8 +25,8 @@
         }
       ],
       "manifest_path": "data/models/transformer_risk.manifest.json",
-      "measured_p50_ms": 0.02124,
-      "measured_p95_ms": 0.056821199999999905,
+      "measured_p50_ms": 0.057899000000000006,
+      "measured_p95_ms": 0.13350764999999995,
       "model_path": "data/models/transformer_risk.onnx",
       "module_owner": "transformer_intel",
       "name": "transformer_risk",
@@ -80,8 +80,8 @@
         }
       ],
       "manifest_path": "data/models/transformer_fault_mode.manifest.json",
-      "measured_p50_ms": 0.014633,
-      "measured_p95_ms": 0.028398049999999977,
+      "measured_p50_ms": 0.0369795,
+      "measured_p95_ms": 0.06303799999999998,
       "model_path": "data/models/transformer_fault_mode.onnx",
       "module_owner": "transformer_intel",
       "name": "transformer_fault_mode",
@@ -137,8 +137,8 @@
         }
       ],
       "manifest_path": "data/models/fault_classifier.manifest.json",
-      "measured_p50_ms": 0.0556195,
-      "measured_p95_ms": 0.08618939999999996,
+      "measured_p50_ms": 0.059577000000000005,
+      "measured_p95_ms": 0.11657239999999996,
       "model_path": "data/models/fault_classifier.onnx",
       "module_owner": "fault_flisr",
       "name": "fault_classifier",
@@ -194,8 +194,8 @@
         }
       ],
       "manifest_path": "data/models/pv_load_forecast.manifest.json",
-      "measured_p50_ms": 0.094659,
-      "measured_p95_ms": 0.12203975,
+      "measured_p50_ms": 0.108309,
+      "measured_p95_ms": 0.157011,
       "model_path": "data/models/pv_load_forecast.onnx",
       "module_owner": "renewable_ems",
       "name": "pv_load_forecast",
@@ -213,6 +213,59 @@
       "plugin_id": "pv_load_forecast",
       "sha256": "bd140e9e5f30d1963861cf441f2c66988c2884ded05d0dfd02cd386cbaaa69f4",
       "size_bytes": 20579,
+      "version": "1.0.0"
+    },
+    {
+      "checksum_verified": true,
+      "description": "4-hour solar PV + wind + feeder load horizon forecaster (standardized multi-output ridge regression, 16 features -> 48 targets)",
+      "inputs": [
+        {
+          "dtype": "float32",
+          "feature_names": [
+            "sin_hour",
+            "cos_hour",
+            "sin_doy",
+            "cos_doy",
+            "pv_kw_t",
+            "pv_kw_t_minus_1",
+            "pv_kw_t_minus_4",
+            "wind_speed_ms_t",
+            "wind_speed_ms_t_minus_1",
+            "wind_kw_t",
+            "load_kw_t",
+            "load_kw_t_minus_1",
+            "load_kw_t_minus_4",
+            "cloud_cover_proxy",
+            "ambient_temp_c",
+            "is_weekend"
+          ],
+          "name": "features",
+          "shape": [
+            null,
+            16
+          ]
+        }
+      ],
+      "manifest_path": "data/models/microgrid_renewable_forecast.manifest.json",
+      "measured_p50_ms": 0.0194365,
+      "measured_p95_ms": 0.04438375,
+      "model_path": "data/models/microgrid_renewable_forecast.onnx",
+      "module_owner": "renewable_ems",
+      "name": "microgrid_renewable_forecast",
+      "outputs": [
+        {
+          "dtype": "float32",
+          "feature_names": null,
+          "name": "variable",
+          "shape": [
+            null,
+            48
+          ]
+        }
+      ],
+      "plugin_id": "microgrid_renewable_forecast",
+      "sha256": "15fe9f4cf947072dda128032527b4a8e6959b0352fb727a4526ce4c14a6051e0",
+      "size_bytes": 4591,
       "version": "1.0.0"
     },
     {
@@ -239,7 +292,7 @@
         }
       ],
       "manifest_path": "data/models/ntl_ranker.manifest.json",
-      "measured_p50_ms": 0.150734,
+      "measured_p50_ms": 0.162135,
       "measured_p95_ms": null,
       "model_path": "data/models/ntl_ranker.onnx",
       "module_owner": "energy_loss",

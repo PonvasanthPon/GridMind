@@ -41,6 +41,8 @@ from gridmind.schemas import (
     FlisrIncidentRecord,
     FlisrIncidentStatus,
     GridMindModel,
+    MicrogridAdvisory,
+    MicrogridAdvisorySyncStatus,
     SeverityLevel,
     SyncStatus,
     TelemetryFrame,
@@ -80,6 +82,9 @@ class SimulatedCloudSink:
     delivered_envelopes: list[EcrioAlertEnvelope] = field(default_factory=list)
     received_idempotency_keys: list[str] = field(default_factory=list)
     duplicate_delivery_count: int = 0
+    delivered_microgrid_advisories: list[MicrogridAdvisory] = field(default_factory=list)
+    received_microgrid_idempotency_keys: list[str] = field(default_factory=list)
+    microgrid_duplicate_delivery_count: int = 0
     _failure_injected: bool = False
 
     def push_alert(self, envelope: EcrioAlertEnvelope, idempotency_key: str) -> bool:
@@ -99,6 +104,19 @@ class SimulatedCloudSink:
         self.delivered_envelopes.append(envelope)
         return True
 
+    def push_microgrid_advisory(
+        self, advisory: MicrogridAdvisory, idempotency_key: str
+    ) -> bool:
+        """Deliver one microgrid advisory idempotently (no duplicate delivery)."""
+        if not self.is_reachable:
+            raise ConnectionError("simulated cloud sink is unreachable")
+        if idempotency_key in self.received_microgrid_idempotency_keys:
+            self.microgrid_duplicate_delivery_count += 1
+            return True
+        self.received_microgrid_idempotency_keys.append(idempotency_key)
+        self.delivered_microgrid_advisories.append(advisory)
+        return True
+
 
 class SyncDrainReport(GridMindModel):
     """Outcome of one outbox drain attempt."""
@@ -109,6 +127,10 @@ class SyncDrainReport(GridMindModel):
     dead_lettered: int = Field(ge=0)
     remaining_pending: int = Field(ge=0)
     final_mode: ConnectivityMode
+    microgrid_advisories_attempted: int = Field(default=0, ge=0)
+    microgrid_advisories_synced: int = Field(default=0, ge=0)
+    microgrid_advisories_pending: int = Field(default=0, ge=0)
+    microgrid_advisories_duplicates: int = Field(default=0, ge=0)
 
 
 class OutboxRecord(GridMindModel):
@@ -150,6 +172,8 @@ class EdgeStoreStats(GridMindModel):
     synced_outbox: int = Field(ge=0)
     dead_letter_outbox: int = Field(ge=0)
     journal_mode: str
+    microgrid_advisories_pending: int = Field(default=0, ge=0)
+    microgrid_advisories_synced: int = Field(default=0, ge=0)
 
     @property
     def telemetry_snapshots(self) -> int:
@@ -347,6 +371,24 @@ class OfflineEdgeStore:
                 ON flisr_incidents(status);
             CREATE INDEX IF NOT EXISTS idx_flisr_incidents_feeder_step
                 ON flisr_incidents(feeder_id, detected_step);
+
+            CREATE TABLE IF NOT EXISTS microgrid_advisories (
+                advisory_id TEXT PRIMARY KEY,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                feeder_id TEXT NOT NULL,
+                sim_step INTEGER NOT NULL,
+                timestamp_utc TEXT NOT NULL,
+                interface_tag TEXT NOT NULL,
+                condition TEXT NOT NULL,
+                message TEXT NOT NULL,
+                recommendation TEXT NOT NULL,
+                sync_status TEXT NOT NULL CHECK(sync_status IN ('PENDING', 'SYNCED')),
+                synced_at_utc TEXT,
+                payload_json TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_microgrid_advisories_status
+                ON microgrid_advisories(sync_status, sim_step);
             """
         )
 
@@ -728,6 +770,12 @@ class OfflineEdgeStore:
                 "SELECT COUNT(*) FROM outbox_queue WHERE state = 'DEAD_LETTER'"
             ),
             journal_mode=journal_mode,
+            microgrid_advisories_pending=scalar(
+                "SELECT COUNT(*) FROM microgrid_advisories WHERE sync_status = 'PENDING'"
+            ),
+            microgrid_advisories_synced=scalar(
+                "SELECT COUNT(*) FROM microgrid_advisories WHERE sync_status = 'SYNCED'"
+            ),
         )
 
     # -------------------------- FLISR incident lifecycle -------------------- #
@@ -938,6 +986,116 @@ class OfflineEdgeStore:
             self._update_flisr_incident(conn, updated)
             return updated
 
+    # ---------------------- microgrid advisory outbox ---------------------- #
+    @staticmethod
+    def _row_to_microgrid_advisory(row: sqlite3.Row) -> MicrogridAdvisory:
+        return MicrogridAdvisory.model_validate_json(str(row["payload_json"]))
+
+    def save_microgrid_advisory(self, record: MicrogridAdvisory) -> bool:
+        """Persist one microgrid advisory idempotently (duplicate keys ignored)."""
+        self._require_open()
+        payload_json = record.model_dump_json()
+        cursor = self._conn.execute(
+            """
+            INSERT OR IGNORE INTO microgrid_advisories
+                (advisory_id, idempotency_key, feeder_id, sim_step, timestamp_utc,
+                 interface_tag, condition, message, recommendation, sync_status,
+                 synced_at_utc, payload_json, created_at_utc)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record.advisory_id,
+                record.idempotency_key,
+                record.feeder_id,
+                record.sim_step,
+                record.timestamp_utc.isoformat(),
+                record.interface_tag,
+                record.condition,
+                record.message,
+                record.recommendation,
+                record.sync_status.value,
+                (
+                    record.synced_at_utc.isoformat()
+                    if record.synced_at_utc is not None
+                    else None
+                ),
+                payload_json,
+                utc_now().isoformat(),
+            ),
+        )
+        return bool(cursor.rowcount == 1)
+
+    def list_microgrid_advisories(
+        self,
+        sync_status: MicrogridAdvisorySyncStatus | None = None,
+        limit: int = 100,
+    ) -> list[MicrogridAdvisory]:
+        self._require_open()
+        if limit <= 0:
+            return []
+        if sync_status is None:
+            rows = self._conn.execute(
+                "SELECT payload_json FROM microgrid_advisories ORDER BY rowid ASC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                """
+                SELECT payload_json FROM microgrid_advisories
+                WHERE sync_status = ?
+                ORDER BY rowid ASC LIMIT ?
+                """,
+                (sync_status.value, int(limit)),
+            ).fetchall()
+        return [self._row_to_microgrid_advisory(row) for row in rows]
+
+    def fetch_pending_microgrid_advisories(self, limit: int = 50) -> list[MicrogridAdvisory]:
+        return self.list_microgrid_advisories(
+            MicrogridAdvisorySyncStatus.PENDING, limit=limit
+        )
+
+    def pending_microgrid_advisory_count(self) -> int:
+        self._require_open()
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM microgrid_advisories WHERE sync_status = 'PENDING'"
+        ).fetchone()
+        return int(row[0]) if row is not None else 0
+
+    def mark_microgrid_advisory_synced(
+        self, advisory_id: str, synced_at_utc: datetime
+    ) -> bool:
+        """Mark one pending microgrid advisory SYNCED; False if already synced."""
+        self._require_open()
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM microgrid_advisories WHERE advisory_id = ?",
+                (advisory_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"microgrid advisory '{advisory_id}' does not exist")
+            record = self._row_to_microgrid_advisory(row)
+            if record.sync_status is MicrogridAdvisorySyncStatus.SYNCED:
+                return False
+            updated = record.model_copy(
+                update={
+                    "sync_status": MicrogridAdvisorySyncStatus.SYNCED,
+                    "synced_at_utc": synced_at_utc,
+                }
+            )
+            conn.execute(
+                """
+                UPDATE microgrid_advisories
+                SET sync_status = 'SYNCED', synced_at_utc = ?, payload_json = ?
+                WHERE advisory_id = ?
+                """,
+                (
+                    synced_at_utc.isoformat(),
+                    updated.model_dump_json(),
+                    advisory_id,
+                ),
+            )
+            return True
+
     # --------------------------- connectivity audit ------------------------- #
     def log_connectivity_transition(
         self,
@@ -1121,6 +1279,10 @@ class OfflineResilienceManager:
         """Transition to OFFLINE and log the connectivity audit entry."""
         self._transition(ConnectivityMode.OFFLINE, reason)
 
+    def queue_microgrid_advisory(self, record: MicrogridAdvisory) -> bool:
+        """Persist one microgrid advisory into the SQLite WAL outbox."""
+        return self._store.save_microgrid_advisory(record)
+
     def acknowledge_alert(
         self, alert_id: str, operator_id: str, notes: str = ""
     ) -> EcrioAlertEnvelope:
@@ -1195,10 +1357,48 @@ class OfflineResilienceManager:
                 synced += 1
             if failure is not None:
                 break
+        # Drain buffered microgrid advisories through the same idempotent outbox.
+        mg_attempted = 0
+        mg_synced = 0
+        mg_duplicates = 0
+        if failure is None and self._mode is not ConnectivityMode.OFFLINE:
+            while True:
+                pending_advisories = self._store.fetch_pending_microgrid_advisories(
+                    limit=self._default_batch_size
+                )
+                if not pending_advisories:
+                    break
+                for advisory in pending_advisories:
+                    mg_attempted += 1
+                    try:
+                        pusher = getattr(
+                            self._cloud_sink, "push_microgrid_advisory", None
+                        )
+                        if callable(pusher):
+                            accepted = bool(pusher(advisory, advisory.idempotency_key))
+                            if not accepted:
+                                raise RuntimeError(
+                                    "cloud sink rejected microgrid advisory delivery"
+                                )
+                        if self._store.mark_microgrid_advisory_synced(
+                            advisory.advisory_id, utc_now()
+                        ):
+                            mg_synced += 1
+                        else:
+                            mg_duplicates += 1
+                    except Exception as exc:
+                        failure = f"{type(exc).__name__}: {exc}"
+                        break
+                if failure is not None:
+                    break
+            mg_duplicates += int(
+                getattr(self._cloud_sink, "microgrid_duplicate_delivery_count", 0)
+            )
         remaining = self._store.pending_outbox_count()
+        mg_remaining = self._store.pending_microgrid_advisory_count()
         if failure is not None:
             self._transition(ConnectivityMode.OFFLINE, f"sync_failed: {failure}")
-        elif remaining == 0 and self._mode is ConnectivityMode.SYNCING:
+        elif remaining == 0 and mg_remaining == 0 and self._mode is ConnectivityMode.SYNCING:
             self._transition(ConnectivityMode.ONLINE, "outbox_drained")
         return SyncDrainReport(
             attempted=attempted,
@@ -1207,6 +1407,10 @@ class OfflineResilienceManager:
             dead_lettered=dead_lettered,
             remaining_pending=remaining,
             final_mode=self._mode,
+            microgrid_advisories_attempted=mg_attempted,
+            microgrid_advisories_synced=mg_synced,
+            microgrid_advisories_pending=mg_remaining,
+            microgrid_advisories_duplicates=mg_duplicates,
         )
 
     def sync_pending(self) -> SyncDrainReport:
@@ -1219,6 +1423,7 @@ class OfflineResilienceManager:
                 dead_lettered=0,
                 remaining_pending=self._store.pending_outbox_count(),
                 final_mode=ConnectivityMode.OFFLINE,
+                microgrid_advisories_pending=self._store.pending_microgrid_advisory_count(),
             )
         return self._drain_pending()
 
