@@ -153,7 +153,9 @@ class GridMindEdgePipeline:
         flisr_config: FlisrConfig = flisr_config_rw.model_copy(
             update={"tie_switches": valid_ties}
         )
-        flisr_coordinator = FlisrCoordinator(runner.engine, flisr_config)
+        flisr_coordinator = FlisrCoordinator(
+            runner.engine, flisr_config, plugin_host=host, project_root=root
+        )
 
         est_config: StateEstimationConfig = load_state_estimation_config(
             root / "configs" / "state_estimation.yaml"

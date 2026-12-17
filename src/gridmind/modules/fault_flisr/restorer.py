@@ -29,6 +29,7 @@ import itertools
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import networkx as nx
 
@@ -481,6 +482,7 @@ class FlisrRestorer:
                 fault_detected=False,
                 fault_type=FaultType.NONE,
                 solve_time_ms=(time.perf_counter() - started) * 1000.0,
+                onnx_fault_confidence=detection.onnx_fault_confidence,
             )
 
         if isolation is None:
@@ -683,6 +685,8 @@ class FlisrCoordinator:
         config: FlisrConfig | None = None,
         *,
         base_snapshot: PowerFlowSnapshot | None = None,
+        plugin_host: object | None = None,
+        project_root: Path | None = None,
     ) -> None:
         self._engine = engine
         self._config = config if config is not None else FlisrConfig()
@@ -704,7 +708,15 @@ class FlisrCoordinator:
         self._graph = FeederTopologyGraph(engine)
         base = base_snapshot if base_snapshot is not None else engine.solve(advance_step=False)
         self._base_snapshot = base
-        self._detector = FaultDetector(self._config, base)
+        from gridmind.edge_runtime.onnx_plugin_host import OnnxPluginHost
+
+        host = plugin_host if isinstance(plugin_host, OnnxPluginHost) else None
+        self._detector = FaultDetector(
+            self._config,
+            base,
+            plugin_host=host,
+            project_root=project_root,
+        )
         self._locator = FaultZoneLocator(self._graph)
         self._restorer = FlisrRestorer(engine, self._graph, self._config)
 
@@ -733,6 +745,10 @@ class FlisrCoordinator:
     def restorer(self) -> FlisrRestorer:
         return self._restorer
 
+    @property
+    def last_classification(self) -> object | None:
+        return self._detector.last_classification
+
     def process(
         self,
         frame: TelemetryFrame,
@@ -749,6 +765,7 @@ class FlisrCoordinator:
                 fault_detected=False,
                 fault_type=FaultType.NONE,
                 solve_time_ms=(time.perf_counter() - started) * 1000.0,
+                onnx_fault_confidence=detection.onnx_fault_confidence,
             )
 
         isolation = self._locator.locate(detection, switch_states=frame.switch_states)

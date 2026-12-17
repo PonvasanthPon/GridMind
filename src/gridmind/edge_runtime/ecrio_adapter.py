@@ -1003,7 +1003,12 @@ class EcrioAdapterService:
             if tie.bus1.lower() in feeder_buses and tie.bus2.lower() in feeder_buses
         ]
         flisr_config = flisr_config_raw.model_copy(update={"tie_switches": valid_ties})
-        flisr = FlisrCoordinator(runner.engine, flisr_config)
+        flisr = FlisrCoordinator(
+            runner.engine,
+            flisr_config,
+            plugin_host=self._host,
+            project_root=root,
+        )
         est_config = load_state_estimation_config(root / "configs" / "state_estimation.yaml")
         estimator = ThreePhaseWLSEstimator(
             ThreePhaseNetworkModel(runner.engine, flisr.base_snapshot), est_config

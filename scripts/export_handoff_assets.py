@@ -116,6 +116,10 @@ def _build_model_registry() -> dict[str, Any]:
             report.scenario_c.forecaster_p50_ms,
             report.scenario_c.forecaster_p95_ms,
         ),
+        "fault_classifier": (
+            report.scenario_b.fault_classifier_p50_ms,
+            report.scenario_b.fault_classifier_p95_ms,
+        ),
         "ntl_ranker": (report.scenario_c.ntl_onnx_p50_ms, None),
     }
     models: list[dict[str, Any]] = []
@@ -178,8 +182,8 @@ def _build_model_registry() -> dict[str, Any]:
                 "measured_p95_ms": measured_p95_ms,
             }
         )
-    if len(models) != 4:
-        raise ValueError(f"expected 4 configured ONNX plugins, found {len(models)}")
+    if len(models) != 5:
+        raise ValueError(f"expected 5 configured ONNX plugins, found {len(models)}")
     return {
         "proprietary_sdk_used": False,
         "execution_provider": "CPUExecutionProvider",

@@ -96,7 +96,7 @@ def test_config_loads_and_rejects_proprietary_claims() -> None:
     assert config.gateway_id == "gridmind-edge-01"
     assert config.compatibility_mode == "GENERIC_OPEN_API_EMULATION"
     assert config.proprietary_sdk_used is False
-    assert len(config.default_plugins) == 4
+    assert len(config.default_plugins) == 5
     assert config.mcptt.simulated_delivery_latency_ms == 18.5
     assert SeverityLevel.WARNING in config.mcptt.escalate_severities
     assert config.scenarios.scenario_a == "configs/scenarios/scenario_a_overload.yaml"
@@ -115,10 +115,11 @@ def test_heartbeat_reports_healthy_non_proprietary_gateway(tmp_path: Path) -> No
         assert heartbeat.adapter_version == "0.1.0"
         assert heartbeat.status == "HEALTHY"
         assert heartbeat.connectivity_mode is ConnectivityMode.ONLINE
-        assert heartbeat.loaded_plugins_count == 4
+        assert heartbeat.loaded_plugins_count == 5
         assert set(heartbeat.plugin_names) == {
             "transformer_risk",
             "transformer_fault_mode",
+            "fault_classifier",
             "pv_load_forecast",
             "ntl_ranker",
         }
@@ -144,6 +145,7 @@ def test_adapter_loads_plugins_and_runs_live_inference(tmp_path: Path) -> None:
         assert {entry.plugin_name for entry in entries} == {
             "transformer_risk",
             "transformer_fault_mode",
+            "fault_classifier",
             "pv_load_forecast",
             "ntl_ranker",
         }
@@ -167,6 +169,32 @@ def test_adapter_loads_plugins_and_runs_live_inference(tmp_path: Path) -> None:
         assert len(probabilities) == 1 and len(probabilities[0]) == 2
         assert sum(probabilities[0]) == pytest.approx(1.0, abs=1e-4)
         assert "label" in transformer.outputs and len(transformer.outputs["label"][0]) == 1
+
+        fault = adapter.run_plugin_inference(
+            "fault_classifier",
+            {
+                "features": [
+                    [
+                        0.92,
+                        0.99,
+                        0.99,
+                        0.07,
+                        2.56,
+                        1.07,
+                        1.03,
+                        0.63,
+                        0.71,
+                        0.0,
+                        2.56,
+                        0.998,
+                    ]
+                ]
+            },
+        )
+        assert fault.checksum_verified is True
+        assert len(fault.outputs["probabilities"]) == 1
+        assert len(fault.outputs["probabilities"][0]) == 4
+        assert sum(fault.outputs["probabilities"][0]) == pytest.approx(1.0, abs=1e-4)
 
         pv_features = [[0.0, 1.0] + [0.0] * 9 + [0.0]]
         forecast = adapter.run_plugin_inference(
@@ -203,6 +231,7 @@ def test_adapter_loads_plugins_and_runs_live_inference(tmp_path: Path) -> None:
         assert registry["transformer_risk"].inference_count >= 1
         assert registry["pv_load_forecast"].inference_count >= 1
         assert registry["transformer_fault_mode"].inference_count >= 1
+        assert registry["fault_classifier"].inference_count >= 1
         assert registry["ntl_ranker"].inference_count >= 1
         assert registry["transformer_risk"].p50_latency_ms >= 0.0
 

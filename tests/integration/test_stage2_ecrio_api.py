@@ -78,7 +78,7 @@ def test_openapi_schema_and_honest_attribution(client: TestClient) -> None:
     assert health_response.status_code == 200
     health = health_response.json()
     assert health["status"] == "HEALTHY"
-    assert health["loaded_plugins_count"] == 4
+    assert health["loaded_plugins_count"] == 5
     assert health["connectivity_mode"] == "ONLINE"
     assert health["sqlite_journal_mode"] == "wal"
     assert health["compatibility_profile"]["proprietary_sdk_used"] is False
@@ -93,6 +93,7 @@ def test_onnx_plugin_registry_and_live_inference_endpoints(client: TestClient) -
     assert {entry["plugin_name"] for entry in registry} == {
         "transformer_risk",
         "transformer_fault_mode",
+        "fault_classifier",
         "pv_load_forecast",
         "ntl_ranker",
     }

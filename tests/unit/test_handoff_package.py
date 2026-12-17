@@ -58,6 +58,7 @@ EXPECTED_SCHEMA_FILES = (
 EXPECTED_PLUGINS = {
     "transformer_risk",
     "transformer_fault_mode",
+    "fault_classifier",
     "pv_load_forecast",
     "ntl_ranker",
 }
@@ -163,7 +164,7 @@ def test_model_registry_matches_live_onnx_checksums() -> None:
     assert registry["proprietary_sdk_used"] is False
     assert registry["execution_provider"] == "CPUExecutionProvider"
     models = registry["models"]
-    assert isinstance(models, list) and len(models) == 4
+    assert isinstance(models, list) and len(models) == 5
     assert {entry["name"] for entry in models} == EXPECTED_PLUGINS
 
     for entry in models:

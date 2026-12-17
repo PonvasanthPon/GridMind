@@ -184,8 +184,8 @@ def test_http_and_embedded_dashboard_clients_have_parity(tmp_path: Path) -> None
             http_health = http_client.get_heartbeat()
             embedded_health = embedded_client.get_heartbeat()
             assert http_health.status == embedded_health.status == "HEALTHY"
-            assert http_health.loaded_plugins_count == 4
-            assert embedded_health.loaded_plugins_count == 4
+            assert http_health.loaded_plugins_count == 5
+            assert embedded_health.loaded_plugins_count == 5
             assert http_health.sqlite_journal_mode == "wal"
             assert http_health.compatibility_profile.proprietary_sdk_used is False
             assert embedded_health.compatibility_profile.proprietary_sdk_used is False

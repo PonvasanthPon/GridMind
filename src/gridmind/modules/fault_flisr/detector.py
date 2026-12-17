@@ -14,11 +14,18 @@ below the sag threshold (or within ``phase_sag_window_pu`` of the minimum):
 1 sagged phase -> ``SLG``, 2 -> ``LL``, 3 -> ``THREE_PHASE``.
 """
 
+import math
+from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from gridmind.edge_runtime.onnx_plugin_host import OnnxPluginHost
+from gridmind.modules.fault_flisr.fault_classifier import (
+    FaultClassifier,
+    FaultClassifierResult,
+)
 from gridmind.schemas import (
     FaultType,
     GridMindModel,
@@ -124,6 +131,18 @@ class TieSwitchConfig(BaseModel):
     x_ohm: float = Field(default=1e-3, ge=0.0)
 
 
+class FaultClassifierConfig(BaseModel):
+    """Optional 5th ONNX fault-classifier settings."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    plugin_id: str = "fault_classifier"
+    manifest_path: str = "data/models/fault_classifier.manifest.json"
+    enabled: bool = True
+    high_impedance_confidence_threshold: float = Field(default=0.60, ge=0.0, le=1.0)
+    high_impedance_surge_floor: float = Field(default=1.25, ge=1.0)
+
+
 class FlisrConfig(BaseModel):
     """Top-level Module 2 configuration (``configs/flisr.yaml``)."""
 
@@ -137,6 +156,9 @@ class FlisrConfig(BaseModel):
     customer_impact: CustomerImpactConfig = Field(default_factory=CustomerImpactConfig)
     fault_localization: FaultLocalizationConfig = Field(
         default_factory=FaultLocalizationConfig
+    )
+    fault_classifier: FaultClassifierConfig = Field(
+        default_factory=FaultClassifierConfig
     )
 
 
@@ -173,18 +195,58 @@ class FaultDetectionResult(GridMindModel):
 
 
 class FaultDetector:
-    """Threshold-based three-phase short-circuit detector."""
+    """Threshold-based three-phase short-circuit detector + optional ONNX fusion."""
 
-    def __init__(self, config: FlisrConfig, base_snapshot: PowerFlowSnapshot) -> None:
+    def __init__(
+        self,
+        config: FlisrConfig,
+        base_snapshot: PowerFlowSnapshot,
+        *,
+        plugin_host: OnnxPluginHost | None = None,
+        project_root: Path | None = None,
+        fault_classifier: FaultClassifier | None = None,
+    ) -> None:
+        self._full_config = config
         self._config = config.fault_detection
+        self._base_snapshot = base_snapshot
         self._base_currents: dict[str, float] = {
             name: (max(currents) if currents else 0.0)
             for name, currents in base_snapshot.branch_currents_a.items()
         }
+        self._classifier = fault_classifier
+        if (
+            self._classifier is None
+            and plugin_host is not None
+            and config.fault_classifier.enabled
+        ):
+            root = (
+                project_root
+                if project_root is not None
+                else Path(__file__).resolve().parents[4]
+            )
+            manifest = Path(config.fault_classifier.manifest_path)
+            if not manifest.is_absolute():
+                manifest = root / manifest
+            self._classifier = FaultClassifier(
+                plugin_host, manifest, plugin_id=config.fault_classifier.plugin_id
+            )
+        self._last_classification: FaultClassifierResult | None = None
 
     @property
     def config(self) -> FaultDetectionConfig:
         return self._config
+
+    @property
+    def classifier(self) -> FaultClassifier | None:
+        return self._classifier
+
+    @property
+    def last_classification(self) -> FaultClassifierResult | None:
+        return self._last_classification
+
+    @property
+    def base_snapshot(self) -> PowerFlowSnapshot:
+        return self._base_snapshot
 
     def _voltage_map(
         self, frame: TelemetryFrame, state_estimate: StateEstimateResult | None
@@ -210,15 +272,64 @@ class FaultDetector:
             ratios[branch] = max(currents) / max(baseline, 1e-6)
         return ratios
 
+    @staticmethod
+    def _phases_for_onnx_label(
+        label: str, voltages: Mapping[str, Mapping[int, float]]
+    ) -> list[int]:
+        if label == "THREE_PHASE":
+            return [1, 2, 3]
+        phase_minima: dict[int, float] = {1: math.inf, 2: math.inf, 3: math.inf}
+        for phases in voltages.values():
+            for phase in (1, 2, 3):
+                if phase in phases:
+                    phase_minima[phase] = min(phase_minima[phase], float(phases[phase]))
+        ordered = sorted(
+            (value, phase)
+            for phase, value in phase_minima.items()
+            if math.isfinite(value)
+        )
+        if label == "LL":
+            if not ordered:
+                return [1, 2]
+            return sorted(
+                [phase for _value, phase in ordered[:2]]
+            )
+        if label == "SLG":
+            if not ordered:
+                return [1]
+            return [ordered[0][1]]
+        return []
+
+    @staticmethod
+    def _fault_type_from_label(label: str) -> FaultType | None:
+        if label == "SLG":
+            return FaultType.SLG
+        if label == "LL":
+            return FaultType.LL
+        if label == "THREE_PHASE":
+            return FaultType.THREE_PHASE
+        return None
+
     def detect(
         self,
         frame: TelemetryFrame,
         state_estimate: StateEstimateResult | None = None,
     ) -> FaultDetectionResult:
-        """Detect and classify a short-circuit fault from one telemetry frame."""
+        """Detect, classify and fuse ONNX evidence with deterministic physics."""
         voltages = self._voltage_map(frame, state_estimate)
         branch_ratios = self._branch_ratios(frame)
         max_ratio = max((1.0, *branch_ratios.values()))
+
+        classification: FaultClassifierResult | None = None
+        if self._classifier is not None:
+            classification = self._classifier.classify(
+                frame, self._base_snapshot, voltages=voltages
+            )
+            self._last_classification = classification
+        onnx_confidence = (
+            classification.fault_confidence if classification is not None else None
+        )
+
         if not voltages:
             return FaultDetectionResult(
                 fault_detected=False,
@@ -227,6 +338,7 @@ class FaultDetector:
                 min_voltage_pu=1.0,
                 max_current_ratio=float(max_ratio),
                 sagged_phases=[],
+                onnx_fault_confidence=onnx_confidence,
             )
 
         per_bus_min = {bus: min(phases.values()) for bus, phases in voltages.items()}
@@ -245,17 +357,7 @@ class FaultDetector:
             max_ratio >= self._config.current_surge_ratio
             and min_voltage < self._config.voltage_depression_pu
         )
-        fault_detected = voltage_sag or current_surge
-
-        if not fault_detected:
-            return FaultDetectionResult(
-                fault_detected=False,
-                fault_type=FaultType.NONE,
-                candidate_fault_buses=[],
-                min_voltage_pu=float(min_voltage),
-                max_current_ratio=float(max_ratio),
-                sagged_phases=[],
-            )
+        physics_detected = voltage_sag or current_surge
 
         fault_bus = (
             sagged_buses[0]
@@ -283,6 +385,47 @@ class FaultDetector:
             for branch, ratio in branch_ratios.items()
             if ratio >= self._config.current_surge_ratio
         }
+
+        # ONNX fusion: deterministic physics remains authoritative for low-Z
+        # events, while the 5th plugin extends classification to higher-Z faults
+        # and corrects phase-count ambiguities using explicit guardrails.
+        classifier_cfg = self._full_config.fault_classifier
+        if (
+            classification is not None
+            and classification.label != "HEALTHY"
+            and classification.fault_confidence
+            >= classifier_cfg.high_impedance_confidence_threshold
+        ):
+            onnx_type = self._fault_type_from_label(classification.label)
+            if onnx_type is not None:
+                high_z_surge = max_ratio >= classifier_cfg.high_impedance_surge_floor
+                voltage_guard = min_voltage < self._config.voltage_sag_threshold_pu
+                if physics_detected or high_z_surge or voltage_guard:
+                    fault_type = onnx_type
+                    sagged_phases = self._phases_for_onnx_label(
+                        classification.label, voltages
+                    )
+                    if not surged:
+                        surged = {
+                            branch: float(ratio)
+                            for branch, ratio in branch_ratios.items()
+                            if ratio >= classifier_cfg.high_impedance_surge_floor
+                        }
+                    physics_detected = True
+                    if not candidates and sagged_buses:
+                        candidates = list(sagged_buses)
+
+        if not physics_detected:
+            return FaultDetectionResult(
+                fault_detected=False,
+                fault_type=FaultType.NONE,
+                candidate_fault_buses=[],
+                min_voltage_pu=float(min_voltage),
+                max_current_ratio=float(max_ratio),
+                sagged_phases=[],
+                onnx_fault_confidence=onnx_confidence,
+            )
+
         return FaultDetectionResult(
             fault_detected=True,
             fault_type=fault_type,
@@ -291,4 +434,5 @@ class FaultDetector:
             max_current_ratio=float(max_ratio),
             sagged_phases=sagged_phases,
             surged_branches=surged,
+            onnx_fault_confidence=onnx_confidence,
         )

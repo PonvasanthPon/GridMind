@@ -111,6 +111,63 @@
     },
     {
       "checksum_verified": true,
+      "description": "Physics-grounded 12-feature multi-resistance fault classifier (HEALTHY, SLG, LL, THREE_PHASE; 0.01-15 ohm + normal transients)",
+      "inputs": [
+        {
+          "dtype": "float32",
+          "feature_names": [
+            "min_v_phase_a_pu",
+            "min_v_phase_b_pu",
+            "min_v_phase_c_pu",
+            "v_phase_spread_pu",
+            "max_i_ratio_a",
+            "max_i_ratio_b",
+            "max_i_ratio_c",
+            "i_zero_seq_ratio",
+            "i_neg_seq_ratio",
+            "sagged_phase_count",
+            "max_branch_surge_ratio",
+            "substation_min_v_pu"
+          ],
+          "name": "features",
+          "shape": [
+            null,
+            12
+          ]
+        }
+      ],
+      "manifest_path": "data/models/fault_classifier.manifest.json",
+      "measured_p50_ms": 0.0,
+      "measured_p95_ms": 0.0,
+      "model_path": "data/models/fault_classifier.onnx",
+      "module_owner": "fault_flisr",
+      "name": "fault_classifier",
+      "outputs": [
+        {
+          "dtype": "int64",
+          "feature_names": null,
+          "name": "label",
+          "shape": [
+            null
+          ]
+        },
+        {
+          "dtype": "float32",
+          "feature_names": null,
+          "name": "probabilities",
+          "shape": [
+            null,
+            4
+          ]
+        }
+      ],
+      "plugin_id": "fault_classifier",
+      "sha256": "9d612bf9a0d45371376b01b8e9aff3fac5e78dfe4b4223816961a108a78afd44",
+      "size_bytes": 566227,
+      "version": "1.0.0"
+    },
+    {
+      "checksum_verified": true,
       "description": "4-hour PV generation and feeder load forecaster (polynomial ridge regression, 12 features -> 32 targets)",
       "inputs": [
         {

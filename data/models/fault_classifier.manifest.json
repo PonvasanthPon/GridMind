@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0.0",
+  "plugin_id": "fault_classifier",
+  "version": "1.0.0",
+  "module_owner": "fault_flisr",
+  "description": "Physics-grounded 12-feature multi-resistance fault classifier (HEALTHY, SLG, LL, THREE_PHASE; 0.01-15 ohm + normal transients)",
+  "model_filename": "fault_classifier.onnx",
+  "sha256": "9d612bf9a0d45371376b01b8e9aff3fac5e78dfe4b4223816961a108a78afd44",
+  "inputs": [
+    {
+      "name": "features",
+      "dtype": "float32",
+      "shape": [
+        null,
+        12
+      ],
+      "feature_names": [
+        "min_v_phase_a_pu",
+        "min_v_phase_b_pu",
+        "min_v_phase_c_pu",
+        "v_phase_spread_pu",
+        "max_i_ratio_a",
+        "max_i_ratio_b",
+        "max_i_ratio_c",
+        "i_zero_seq_ratio",
+        "i_neg_seq_ratio",
+        "sagged_phase_count",
+        "max_branch_surge_ratio",
+        "substation_min_v_pu"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "label",
+      "dtype": "int64",
+      "shape": [
+        null
+      ],
+      "feature_names": null
+    },
+    {
+      "name": "probabilities",
+      "dtype": "float32",
+      "shape": [
+        null,
+        4
+      ],
+      "feature_names": null
+    }
+  ],
+  "created_utc": "2026-12-17T09:29:13.891775Z",
+  "metadata": {
+    "training_seed": 42,
+    "samples_per_class": 600,
+    "total_samples": 2400,
+    "n_train": 1920,
+    "n_test": 480,
+    "holdout_macro_f1": 0.9916643512086691,
+    "holdout_macro_precision": 0.9919354838709677,
+    "holdout_macro_recall": 0.9916666666666667,
+    "holdout_min_class_recall": 0.9666666666666667,
+    "n_estimators": 80,
+    "max_depth": 10,
+    "model": "StandardScaler+RandomForestClassifier(80, depth 10)",
+    "max_onnx_parity_abs_diff": 1.5512298090492038e-07,
+    "holdout_recall_HEALTHY": 0.9666666666666667,
+    "holdout_recall_SLG": 1.0,
+    "holdout_recall_LL": 1.0,
+    "holdout_recall_THREE_PHASE": 1.0
+  }
+}

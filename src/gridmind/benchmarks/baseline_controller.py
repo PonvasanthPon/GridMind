@@ -180,6 +180,8 @@ class ScenarioBFlisrBenchmarkResult(GridMindModel):
     false_positives_scenario_a_c: int = Field(ge=0)
     all_plans_require_operator_approval: bool
     median_planning_ms: float = Field(ge=0.0)
+    fault_classifier_p50_ms: float = Field(default=0.0, ge=0.0)
+    fault_classifier_p95_ms: float = Field(default=0.0, ge=0.0)
 
 
 class ScenarioCEmsNtlBenchmarkResult(GridMindModel):

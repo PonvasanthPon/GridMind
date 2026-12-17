@@ -89,3 +89,10 @@ customer_impact:
 
 fault_localization:
   top_candidates: 3
+# Pillar 2 - 5th ONNX edge plugin (multi-resistance fault classification).
+fault_classifier:
+  plugin_id: fault_classifier
+  manifest_path: data/models/fault_classifier.manifest.json
+  enabled: true
+  high_impedance_confidence_threshold: 0.60
+  high_impedance_surge_floor: 1.25

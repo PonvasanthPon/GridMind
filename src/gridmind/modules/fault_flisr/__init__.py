@@ -2,6 +2,7 @@
 
 from gridmind.modules.fault_flisr.detector import (
     CustomerImpactConfig,
+    FaultClassifierConfig,
     FaultDetectionConfig,
     FaultDetectionResult,
     FaultDetector,
@@ -11,6 +12,18 @@ from gridmind.modules.fault_flisr.detector import (
     PowerFlowLimitsConfig,
     TieSwitchConfig,
     load_flisr_config,
+)
+from gridmind.modules.fault_flisr.fault_classifier import (
+    FAULT_CLASSIFIER_FEATURE_COUNT,
+    FAULT_CLASSIFIER_FEATURE_NAMES,
+    FAULT_CLASSIFIER_LABELS,
+    FaultClassifier,
+    FaultClassifierResult,
+    FaultClassifierTrainingMetrics,
+    FaultDatasetBundle,
+    extract_fault_feature_vector,
+    generate_fault_classifier_dataset,
+    train_and_export_fault_classifier,
 )
 from gridmind.modules.fault_flisr.locator import (
     FaultZoneIsolation,
@@ -22,7 +35,15 @@ from gridmind.modules.fault_flisr.locator import (
 from gridmind.modules.fault_flisr.restorer import FlisrCoordinator, FlisrRestorer
 
 __all__ = [
+    "FAULT_CLASSIFIER_FEATURE_COUNT",
+    "FAULT_CLASSIFIER_FEATURE_NAMES",
+    "FAULT_CLASSIFIER_LABELS",
     "CustomerImpactConfig",
+    "FaultClassifier",
+    "FaultClassifierConfig",
+    "FaultClassifierResult",
+    "FaultClassifierTrainingMetrics",
+    "FaultDatasetBundle",
     "FaultDetectionConfig",
     "FaultDetectionResult",
     "FaultDetector",
@@ -38,5 +59,8 @@ __all__ = [
     "TieSwitchConfig",
     "ZoneInfo",
     "ZoneTree",
+    "extract_fault_feature_vector",
+    "generate_fault_classifier_dataset",
     "load_flisr_config",
+    "train_and_export_fault_classifier",
 ]

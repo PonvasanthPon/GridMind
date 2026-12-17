@@ -135,6 +135,8 @@ class _PipelineReplay:
     alerts_dropped: int
     duplicate_deliveries: int
     delivered_alerts: int
+    fault_classifier_p50_ms: float = 0.0
+    fault_classifier_p95_ms: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -458,6 +460,17 @@ def _run_pipeline_replay(
         host_metrics = pipeline.host.get_all_metrics()
         loaded_plugins = len(pipeline.host.list_plugins())
         total_errors = sum(item.error_count for item in host_metrics.values())
+        fault_metrics = host_metrics.get("fault_classifier")
+        fault_p50 = (
+            float(fault_metrics.p50_latency_ms)
+            if fault_metrics is not None and fault_metrics.p50_latency_ms is not None
+            else 0.0
+        )
+        fault_p95 = (
+            float(fault_metrics.p95_latency_ms)
+            if fault_metrics is not None and fault_metrics.p95_latency_ms is not None
+            else 0.0
+        )
         synced = reconnect_report.synced if reconnect_report is not None else 0
         dropped = max(0, buffered_alerts - synced)
         duplicate_deliveries = int(sink.duplicate_delivery_count)
@@ -472,6 +485,8 @@ def _run_pipeline_replay(
         alerts_dropped=dropped,
         duplicate_deliveries=duplicate_deliveries,
         delivered_alerts=delivered_alerts,
+        fault_classifier_p50_ms=fault_p50,
+        fault_classifier_p95_ms=fault_p95,
     )
 
 
@@ -828,6 +843,8 @@ def _evaluate_scenario_b(
             item.flisr_plan.requires_operator_approval for item in replay.steps
         ),
         median_planning_ms=_median(planning_times),
+        fault_classifier_p50_ms=float(replay.fault_classifier_p50_ms),
+        fault_classifier_p95_ms=float(replay.fault_classifier_p95_ms),
     )
 
 
