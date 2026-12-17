@@ -43,10 +43,14 @@ from gridmind.schemas import (
     GridMindModel,
     MicrogridAdvisory,
     MicrogridAdvisorySyncStatus,
+    NtlInspectionCase,
+    NtlInspectionStatus,
+    NtlRootCauseClass,
     SeverityLevel,
     SyncStatus,
     TelemetryFrame,
     UtcDatetime,
+    is_terminal_ntl_status,
     utc_now,
 )
 
@@ -174,6 +178,7 @@ class EdgeStoreStats(GridMindModel):
     journal_mode: str
     microgrid_advisories_pending: int = Field(default=0, ge=0)
     microgrid_advisories_synced: int = Field(default=0, ge=0)
+    ntl_inspection_cases: int = Field(default=0, ge=0)
 
     @property
     def telemetry_snapshots(self) -> int:
@@ -389,6 +394,35 @@ class OfflineEdgeStore:
             );
             CREATE INDEX IF NOT EXISTS idx_microgrid_advisories_status
                 ON microgrid_advisories(sync_status, sim_step);
+
+            CREATE TABLE IF NOT EXISTS ntl_inspection_cases (
+                case_id TEXT PRIMARY KEY,
+                feeder_id TEXT NOT NULL,
+                meter_id TEXT NOT NULL,
+                bus_id TEXT NOT NULL DEFAULT '',
+                dt_zone_id TEXT NOT NULL DEFAULT '',
+                root_cause_class TEXT NOT NULL,
+                status TEXT NOT NULL,
+                recommended_team TEXT NOT NULL,
+                priority_score REAL NOT NULL,
+                auto_disconnect INTEGER NOT NULL DEFAULT 0
+                    CHECK(auto_disconnect = 0),
+                dispatcher_id TEXT,
+                crew_id TEXT,
+                dispatched_at_utc TEXT,
+                inspector_id TEXT,
+                outcome TEXT,
+                closed_at_utc TEXT,
+                payload_json TEXT NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ntl_cases_status
+                ON ntl_inspection_cases(status);
+            CREATE INDEX IF NOT EXISTS idx_ntl_cases_root_cause
+                ON ntl_inspection_cases(root_cause_class);
+            CREATE INDEX IF NOT EXISTS idx_ntl_cases_priority
+                ON ntl_inspection_cases(priority_score DESC);
             """
         )
 
@@ -776,6 +810,9 @@ class OfflineEdgeStore:
             microgrid_advisories_synced=scalar(
                 "SELECT COUNT(*) FROM microgrid_advisories WHERE sync_status = 'SYNCED'"
             ),
+            ntl_inspection_cases=scalar(
+                "SELECT COUNT(*) FROM ntl_inspection_cases"
+            ),
         )
 
     # -------------------------- FLISR incident lifecycle -------------------- #
@@ -984,6 +1021,300 @@ class OfflineEdgeStore:
                 }
             )
             self._update_flisr_incident(conn, updated)
+            return updated
+
+    # ------------------- NTL field-inspection case lifecycle ---------------- #
+    @staticmethod
+    def _row_to_ntl_case(row: sqlite3.Row) -> NtlInspectionCase:
+        return NtlInspectionCase.model_validate_json(str(row["payload_json"]))
+
+    def save_ntl_inspection_case(self, record: NtlInspectionCase) -> bool:
+        """Persist one NTL case idempotently, updating metrics on repeat.
+
+        Returns True when a new case row is inserted and False when an
+        existing row (keyed by deterministic ``case_id``) has its metrics
+        refreshed without touching its lifecycle status or audit fields.
+        """
+        self._require_open()
+        if record.auto_disconnect is not False:
+            raise ValueError("NTL inspection case must keep auto_disconnect=False")
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM ntl_inspection_cases WHERE case_id = ?",
+                (record.case_id,),
+            ).fetchone()
+            now = utc_now()
+            if row is None:
+                payload = record.model_copy(
+                    update={
+                        "created_at_utc": record.created_at_utc,
+                        "updated_at_utc": now,
+                        "auto_disconnect": False,
+                    }
+                )
+                conn.execute(
+                    """
+                    INSERT INTO ntl_inspection_cases
+                        (case_id, feeder_id, meter_id, bus_id, dt_zone_id,
+                         root_cause_class, status, recommended_team, priority_score,
+                         auto_disconnect, dispatcher_id, crew_id, dispatched_at_utc,
+                         inspector_id, outcome, closed_at_utc, payload_json,
+                         created_at_utc, updated_at_utc)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        payload.case_id,
+                        payload.feeder_id,
+                        payload.meter_id,
+                        payload.bus_id,
+                        payload.dt_zone_id,
+                        payload.root_cause_class.value,
+                        payload.status.value,
+                        payload.recommended_team.value,
+                        payload.priority_score,
+                        payload.dispatcher_id,
+                        payload.crew_id,
+                        (
+                            payload.dispatched_at_utc.isoformat()
+                            if payload.dispatched_at_utc is not None
+                            else None
+                        ),
+                        payload.inspector_id,
+                        payload.outcome.value if payload.outcome is not None else None,
+                        (
+                            payload.closed_at_utc.isoformat()
+                            if payload.closed_at_utc is not None
+                            else None
+                        ),
+                        payload.model_dump_json(),
+                        payload.created_at_utc.isoformat(),
+                        payload.updated_at_utc.isoformat(),
+                    ),
+                )
+                return True
+            existing = self._row_to_ntl_case(row)
+            merged = existing.model_copy(
+                update={
+                    "bus_id": record.bus_id,
+                    "dt_zone_id": record.dt_zone_id,
+                    "priority_score": record.priority_score,
+                    "class_probabilities": dict(record.class_probabilities),
+                    "attributed_kwh": record.attributed_kwh,
+                    "estimated_revenue_at_risk_usd": record.estimated_revenue_at_risk_usd,
+                    "recommended_team": record.recommended_team,
+                    "recommended_action": record.recommended_action,
+                    "evidence": dict(record.evidence),
+                    "auto_disconnect": False,
+                    "updated_at_utc": now,
+                }
+            )
+            conn.execute(
+                """
+                UPDATE ntl_inspection_cases
+                SET bus_id = ?, dt_zone_id = ?, recommended_team = ?,
+                    priority_score = ?, payload_json = ?, updated_at_utc = ?
+                WHERE case_id = ?
+                """,
+                (
+                    merged.bus_id,
+                    merged.dt_zone_id,
+                    merged.recommended_team.value,
+                    merged.priority_score,
+                    merged.model_dump_json(),
+                    now.isoformat(),
+                    merged.case_id,
+                ),
+            )
+            return False
+
+    def get_ntl_inspection_case(self, case_id: str) -> NtlInspectionCase | None:
+        self._require_open()
+        row = self._conn.execute(
+            "SELECT payload_json FROM ntl_inspection_cases WHERE case_id = ?",
+            (case_id,),
+        ).fetchone()
+        return self._row_to_ntl_case(row) if row is not None else None
+
+    def list_ntl_inspection_cases(
+        self,
+        *,
+        root_cause: NtlRootCauseClass | str | None = None,
+        status: NtlInspectionStatus | str | None = None,
+        limit: int = 100,
+    ) -> list[NtlInspectionCase]:
+        """Return durable NTL inspection cases priority-sorted descending."""
+        self._require_open()
+        if limit <= 0:
+            return []
+        clauses: list[str] = []
+        params: list[object] = []
+        root_value = (
+            root_cause.value
+            if isinstance(root_cause, NtlRootCauseClass)
+            else (str(root_cause) if root_cause is not None else "")
+        )
+        if root_value and root_value != "ALL":
+            clauses.append("root_cause_class = ?")
+            params.append(root_value)
+        status_value = (
+            status.value
+            if isinstance(status, NtlInspectionStatus)
+            else (str(status) if status is not None else "")
+        )
+        if status_value and status_value != "ALL":
+            if status_value == "CLOSED":
+                clauses.append(
+                    "status IN ('CONFIRMED_THEFT', 'CONFIRMED_METER_FAULT', "
+                    "'CONFIRMED_BILLING_ERROR', 'CLEARED_NO_ISSUE')"
+                )
+            else:
+                clauses.append("status = ?")
+                params.append(status_value)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(int(limit))
+        rows = self._conn.execute(
+            f"""
+            SELECT payload_json FROM ntl_inspection_cases{where}
+            ORDER BY priority_score DESC, meter_id ASC, rowid ASC
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
+        return [self._row_to_ntl_case(row) for row in rows]
+
+    def dispatch_ntl_inspection_case(
+        self,
+        case_id: str,
+        dispatcher_id: str,
+        crew_id: str,
+        notes: str = "",
+    ) -> NtlInspectionCase:
+        """Transition OPEN_FOR_INVESTIGATION -> DISPATCHED_TO_FIELD."""
+        self._require_open()
+        if not dispatcher_id.strip():
+            raise ValueError("dispatcher_id must be non-empty")
+        if not crew_id.strip():
+            raise ValueError("crew_id must be non-empty")
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM ntl_inspection_cases WHERE case_id = ?",
+                (case_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"NTL inspection case '{case_id}' does not exist")
+            record = self._row_to_ntl_case(row)
+            if record.status is not NtlInspectionStatus.OPEN_FOR_INVESTIGATION:
+                raise ValueError(
+                    f"NTL inspection case '{case_id}' is {record.status.value} "
+                    "and cannot be dispatched"
+                )
+            now = utc_now()
+            entry = f"DISPATCHED by {dispatcher_id} to crew {crew_id}"
+            if notes:
+                entry += f": {notes}"
+            updated = record.model_copy(
+                update={
+                    "status": NtlInspectionStatus.DISPATCHED_TO_FIELD,
+                    "dispatcher_id": dispatcher_id,
+                    "crew_id": crew_id,
+                    "dispatched_at_utc": now,
+                    "updated_at_utc": now,
+                    "notes": _append_note(record.notes, entry),
+                    "auto_disconnect": False,
+                }
+            )
+            conn.execute(
+                """
+                UPDATE ntl_inspection_cases
+                SET status = ?, dispatcher_id = ?, crew_id = ?,
+                    dispatched_at_utc = ?, payload_json = ?, updated_at_utc = ?
+                WHERE case_id = ?
+                """,
+                (
+                    updated.status.value,
+                    dispatcher_id,
+                    crew_id,
+                    now.isoformat(),
+                    updated.model_dump_json(),
+                    now.isoformat(),
+                    case_id,
+                ),
+            )
+            return updated
+
+    def close_ntl_inspection_case(
+        self,
+        case_id: str,
+        inspector_id: str,
+        outcome: NtlInspectionStatus | str,
+        notes: str = "",
+    ) -> NtlInspectionCase:
+        """Close an open/dispatched case into one of four terminal outcomes."""
+        self._require_open()
+        if not inspector_id.strip():
+            raise ValueError("inspector_id must be non-empty")
+        outcome_status = (
+            outcome
+            if isinstance(outcome, NtlInspectionStatus)
+            else NtlInspectionStatus(str(outcome))
+        )
+        if not is_terminal_ntl_status(outcome_status):
+            raise ValueError(
+                f"NTL inspection outcome must be a terminal closure state: {outcome}"
+            )
+        with self._transaction() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM ntl_inspection_cases WHERE case_id = ?",
+                (case_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"NTL inspection case '{case_id}' does not exist")
+            record = self._row_to_ntl_case(row)
+            if is_terminal_ntl_status(record.status):
+                raise ValueError(
+                    f"NTL inspection case '{case_id}' is already "
+                    f"{record.status.value} and cannot be closed"
+                )
+            if record.status not in (
+                NtlInspectionStatus.OPEN_FOR_INVESTIGATION,
+                NtlInspectionStatus.DISPATCHED_TO_FIELD,
+            ):
+                raise ValueError(
+                    f"NTL inspection case '{case_id}' is {record.status.value} "
+                    "and cannot be closed"
+                )
+            now = utc_now()
+            entry = f"CLOSED by {inspector_id} -> {outcome_status.value}"
+            if notes:
+                entry += f": {notes}"
+            updated = record.model_copy(
+                update={
+                    "status": outcome_status,
+                    "outcome": outcome_status,
+                    "inspector_id": inspector_id,
+                    "closed_at_utc": now,
+                    "updated_at_utc": now,
+                    "notes": _append_note(record.notes, entry),
+                    "auto_disconnect": False,
+                }
+            )
+            conn.execute(
+                """
+                UPDATE ntl_inspection_cases
+                SET status = ?, inspector_id = ?, outcome = ?,
+                    closed_at_utc = ?, payload_json = ?, updated_at_utc = ?
+                WHERE case_id = ?
+                """,
+                (
+                    updated.status.value,
+                    inspector_id,
+                    outcome_status.value,
+                    now.isoformat(),
+                    updated.model_dump_json(),
+                    now.isoformat(),
+                    case_id,
+                ),
+            )
             return updated
 
     # ---------------------- microgrid advisory outbox ---------------------- #

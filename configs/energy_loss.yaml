@@ -39,3 +39,23 @@ classification:
   hard_deficit_ratio: 0.12            # persistent deficit above 12 % is always NTL-suspect
   glitch_zero_read_fraction: 0.03     # >= 3 % zero-read active steps -> telemetry glitch
   glitch_ratio_std: 0.08
+
+root_cause_classifier:
+  plugin_name: "ntl_root_cause_classifier"
+  model_path: "data/models/ntl_root_cause_classifier.onnx"
+  manifest_path: "data/models/ntl_root_cause_classifier.manifest.json"
+  n_features: 12
+  training_samples_per_class: 600
+  test_fraction: 0.2
+  theft_probability_threshold: 0.55
+  flat_read_fraction_threshold: 0.25
+  commercial_gap_ratio_threshold: 0.05
+
+accounting:
+  default_collection_efficiency_pct: 96.5
+  default_tariff_usd_per_kwh: 0.14
+  priority_weight_classifier: 0.35
+  priority_weight_energy: 0.20
+  priority_weight_peer_zscore: 0.15
+  priority_weight_step_drop: 0.10
+  priority_weight_zone_residual: 0.20

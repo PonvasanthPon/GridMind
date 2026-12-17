@@ -49,6 +49,32 @@ class RankerConfig(_Frozen):
             raise ValueError(f"n_features must be {FEATURE_COUNT} for the canonical feature schema")
 
 
+class RootCauseClassifierConfig(_Frozen):
+    """8th ONNX plug-in - 4-class energy-accounting root-cause classifier."""
+
+    plugin_name: str = "ntl_root_cause_classifier"
+    model_path: str = "data/models/ntl_root_cause_classifier.onnx"
+    manifest_path: str = "data/models/ntl_root_cause_classifier.manifest.json"
+    n_features: int = Field(default=12, ge=1)
+    training_samples_per_class: int = Field(default=600, ge=20)
+    test_fraction: float = Field(default=0.2, gt=0.0, lt=0.5)
+    theft_probability_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    flat_read_fraction_threshold: float = Field(default=0.25, ge=0.0, le=1.0)
+    commercial_gap_ratio_threshold: float = Field(default=0.05, ge=0.0, le=1.0)
+
+
+class EnergyAccountingConfig(_Frozen):
+    """RDSS / DISCOM energy-accounting defaults (AT&C vs. NTL split)."""
+
+    default_collection_efficiency_pct: float = Field(default=96.5, gt=0.0, le=100.0)
+    default_tariff_usd_per_kwh: float = Field(default=0.14, gt=0.0, le=5.0)
+    priority_weight_classifier: float = Field(default=0.35, ge=0.0, le=1.0)
+    priority_weight_energy: float = Field(default=0.20, ge=0.0, le=1.0)
+    priority_weight_peer_zscore: float = Field(default=0.15, ge=0.0, le=1.0)
+    priority_weight_step_drop: float = Field(default=0.10, ge=0.0, le=1.0)
+    priority_weight_zone_residual: float = Field(default=0.20, ge=0.0, le=1.0)
+
+
 class ClassificationConfig(_Frozen):
     """Physical safety-net rules applied after the ONNX theft probability."""
 
@@ -77,6 +103,10 @@ class EnergyLossConfig(_Frozen):
         default_factory=FeatureExtractionConfig
     )
     ranker: RankerConfig = Field(default_factory=RankerConfig)
+    root_cause_classifier: RootCauseClassifierConfig = Field(
+        default_factory=RootCauseClassifierConfig
+    )
+    accounting: EnergyAccountingConfig = Field(default_factory=EnergyAccountingConfig)
     classification: ClassificationConfig = Field(default_factory=ClassificationConfig)
 
     def model_post_init(self, __context: object) -> None:

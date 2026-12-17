@@ -74,12 +74,15 @@ class SmartMeterReading(GridMindModel):
 
     ``true_interval_kwh`` is the un-corrupted ground truth.  It is populated only
     by benchmark/evaluation harnesses and is optional during live inference.
+    ``billed_interval_kwh`` is optional billing-system energy (when absent the
+    metered interval is treated as billed for commercial-gap accounting).
     """
 
     meter_id: str
     bus_id: str
     interval_kwh: float = Field(ge=0.0)
     true_interval_kwh: float | None = Field(default=None, ge=0.0)
+    billed_interval_kwh: float | None = Field(default=None, ge=0.0)
     observed: bool = True
     quality: SensorQualityFlag = SensorQualityFlag.OK
 

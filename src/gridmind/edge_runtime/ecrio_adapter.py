@@ -1333,7 +1333,12 @@ class EcrioAdapterService:
             for name, (_bus, kw) in runner.engine.get_load_kw_by_name().items()
         }
         ntl = NtlCoordinator(
-            loss_config, host, account_base_kw=account_base_kw, project_root=root
+            loss_config,
+            host,
+            account_base_kw=account_base_kw,
+            project_root=root,
+            topology_edges=runner.engine.get_topology_edges(),
+            source_bus=runner.engine.source_bus,
         )
         fusion = DecisionFusionEngine(self._decision_config)
         return GridMindEdgePipeline(

@@ -10,6 +10,13 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from gridmind.schemas.common import FaultType, GridMindModel, RiskLevel, UtcDatetime
+from gridmind.schemas.energy_accounting import (
+    DtZoneEnergyBalance,
+    EnergyAccountingWaterfall,
+    NtlInvestigationCandidate,
+    NtlRecommendedTeam,
+    NtlRootCauseClass,
+)
 from gridmind.schemas.monitoring import (
     BadDataCandidate,
     FeederObservabilityMap,
@@ -321,12 +328,13 @@ class DispatchPlanEvent(GridMindModel):
 
 
 class LossClassification(StrEnum):
-    """Module 5 per-account loss classification."""
+    """Module 5 per-account loss classification (backward-compatible)."""
 
     NORMAL = "NORMAL"
     METER_DRIFT = "METER_DRIFT"
     TECHNICAL_LOSS_VARIANCE = "TECHNICAL_LOSS_VARIANCE"
     SUSPECTED_NTL = "SUSPECTED_NTL"
+    COMMERCIAL_BILLING_DISCREPANCY = "COMMERCIAL_BILLING_DISCREPANCY"
 
 
 class SuspiciousAccountRecord(GridMindModel):
@@ -338,6 +346,14 @@ class SuspiciousAccountRecord(GridMindModel):
     classification: LossClassification
     estimated_missing_kwh: float = Field(ge=0.0)
     recommended_audit_action: str
+    root_cause_class: NtlRootCauseClass = NtlRootCauseClass.NORMAL
+    recommended_team: NtlRecommendedTeam = NtlRecommendedTeam.NO_ACTION
+    attributed_kwh: float = Field(default=0.0, ge=0.0)
+    revenue_at_risk_usd: float = Field(default=0.0, ge=0.0)
+    priority_score: float = Field(default=0.0, ge=0.0, le=100.0)
+    class_probabilities: dict[str, float] = Field(default_factory=dict)
+    dt_zone_id: str = ""
+    auto_disconnect: Literal[False] = False
 
 
 class NtlAuditEvent(GridMindModel):
@@ -359,6 +375,14 @@ class NtlAuditEvent(GridMindModel):
     unexplained_loss_pct: float
     suspicious_accounts: list[SuspiciousAccountRecord] = Field(default_factory=list)
     auto_disconnect: Literal[False] = False
+    accounting: EnergyAccountingWaterfall | None = None
+    dt_zones: list[DtZoneEnergyBalance] = Field(default_factory=list)
+    investigation_candidates: list[NtlInvestigationCandidate] = Field(
+        default_factory=list
+    )
+    commercial_billing_gap_kwh: float = Field(default=0.0, ge=0.0)
+    attributed_meter_drift_kwh: float = Field(default=0.0, ge=0.0)
+    attributed_suspected_ntl_kwh: float = Field(default=0.0, ge=0.0)
 
     @model_validator(mode="after")
     def _check_window(self) -> "NtlAuditEvent":

@@ -45,6 +45,7 @@ from gridmind.edge_runtime.onnx_plugin_host import OnnxPluginHost
 from gridmind.modules.energy_loss import (
     EnergyLossConfig,
     NtlCoordinator,
+    build_inspection_case,
     load_energy_loss_config,
 )
 from gridmind.modules.fault_flisr import FlisrConfig, FlisrCoordinator, load_flisr_config
@@ -222,7 +223,12 @@ class GridMindEdgePipeline:
             for name, (_bus, kw) in runner.engine.get_load_kw_by_name().items()
         }
         ntl_coordinator = NtlCoordinator(
-            loss_config, host, account_base_kw=account_base_kw, project_root=root
+            loss_config,
+            host,
+            account_base_kw=account_base_kw,
+            project_root=root,
+            topology_edges=runner.engine.get_topology_edges(),
+            source_bus=runner.engine.source_bus,
         )
 
         grid_monitor = GridMonitoringService(
@@ -462,6 +468,15 @@ class GridMindEdgePipeline:
         ntl_audit = self._ntl_coordinator.ingest(frame)
         if run_ntl_audit and ntl_audit is None and len(self._ntl_frames) >= 2:
             ntl_audit = self._ntl_coordinator.audit(list(self._ntl_frames))
+        if ntl_audit is not None:
+            for candidate in ntl_audit.investigation_candidates:
+                self._store.save_ntl_inspection_case(
+                    build_inspection_case(
+                        candidate,
+                        feeder_id=ntl_audit.feeder_id,
+                        created_at_utc=frame.timestamp_utc,
+                    )
+                )
 
         decision = self._fusion_engine.evaluate(
             frame=frame,
