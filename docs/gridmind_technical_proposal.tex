@@ -142,7 +142,7 @@
 
     This document presents the technical proposal, strategic alignment analysis, and architectural specification for \textbf{GRIDMIND}---a unified, software-only, Edge AI-powered digital twin platform for intelligent power distribution and renewable energy management. Developed explicitly as a high-value industrial vertical use case aligned with \textbf{Ecrio Inc.}'s Edge AI, Industrial IoT, and Real-Time Communications ecosystem (\texttt{iota-e}, \texttt{iota-dm}, \texttt{iota-dg}, and the Device Communication SDK), GRIDMIND consolidates five interconnected distribution-grid challenges into a single coherent platform: (1) Transformer Health \& Thermal-Risk Intelligence, (2) Distribution Fault Intelligence \& Self-Healing Restoration Simulation (FLISR), (3) Renewable Microgrid Energy Management, (4) Three-Phase Distribution Grid State Estimation, and (5) Non-Technical Loss (NTL) Detection.
 
-    Rather than assembling five disconnected machine-learning scripts behind a shared interface, all five modules operate over one common simulated distribution network (modeled via OpenDSS and pandapower), a unified virtual sensor telemetry pipeline, locally emulated ONNX Runtime Edge AI inference, an integrated decision-support engine, and an API adapter designed around Ecrio's \texttt{iota-e} architectural interfaces. Requiring zero physical electrical hardware, GRIDMIND establishes a rigorous, empirically verifiable blueprint demonstrating how Edge AI, power-system physics, and resilient real-time communications converge to elevate asset reliability, fault response, energy utilization, and commercial viability across modern distribution infrastructure.
+    Rather than assembling five disconnected machine-learning scripts behind a shared interface, all five modules operate over one common simulated distribution network (modeled via OpenDSS as the single authoritative three-phase unbalanced physics engine with a custom sparse Gauss-Newton WLS state estimator), a unified virtual sensor telemetry pipeline, locally emulated ONNX Runtime Edge AI inference, an integrated decision-support engine, and an API adapter designed around Ecrio's \texttt{iota-e} architectural interfaces. Requiring zero physical electrical hardware, GRIDMIND establishes a rigorous, empirically verifiable blueprint demonstrating how Edge AI, power-system physics, and resilient real-time communications converge to elevate asset reliability, fault response, energy utilization, and commercial viability across modern distribution infrastructure.
     \vspace{6pt}
   }%
 }
@@ -262,7 +262,7 @@ An exhaustive review of the underlying smart-distribution research corpus (\text
     Distribution Grid Intelligence & Power theft detection, grid digital twins, three-phase distribution state estimation \\
     Asset Health \& Predictive Maintenance & Distribution transformer monitoring, generator health prediction, remaining useful life (RUL) \\
     Grid Protection \& Resilience & Self-healing grids (FLISR), cascading failure prediction, black-start restoration \\
-    Renewable Energy Integration & Grid-forming inverters, microgrids, solar--wind--battery optimization \\
+    Renewable Energy Integration & Grid-forming inverters, microgrids, solar--battery optimization \\
     Advanced Grid Simulation & GPU-accelerated electromagnetic transient (EMT) solvers, hybrid EMT--phasor co-simulation \\
     Grid Optimization & AC security-constrained optimal power flow (AC-SCOPF), neural power-flow solvers, capacity expansion \\
     Cybersecurity & False-data injection attacks (FDIA), WAMS security, SCADA intrusion detection \\
@@ -329,7 +329,7 @@ Distribution transformers endure thermal overloading, insulation degradation, ab
 When a feeder fault occurs, operators must rapidly locate the fault, isolate the damaged segment, and reroute power to healthy sections. The commercial impact of Fault Location, Isolation, and Service Restoration (FLISR) is well established: National Grid publicly reports that FLISR deployments reduced customer outages during inclement weather by \textbf{10--11\%} across Massachusetts and New York~\cite{nationalgrid_flisr}. Pairing local Edge AI fault detection with real-time control-room escalation and field-engineer dispatch directly leverages Ecrio's detection-to-action communications stack~\cite{ecrio_edgecore}.
 
 \subsubsection{Rank 3 (4.4/5): Edge AI Renewable Microgrid Energy Management System}
-Variable solar/wind generation and dynamic demand require continuous coordination of battery energy storage and flexible loads to prevent curtailment, excessive battery cycling, peak-import spikes, and voltage violations. Running local forecasting and dispatch optimization on an industrial gateway preserves resilience even when cloud links drop, aligning directly with Ecrio's private 5G and remote energy initiatives~\cite{ecrio_saviah}.
+Variable solar PV generation and dynamic demand require continuous coordination of battery energy storage and flexible loads to prevent curtailment, excessive battery cycling, peak-import spikes, and voltage violations. Running local forecasting and dispatch optimization on an industrial gateway preserves resilience even when cloud links drop, aligning directly with Ecrio's private 5G and remote energy initiatives~\cite{ecrio_saviah}.
 
 \subsubsection{Rank 4 (4.1/5): Intelligent Distribution Monitoring and Three-Phase State Estimation}
 Distribution utilities frequently lack full sensor coverage across secondary feeders, obscuring voltage excursions, phase imbalances, reverse power flows, and topology shifts. Combining sparse smart-meter, transformer, and feeder measurements with three-phase state estimation reconstructs grid-wide visibility while feeding clean electrical state to downstream AI modules.
@@ -404,31 +404,31 @@ The defining architectural principle of GRIDMIND is a \textbf{single source of p
 
     % Layer 2: Physics Engine
     \node[layer, below=of grid] (sim) {
-      \textbf{\color{primary}Power System Simulation Engine} \;---\; \texttt{OpenDSS} (Multiphase Time-Series \& Faults) + \texttt{pandapower} (Power Flow, Topology \& State Estimation)
+      \textbf{\color{primary}Power System Simulation Engine} \;---\; \texttt{OpenDSS} (3-Phase Unbalanced Time-Series \& Faults) + Custom Sparse 3-Phase WLS (\texttt{scipy.sparse.linalg.splu})
     };
 
     % Layer 3: Virtual Sensor Engine
     \node[layer, below=of sim] (sensors) {
       \textbf{\color{primary}Virtual Sensor Data Engine \& Ingestion Pipeline} \;(\texttt{MQTT} / \texttt{FastAPI})\\
-      \footnotesize Voltage \& Current Telemetry \textbullet{} Transformer Thermal Signals \textbullet{} Smart Meter Streams \textbullet{} PV/Wind Profiles \textbullet{} BESS SoC \& Breaker States
+      \footnotesize Voltage \& Current Telemetry \textbullet{} Transformer Thermal Signals \textbullet{} Smart Meter Streams \textbullet{} Solar PV Profiles \textbullet{} BESS SoC \& Breaker States
     };
 
     % Layer 4: 5 Edge AI Modules
     \node[module, below=9mm of sensors.south, xshift=-6.0cm] (m1) {\textbf{\color{primary}1. Transformer}\\\textbf{\color{primary}Intelligence}\\Thermal Stress \&\\Anomaly Risk};
     \node[module, right=3.2mm of m1] (m2) {\textbf{\color{primary}2. Fault}\\\textbf{\color{primary}Intelligence}\\Detection, Isolation\\\& FLISR};
-    \node[module, right=3.2mm of m2] (m3) {\textbf{\color{primary}3. Renewable}\\\textbf{\color{primary}Management}\\PV/Wind Forecast\\\& BESS Dispatch};
+    \node[module, right=3.2mm of m2] (m3) {\textbf{\color{primary}3. Renewable}\\\textbf{\color{primary}Management}\\PV/Load Forecast\\\& BESS Dispatch};
     \node[module, right=3.2mm of m3] (m4) {\textbf{\color{primary}4. Grid}\\\textbf{\color{primary}Visibility}\\3-Phase State\\Estimation};
     \node[module, right=3.2mm of m4] (m5) {\textbf{\color{primary}5. Energy Loss}\\\textbf{\color{primary}Intelligence}\\NTL \& Metering\\Audit};
 
     \begin{scope}[on background layer]
       \node[rectangle, rounded corners=3pt, draw=accent, dashed, line width=0.9pt,
             fill=accent!7, fit=(m1)(m2)(m3)(m4)(m5), inner sep=6pt,
-            label={[font=\sffamily\footnotesize\bfseries, text=accent, yshift=1pt]above:LOCALLY EMULATED EDGE AI INTELLIGENCE LAYER (ONNX Runtime / Scikit-learn / PyTorch)}] (ai_box) {};
+            label={[font=\sffamily\footnotesize\bfseries, text=accent, yshift=1pt]above:LOCALLY EMULATED EDGE AI INTELLIGENCE LAYER (ONNX Runtime / Scikit-learn / SciPy)}] (ai_box) {};
     \end{scope}
 
     % Layer 5: Decision Support
     \node[layer, below=8mm of ai_box] (decision) {
-      \textbf{\color{primary}Integrated Decision Support Engine} \;(\texttt{SQLite} / \texttt{PostgreSQL} Event Store)\\
+      \textbf{\color{primary}Integrated Decision Support Engine} \;(\texttt{SQLite} WAL Event Store)\\
       \footnotesize Composite Risk Scoring \textbullet{} Operator-Approved Switching Plans \textbullet{} Load/BESS Dispatch \textbullet{} Alert Prioritization \textbullet{} Offline Resilience Buffer
     };
 
@@ -457,7 +457,7 @@ The defining architectural principle of GRIDMIND is a \textbf{single source of p
 
   \end{tikzpicture}%
   }
-  \caption{GRIDMIND unified multi-layer software architecture showing the shared OpenDSS/pandapower physics backbone, five coupled Edge AI modules, decision support engine, Ecrio-compatible API adapter, and closed-loop simulation feedback.}
+  \caption{GRIDMIND unified multi-layer software architecture showing the shared OpenDSS three-phase physics backbone with custom sparse WLS state estimation, five coupled Edge AI modules, decision support engine, Ecrio-compatible API adapter, and closed-loop simulation feedback.}
   \label{fig:architecture}
 \end{figure}
 
@@ -490,24 +490,24 @@ Monitors simulated per-phase currents, load factor $K(t) = I(t)/I_{\text{rated}}
 \begin{equation}
   \tau_{\text{oil}} \frac{d\Delta\theta_{\text{oil}}}{dt} + \Delta\theta_{\text{oil}} \;=\; \Delta\theta_{\text{oil},R} \left( \frac{K(t)^2 R + 1}{R + 1} \right)^{n},
 \end{equation}
-where $\tau_{\text{oil}}$ is the oil thermal time constant, $\Delta\theta_{\text{oil},R}$ is rated top-oil rise, $R$ is the ratio of load loss to no-load loss, and $n$ is the cooling exponent. An ONNX-deployed anomaly detector evaluates thermal residuals and loading trends to generate composite health scores and prioritized inspection recommendations.
+where $\tau_{\text{oil}}$ is the oil thermal time constant, $\Delta\theta_{\text{oil},R}$ is rated top-oil rise, $R$ is the ratio of load loss to no-load loss, and $n$ is the cooling exponent. An ONNX-deployed anomaly detector---a \texttt{StandardScaler + RandomForestClassifier} pipeline (80 trees, depth 8) exported via \texttt{skl2onnx}---evaluates thermal residuals, phase unbalance, and loading trends to generate composite health scores and prioritized inspection recommendations.
 
 \subsubsection{Module 2: Fault Intelligence and Self-Healing Restoration (FLISR)}
-Continuously monitors three-phase feeder currents, bus voltages, and breaker status indicators for short-circuit signatures (single-line-to-ground, line-to-line, and three-phase faults). Upon detection, the module localizes the faulted feeder section, identifies downstream unserved customers, and searches tie-switch reconfiguration candidates in OpenDSS/pandapower to restore unaffected segments while verifying thermal and voltage constraints. All switching proposals remain strictly advisory and subject to simulated operator approval and protection-system safety checks.
+Continuously monitors three-phase feeder currents, bus voltages, and breaker status indicators for short-circuit signatures (single-line-to-ground, line-to-line, and three-phase faults). Upon detection, the module localizes the faulted switch-bounded zone on a NetworkX topology graph using the deepest branch-current surge path and voltage-sag evidence, identifies downstream unserved customers, and searches tie-switch reconfiguration candidates in OpenDSS to restore unaffected segments while verifying radiality, thermal, and voltage constraints. All switching proposals remain strictly advisory and subject to simulated operator approval and protection-system safety checks.
 
 \subsubsection{Module 3: Renewable Energy and Microgrid Management}
-Combines short-term solar PV and wind generation forecasts with load demand predictions to compute optimal battery energy storage (BESS) charging/discharging schedules $P_{\text{BESS}}(t)$ and flexible load curtailment. Dispatch minimizes operational cost and renewable curtailment subject to battery state-of-charge (SoC) dynamics and network bounds:
+Combines a 4-hour-ahead (16 $\times$ 15-min) rooftop solar PV and feeder load forecast---implemented as an ONNX \texttt{PolynomialFeatures(2) + StandardScaler + Ridge} pipeline---with load demand predictions to compute optimal battery energy storage (BESS) charging/discharging schedules $P_{\text{BESS}}(t)$ and flexible-load curtailment. Dispatch is solved with HiGHS MILP (\texttt{scipy.optimize.milp}) to minimize operational cost and renewable curtailment subject to battery state-of-charge (SoC) dynamics and network bounds:
 \begin{equation}
   \text{SoC}(t + \Delta t) = \text{SoC}(t) + \frac{\eta_c P_{\text{ch}}(t) - P_{\text{dis}}(t)/\eta_d}{E_{\text{cap}}} \Delta t, \qquad \text{SoC}_{\min} \le \text{SoC}(t) \le \text{SoC}_{\max},
 \end{equation}
 while honoring transformer loading headroom flagged by Module~1 and bus voltage limits estimated by Module~4.
 
 \subsubsection{Module 4: Grid Visibility Intelligence (Three-Phase Distribution State Estimation)}
-Distribution feeders rarely enjoy ubiquitous real-time telemetry. Module~4 ingests sparse, noisy, and asynchronously delayed virtual measurements $z$ (substation SCADA, selected smart meters, and transformer monitors) and estimates the full network voltage magnitude and phase-angle state vector $x$ using Weighted Least Squares (WLS) / pandapower state estimation:
+Distribution feeders rarely enjoy ubiquitous real-time telemetry. Module~4 ingests sparse, noisy, and asynchronously delayed virtual measurements $z$ (substation SCADA, selected smart meters, and transformer monitors) and estimates the full network voltage magnitude and phase-angle state vector $x$ using a custom sparse three-phase Gauss-Newton Weighted Least Squares (WLS) estimator solved with \texttt{scipy.sparse.linalg.splu} on the OpenDSS network model:
 \begin{equation}
   \hat{x} \;=\; \arg\min_{x} \; \bigl(z - h(x)\bigr)^{\top} W^{-1} \bigl(z - h(x)\bigr),
 \end{equation}
-where $h(x)$ denotes the nonlinear power-flow measurement equations and $W$ is the measurement error covariance matrix. The reconstructed state supplies clean feeder conditions to all sibling modules.
+where $h(x)$ denotes the nonlinear power-flow measurement equations and $W$ is the measurement error covariance matrix. \texttt{pandapower} was deliberately excluded because its standard WLS solver is single-phase positive-sequence and models the external grid as an ideal zero-impedance slack bus; the custom estimator preserves three-phase unbalance and finite Thevenin source impedance. The reconstructed state supplies clean feeder conditions to all sibling modules.
 
 \subsubsection{Module 5: Energy Loss Intelligence (Non-Technical Loss Detection)}
 Performs periodic energy-balance reconciliation between feeder/transformer head-end energy supplied ($E_{\text{sup}}$), aggregated downstream consumer smart-meter readings ($\sum_j E_{\text{meter},j}$), and physics-estimated technical line and transformer losses ($\hat{E}_{\text{tech}}$):
@@ -521,7 +521,7 @@ Combining energy-balance residuals with ML consumption-pattern anomaly scoring r
 % ============================================================================
 \section{Cross-Module Operational Scenarios and Field Workflow}
 
-To verify that GRIDMIND operates as a genuinely integrated platform rather than five isolated utilities, the prototype will demonstrate three multi-module scenarios plus an end-to-end field-maintenance lifecycle.
+To verify that GRIDMIND operates as a genuinely integrated platform rather than five isolated utilities, the prototype demonstrates three multi-module scenarios plus an end-to-end field-maintenance lifecycle.
 
 \subsection{Scenario A: Progressive Transformer Thermal Overload and Coordinated Relief}
 \begin{enumerate}
@@ -573,17 +573,17 @@ A strict constraint of this project is \textbf{100\% software-based execution}. 
     \toprule
     \textbf{Physical Grid Component} & \textbf{Software-Only Implementation in GRIDMIND} \\
     \midrule
-    Distribution feeders \& substations & Multiphase IEEE test feeder models in OpenDSS and pandapower \\
+    Distribution feeders \& substations & Multiphase IEEE test feeder models in OpenDSS (sole authoritative three-phase unbalanced engine) \\
     Distribution transformers & Electrical impedance + electro-thermal oil/hot-spot differential models \\
     Current \& voltage sensors (CTs/PTs) & Virtual telemetry generators with configurable noise, drift, and latency \\
     Smart electricity meters & Synthetic consumer load profiles and metering streams \\
-    Solar PV \& wind turbines & Time-series irradiance/PV and mathematical wind generation profiles \\
+    Rooftop solar PV \& controllable loads & Deterministic scenario-YAML PV generation profiles and flexible-load shed schedules \\
     Battery energy storage (BESS) & Software SoC, power-limit, and round-trip efficiency models \\
     Circuit breakers \& tie switches & Simulated binary switching states and topology reconfiguration \\
     Electrical fault conditions & Programmatically injected short-circuit scenarios in OpenDSS \\
-    Industrial communication network & Local MQTT broker and REST/FastAPI message queues \\
-    Edge AI gateway device & Locally emulated container/process executing ONNX Runtime inference \\
-    Operations control center & Interactive Streamlit web dashboard backed by SQLite/PostgreSQL \\
+    Industrial communication network & Local MQTT broker / \texttt{InMemoryTelemetryBroker} fallback and REST/FastAPI message queues \\
+    Edge AI gateway device & Locally emulated process executing ONNX Runtime inference \\
+    Operations control center & Interactive Streamlit + Plotly dashboard backed by SQLite WAL \\
     \bottomrule
   \end{tabularx}
 \end{table}
@@ -601,21 +601,21 @@ Table~\ref{tab:stack} defines the lean, production-aligned open-source technolog
     \textbf{Layer / Role} & \textbf{Selected Technology} & \textbf{Engineering Justification} \\
     \midrule
     Core Language & Python & Unified ecosystem across simulation APIs, ML, and backend services \\
-    Distribution Simulation & OpenDSS~\cite{epri_opendss} & Purpose-built by EPRI for multiphase distribution power flow, time-series analysis, faults, DERs, storage, and FLISR studies \\
-    Power Flow \& SE & pandapower~\cite{pandapower_docs} & Clean Python API for power flow, WLS state estimation, short-circuit analysis, and network topology checks \\
-    Numerical \& Data & NumPy, Pandas & Vectorized time-series processing and telemetry feature engineering \\
-    Machine Learning & Scikit-learn, PyTorch & Interpretable anomaly detection, forecasting, and deep models where warranted \\
+    Distribution Simulation & OpenDSS~\cite{epri_opendss} & Sole authoritative three-phase unbalanced physics engine via \texttt{opendssdirect.py} / \texttt{dss-python}~\cite{dss_extensions}; multiphase time-series, faults, DERs, storage, and FLISR studies \\
+    State Estimation \& Topology & Custom sparse 3-phase Gauss-Newton WLS (\texttt{scipy.sparse.linalg.splu}) + NetworkX & Three-phase unbalanced WLS over the OpenDSS network model; \texttt{pandapower} deliberately excluded (single-phase balanced WLS, ideal zero-impedance slack bus) \\
+    Numerical \& Data & NumPy, Pandas, SciPy & Vectorized time-series processing, sparse linear solves, and HiGHS MILP (\texttt{scipy.optimize.milp}) \\
+    Machine Learning & Scikit-learn $\rightarrow$ ONNX Runtime & \texttt{StandardScaler + RandomForestClassifier} (M1 and M5); \texttt{PolynomialFeatures(2) + StandardScaler + Ridge} (M3); exported via \texttt{skl2onnx} \\
     Edge Inference Runtime & ONNX Runtime & Portable, low-overhead local inference emulating industrial edge deployment \\
     Telemetry \& APIs & MQTT, FastAPI & Decoupled pub/sub sensor streaming and clean inter-module REST contracts \\
-    Persistence & SQLite / PostgreSQL & Reliable storage for historical telemetry, alerts, and inspection logs \\
-    Operational UI & Streamlit & Rapid, interactive unified dashboard for live monitoring and scenario playback \\
+    Persistence & SQLite (WAL mode) & Transactional offline FIFO outbox and alert/inspection logs \\
+    Operational UI & Streamlit, Plotly & Rapid, interactive unified dashboard for live monitoring and scenario playback \\
     \bottomrule
   \end{tabularx}
 \end{table}
 
 \subsection{Ecrio \texttt{iota-e} Interface Alignment and Attribution Integrity}
 
-Ecrio's \texttt{iota-e} platform is publicly documented as an API-driven Edge AI workload framework supporting modular AI model plug-ins, industrial data processing, alert management, and real-time communications~\cite{ecrio_products}. GRIDMIND will implement a clean, well-documented \textbf{generic API adapter layer} conforming to these architectural patterns---exposing standardized endpoints for telemetry ingestion, ONNX model plugin execution, prioritized alert emission, offline event buffering, and mobile/smart-glass payload formatting.
+Ecrio's \texttt{iota-e} platform is publicly documented as an API-driven Edge AI workload framework supporting modular AI model plug-ins, industrial data processing, alert management, and real-time communications~\cite{ecrio_products}. GRIDMIND implements a clean, well-documented \textbf{generic API adapter layer} conforming to these architectural patterns---exposing standardized endpoints for telemetry ingestion, ONNX model plugin execution, prioritized alert emission, offline event buffering, and mobile/smart-glass payload formatting.
 
 \takeaway{Attribution Integrity}{The prototype emulates edge-computing behavior in software and exposes an Ecrio-compatible integration adapter. It does not falsely claim proprietary Ecrio SDK execution unless company-provided SDK access and hardware targets are made available during engagement.}
 
@@ -634,11 +634,11 @@ Attempting to engineer five deep subsystems simultaneously introduces unnecessar
     \toprule
     \textbf{Stage} & \textbf{Engineering Focus} & \textbf{Concrete Milestone Deliverables} \\
     \midrule
-    Stage 1 & Simulated Distribution Network \& Virtual Sensor Infrastructure & Standard IEEE test feeder running in OpenDSS/pandapower; virtual sensor engine emitting timestamped MQTT telemetry with configurable noise and load/DER profiles \\
-    Stage 2 & Grid State Estimation \& Transformer Intelligence & Working WLS three-phase state estimator; electro-thermal transformer model; ONNX-exported thermal-risk and anomaly-detection inference engine \\
+    Stage 1 & Simulated Distribution Network \& Virtual Sensor Infrastructure & Standard IEEE test feeder running in OpenDSS as the sole authoritative three-phase unbalanced solver with deterministic virtual sensor and MQTT/\texttt{InMemoryTelemetryBroker} telemetry \\
+    Stage 2 & Grid State Estimation \& Transformer Intelligence & Working custom sparse three-phase WLS state estimator; electro-thermal transformer model; ONNX-exported thermal-risk and anomaly-detection inference engine \\
     Stage 3 & Fault Detection \& Self-Healing Restoration Simulation & Automated short-circuit injection harness; fault detection and localization logic; FLISR tie-switch restoration evaluator with operator-approval workflow \\
-    Stage 4 & Renewable Energy Management \& Non-Technical Loss Detection & Short-term PV/load forecasting and BESS/flexible-load optimizer; feeder energy-balance reconciliation and NTL anomaly ranking engine \\
-    Stage 5 & Integrated Decision Engine, Ecrio Adapter \& Unified Dashboard & Cross-module decision fusion; Ecrio \texttt{iota-e} compatible API adapter with offline-sync simulation; unified Streamlit dashboard and full baseline-vs-GRIDMIND benchmarks \\
+    Stage 4 & Renewable Energy Management \& Non-Technical Loss Detection & Short-term solar PV/load forecasting and HiGHS BESS/flexible-load optimizer; feeder energy-balance reconciliation and NTL anomaly ranking engine \\
+    Stage 5 & Integrated Decision Engine, Ecrio Adapter \& Unified Dashboard & Cross-module decision fusion; Ecrio \texttt{iota-e} compatible API adapter with offline-sync simulation; unified Streamlit dashboard and full Baseline-vs-GRIDMIND empirical benchmarks (24 h Scenarios A \& C, 6 h Scenario B, plus 7-day EMS bounds verification) \\
     \bottomrule
   \end{tabularx}
 \end{table}
@@ -648,9 +648,9 @@ Attempting to engineer five deep subsystems simultaneously introduces unnecessar
 % ============================================================================
 \section{Experimental Validation, Metrics, and Engineering Guardrails}
 
-\subsection{Baseline vs. Proposed Experimental Protocol}
+\subsection{Baseline vs. GRIDMIND Experimental Validation}
 
-Visual dashboards alone are insufficient for executive or senior-engineering sign-off. GRIDMIND will be validated through reproducible, controlled simulation experiments comparing two configurations on identical load, weather, fault, and anomaly profiles:
+Visual dashboards alone are insufficient for executive or senior-engineering sign-off. GRIDMIND is validated through reproducible, controlled simulation experiments comparing two configurations on identical load, weather, fault, and anomaly profiles:
 
 \begin{itemize}
   \setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}
@@ -658,24 +658,50 @@ Visual dashboards alone are insufficient for executive or senior-engineering sig
   \item \textbf{GRIDMIND Platform:} Full five-module Edge AI digital twin with cross-module state sharing, predictive thermal alerting, FLISR restoration scoring, dynamic BESS/load optimization, and NTL anomaly ranking.
 \end{itemize}
 
-All quantitative gains will be established strictly through empirical simulation runs; no performance improvements are assumed or fabricated in advance. Table~\ref{tab:metrics} defines the exact evaluation metrics tracked per module.
+All quantitative gains are established strictly through empirical simulation runs generated live by \texttt{gridmind.benchmarks.evaluate}; no performance improvement is assumed or fabricated. Table~\ref{tab:metrics} summarizes the validated metric scope, and Table~\ref{tab:results} reports the committed \texttt{v1.0.0} Baseline-vs.-GRIDMIND results from \texttt{reports/benchmark\_results.json} (seed \texttt{20260401}, Python \texttt{3.12.16}, \texttt{proprietary\_sdk\_used: false}).
 
 \begin{table}[!htbp]
   \centering
-  \caption{Module-level quantitative evaluation metrics for empirical validation.}
+  \caption{Module-level quantitative evaluation metrics validated for GRIDMIND \texttt{v1.0.0}.}
   \label{tab:metrics}
-  \begin{tabularx}{\linewidth}{@{} L{4.2cm} X @{}}
+  \begin{tabularx}{\linewidth}{@{} L{3.4cm} X @{}}
     \toprule
-    \textbf{GRIDMIND Module} & \textbf{Primary Quantitative Evaluation Metrics} \\
+    \textbf{GRIDMIND Module} & \textbf{Validated Quantitative Evaluation Metrics} \\
     \midrule
-    1. Transformer Intelligence & Oil/hot-spot temperature estimation error (MAE/RMSE); abnormal-condition detection precision, recall, F1-score, and lead time prior to thermal limit breach \\
-    2. Fault Intelligence (FLISR) & Fault detection accuracy; fault-section localization accuracy; simulated service restoration time and percentage of unaffected load restored \\
-    3. Renewable Energy Management & Net energy cost reduction; renewable curtailment reduction; count/duration of bus voltage violations; peak transformer loading reduction \\
-    4. Grid Visibility (State Est.) & Bus voltage magnitude and phase-angle estimation error (RMSE); robustness under increasing measurement sparsity, noise, and communication delay \\
-    5. Energy Loss Intelligence & Suspicious NTL detection precision, recall, and false-positive rate across varying technical-loss and meter-error baselines \\
+    1. Transformer Intelligence & C57.91 $F_{AA}$/steady-state validation; early-warning lead before static $120\,^{\circ}$C alarm; synthetic holdout precision/recall; peak hot-spot, zero-headroom steps, and M1$\rightarrow$M3 peak import/transformer reduction \\
+    2. Fault Intelligence (FLISR) & Fault detection/classification (SLG, LL, three-phase); zone localization and unserved kW; restored load percentage; radiality and OpenDSS power-flow pass rates; false positives on healthy steps and Scenarios A+C; planning latency; operator approval \\
+    3. Renewable Energy Management & Held-out PV/load forecast MAE/RMSE; peak import and transformer-loading reduction; PV curtailment; SoC/inverter violations; midday maximum voltage; MILP solve latency; 672-step 7-day closed-loop bound verification \\
+    4. Grid Visibility (State Est.) & Bus voltage RMSE and bad-data bias detection/rejection; deterministic multi-seed robustness at sparse observability and varied load/noise levels; median solve time \\
+    5. Energy Loss Intelligence & Energy-balance residual closure; suspected theft account identification, drift separation, and clean-control false positives; model holdout precision/recall/F1/ROC-AUC; \texttt{auto\_disconnect: false} \\
+    6. Edge Offline Resilience & Offline buffered/synced/dropped/duplicate alert counts; unified pipeline latency; ONNX plug-in load count and inference error count \\
     \bottomrule
   \end{tabularx}
 \end{table}
+
+\begin{table}[!htbp]
+  \centering
+  \small
+  \caption{Committed \texttt{v1.0.0} Baseline vs. GRIDMIND empirical results (seed 20260401, Python 3.12.16, \texttt{proprietary\_sdk\_used: false}).}
+  \label{tab:results}
+  \begin{tabularx}{\linewidth}{@{} L{1.35cm} L{3.05cm} L{3.15cm} X @{}}
+    \toprule
+    \textbf{Module} & \textbf{Metric} & \textbf{Baseline} & \textbf{GRIDMIND (verified)} \\
+    \midrule
+    M4 & Voltage RMSE, IEEE 13 (30\% obs, 1\% noise) & 0.02347 p.u. & 0.00832 p.u. (64.53\% lower); +0.10 p.u. bias flagged vs.\ not detected; median solve 0.499 ms \\
+    M4 & Voltage RMSE, IEEE 123 (30.30\% obs, 1\% noise) & 0.02350 p.u. & 0.00930 p.u. (60.42\% lower); post-rejection 0.00933 p.u.; median solve 1.203 ms \\
+    M1 & Thermal early warning (Scenario A, 96 steps) & Static 120\,$^{\circ}$C alarm at step 56 & Warning at step 52 (+4 steps / +60 min lead); peak hot-spot 158.34\,$^{\circ}$C; 23 zero-headroom steps \\
+    M1+3 & Peak import / transformer loading (Scenario A) & 5,225.73 kW / 6,065.77 kVA & 5,124.29 kW / 5,966.36 kVA (1.94\% import reduction); 5,334.47 kWh load shed; 544.24 kWh BESS discharge \\
+    M2 & FLISR restoration (Scenario B, 2 fault events) & 0 / 3,400 kW restored (manual) & 1,745 / 3,400 kW (51.32\%); radiality/PF 100\%/100\%; 0 false positives; operator approval required; median planning 6.24 ms \\
+    M3 & Peak import / transformer loading (Scenario C, 96 steps) & 2,357.01 kW / 2,397.55 kVA & 2,242.48 kW / 2,291.20 kVA ($-$4.86\% import / $-$4.44\% transformer); curtailment 0.000 kWh; SoC/inverter violations 0/0; MILP median 24.08 ms \\
+    M3 & 7-day closed-loop EMS bounds & Fixed schedule reference & 672 steps with 0 SoC and 0 inverter bound violations; midday max voltage 1.0445 $\rightarrow$ 1.0435 p.u. \\
+    M5 & NTL audit (Scenario C) & 0 theft accounts identified & 3 theft accounts (s48, s49b, s47); residual 2,832.62 kWh (5.296\%); s50c separated as \texttt{METER\_DRIFT}; clean-control false theft flags 0; \texttt{auto\_disconnect: false} \\
+    Edge & WAN outage store-and-forward (steps 40--79) & 35 dropped, 0 recovered & 35 buffered offline, 35 synced on reconnect; 0 drops, 0 duplicates; pipeline median 14.95/34.01 ms (IEEE 13/123); 3 ONNX plug-ins, 0 errors \\
+    ONNX & Measured p50 inference latency & --- & \texttt{transformer\_risk} 0.0150 ms; \texttt{pv\_load\_forecast} 0.0919 ms; \texttt{ntl\_ranker} 0.2022 ms (\texttt{CPUExecutionProvider}) \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+End-to-end empirical benchmarks cover 24-hour Scenarios~A and~C (96 $\times$ 15-min steps on IEEE 13 and IEEE 123 respectively) and the 6-hour Scenario~B (24 steps on IEEE 123), complemented by a separate 7-day (672-step) closed-loop EMS constraint verification. Docker Compose packaging is structurally verified by the packaging tests, while local execution on non-Docker hosts uses \texttt{scripts/run\_local\_stack.py} with the \texttt{InMemoryTelemetryBroker} fallback (the live Mosquitto round-trip test auto-skips when no broker is listening on \texttt{127.0.0.1:1883}).
 
 \subsection{Engineering Guardrails and Scientific Honesty}
 
@@ -718,10 +744,10 @@ National Grid, ``Fault Location, Isolation and Service Restoration (FLISR),'' In
 Press Information Bureau (PIB), Ministry of Power, Government of India, ``Revamped Distribution Sector Scheme (RDSS) and AT\&C Loss Reduction Update,'' Official Press Release. Available: \url{https://www.pib.gov.in/PressReleasePage.aspx?PRID=2246897&lang=1&reg=6}
 
 \bibitem{epri_opendss}
-Electric Power Research Institute (EPRI), ``OpenDSS: Open-Source Distribution System Simulator,'' Official Documentation. Available: [https://www.epri.com/pages/sa/opendss]
+Electric Power Research Institute (EPRI), ``OpenDSS: Open-Source Distribution System Simulator,'' Official Documentation. Available: \url{https://www.epri.com/pages/sa/opendss}
 
-\bibitem{pandapower_docs}
-University of Kassel and Fraunhofer IEE, ``pandapower: An Open-Source Python Tool for Convenient Modeling, Analysis, and Optimization of Electric Power Systems,'' Official Documentation. Available: [https://pandapower.readthedocs.io/en/latest/]
+\bibitem{dss_extensions}
+DSS-Extensions, ``OpenDSS Python APIs: \texttt{opendssdirect.py} and \texttt{dss-python},'' Official Documentation. Available: \url{https://dss-extensions.org/python_apis.html}
 
 \end{thebibliography}
 

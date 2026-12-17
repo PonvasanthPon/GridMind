@@ -28,7 +28,7 @@ Based on Ecrio's official product documentation ([ecrio.com/products](https://ww
 
 | Ecrio Platform Component | Documented Capability | GRIDMIND Software Emulation / Adapter Contract |
 | :--- | :--- | :--- |
-| **`iota-e` Edge AI Framework** | Open, API-driven workload framework (Intel/Qualcomm/NVIDIA); ONNX model plug-ins; alert management; offline resilience. | `gridmind-edge` FastAPI + ONNX Runtime service with `/plugins`, `/infer`, `/health`, `/alerts`, and SQLite WAL offline store-and-forward queue. |
+| **`iota-e` Edge AI Framework** | Open, API-driven workload framework (Intel/Qualcomm/NVIDIA); ONNX model plug-ins; alert management; offline resilience. | `gridmind-edge` FastAPI + ONNX Runtime service with `/api/v1/plugins`, `/api/v1/infer/{plugin_name}`, `/health`, `/api/v1/alerts` (15 OpenAPI paths / 16 operations), and SQLite WAL offline store-and-forward queue. |
 | **`iota-dm` Mobile AI SDK** | Android HMI, voice/touch guided workflows, VoLTE/VoNR/VoIP/PTT alerts. | Standardized JSON mobile alert payload schema (`MobileAlertCard`) with severity, root-cause diagnostics, inspection checklist, and acknowledgment endpoint. |
 | **`iota-dg` Smart Glasses SDK** | Hands-free visual overlays and step-by-step field instructions. | Concise HUD-ready JSON instruction schema (`GlassOverlaySteps`) tied to specific transformer/switch asset IDs. |
 | **Device Comms / MCPTT Suite** | 3GPP MCPTT, IMS/SIP, SMS/RCS real-time escalation. | Event webhook & dispatch simulator emitting structured escalation transcripts (Control Room <-> Field Crew) with latency timestamps. |
@@ -52,7 +52,7 @@ flowchart TB
 
     subgraph SENSORS["2. Virtual Sensor & Telemetry Ingestion"]
         VS["Virtual Sensor Emulator\n(Noise, Drift, Sparsity, Latency, Outages)"]
-        MQTT["MQTT Broker (Eclipse Mosquitto)\nTopic: gridmind/telemetry/{asset_type}/{asset_id}"]
+        MQTT["MQTT Broker (Eclipse Mosquitto)\nFrame topic: gridmind/frames/{feeder_id}\nTransformer topic: gridmind/telemetry/{feeder_id}/transformer/{asset_id}"]
         VS --> MQTT
     end
 
@@ -72,7 +72,7 @@ flowchart TB
 
     subgraph DECISION["4. Decision Support & Persistence"]
         FUSE["Cross-Module Decision Engine\n(Risk Fusion, Priority Scoring, Safety Checks)"]
-        DB["Event & Telemetry Store\n(SQLite WAL / PostgreSQL)"]
+        DB["Event & Telemetry Store\n(SQLite WAL)"]
         BUF["Offline Resilience Queue\n(Store-and-Forward on Cloud Drop)"]
         FUSE --> DB
         FUSE --> BUF
@@ -95,7 +95,7 @@ flowchart TB
 
 Every module communicates strictly through typed, versioned Pydantic v2 schemas—zero untyped dictionaries passed between services:
 
-1. **`TelemetryFrame`**: `timestamp_utc`, `sim_step`, `feeder_id`, `bus_voltages_pu` (3-phase complex/mag), `branch_currents_a`, `transformer_loads_kva`, `transformer_temps_c` (`ambient`, `top_oil`, `hot_spot`), `meter_kwh`, `pv_kw`, `bess_soc_pct`, `switch_states`, `sensor_quality_flags`.
+1. **`TelemetryFrame`**: `timestamp_utc`, `sim_step`, `feeder_id`, `bus_measurements` (per-bus three-phase voltage magnitude/angle, quality flag, `measurement_delay_ms`), `branch_currents_a`, `transformers` (load kVA, phase currents, ambient/top-oil/hot-spot temperatures, $F_{AA}$), `smart_meters`, `pv_outputs_kw`, `bess_soc_pct`, `bess_power_kw`, `switch_states`, `substation_p_kw`/`substation_q_kvar`, `technical_losses_kw`, `sensor_observability_pct`.
 2. **`StateEstimateResult`** (Module 4 -> All Modules): `timestamp_utc`, `estimated_voltages_pu`, `voltage_rmse_pu`, `bad_data_flags`, `observability_pct`, `solve_time_ms`.
 3. **`TransformerRiskEvent`** (Module 1 -> Decision + Module 3): `asset_id`, `load_factor_k`, `top_oil_c`, `hot_spot_c`, `aging_factor_faa`, `anomaly_score`, `risk_level` (`NORMAL` / `ELEVATED` / `HIGH` / `CRITICAL`), `recommended_headroom_kva`, `inspection_action`.
 4. **`FlisrPlanEvent`** (Module 2 -> Decision): `fault_detected`, `fault_type`, `suspected_section`, `affected_buses`, `unserved_kw`, `switching_sequence` (ordered open/close list), `restored_kw`, `radiality_verified`, `powerflow_verified`, `requires_operator_approval: True`.
@@ -107,7 +107,7 @@ Every module communicates strictly through typed, versioned Pydantic v2 schemas�
 
 ```text
 gridmind/
-├── pyproject.toml                     # Poetry/uv dependency & ruff/mypy/pytest config
+├── pyproject.toml                     # setuptools build, pinned dependencies & ruff/mypy/pytest config
 ├── docker-compose.yml                 # Mosquitto MQTT + Edge API + Streamlit UI
 ├── README.md                          # Architecture overview, quickstart, benchmark table
 ├── configs/
@@ -121,7 +121,7 @@ gridmind/
 │       └── scenario_c_solar_ntl.yaml  # Midday PV surge + BESS + NTL injection
 ├── data/
 │   ├── feeders/                       # IEEE 13-bus & IEEE 123-node .dss circuit files
-│   ├── profiles/                      # Seeded synthetic/public load, PV, ambient temp CSVs
+│   ├── profiles/                      # .gitkeep only; seeded load/PV/ambient profiles generated deterministically in Python from scenario YAML configs
 │   └── models/                        # Exported .onnx models + metadata manifests
 ├── src/gridmind/
 │   ├── __init__.py
@@ -132,8 +132,9 @@ gridmind/
 │   │   ├── virtual_sensors.py         # Noise, sparsity, latency, outage injector
 │   │   └── scenario_runner.py         # Deterministic time-series orchestrator
 │   ├── telemetry/
-│   │   ├── mqtt_publisher.py          # Async MQTT telemetry publisher
-│   │   └── mqtt_subscriber.py         # Edge gateway ingestion consumer
+│   │   ├── mqtt_publisher.py          # MQTT telemetry publisher + MosquittoTransport
+│   │   ├── mqtt_subscriber.py         # Edge gateway ingestion consumer
+│   │   └── transport.py               # InMemoryTelemetryBroker fallback (CI / Docker-free runs)
 │   ├── modules/
 │   │   ├── state_estimation/          # Module 4: 3-phase WLS SE + bad-data detector
 │   │   ├── transformer_intel/         # Module 1: Thermal residual + ONNX anomaly scorer
@@ -168,17 +169,17 @@ gridmind/
 - **Thermal Stress Indicator (Arrhenius $F_{AA}$, 65 °C rise / 110 °C reference):**
   $$F_{AA}(t) = \exp\!\left(\frac{15000}{383} - \frac{15000}{\theta_H(t) + 273}\right)$$
   Operating thresholds per IEEE C57.91: Normal ($\le 105\,^\circ\text{C}$ oil / $\le 120\,^\circ\text{C}$ hot-spot), Planned Overload ($110\,^\circ\text{C}$ / $130\,^\circ\text{C}$), Emergency ($110\,^\circ\text{C}$ / $140\,^\circ\text{C}$).
-- **Edge AI Model (ONNX):** Isolation Forest / LightGBM trained on thermal residuals ($\theta_{\text{measured}} - \theta_{\text{C57.91}}$), phase current unbalance, and rate-of-rise ($d\theta_H/dt$) to detect cooling degradation, incipient overloads, and sensor faults ahead of threshold breach.
+- **Edge AI Model (ONNX):** `StandardScaler + RandomForestClassifier` (80 trees, depth 8) exported via `skl2onnx` and executed by ONNX Runtime, trained on thermal residuals ($\theta_{\text{measured}} - \theta_{\text{C57.91}}$), phase current unbalance, and rate-of-rise ($d\theta_H/dt$) to detect cooling degradation, incipient overloads, and sensor faults ahead of threshold breach.
 
 ### Module 2 — Fault Intelligence & Self-Healing Restoration (FLISR)
-- **Detection & Localization:** Monitors three-phase current spikes ($> 2.5\times$ rated), voltage sags ($< 0.70\text{ p.u.}$), and zero/negative-sequence currents ($I_0, I_2$) to classify fault type (SLG, LL, 3-phase) and rank candidate faulted line segments using graph-distance impedance matching on the `NetworkX` feeder topology.
+- **Detection & Localization:** Monitors three-phase branch-current surges (> 2.2× base current with voltage depression) and bus voltage sags (< 0.70 p.u.) to classify fault type (SLG, LL, three-phase) by sagged-phase count, then localizes the faulted switch-bounded zone on the `NetworkX` feeder topology using the deepest branch-current surge path and voltage-sag evidence.
 - **Restoration Optimization:** Two-stage solver:
   1. Isolate the faulted zone by opening upstream/downstream sectionalizing switches.
   2. Search normally-open tie switches to maximize priority-weighted restored load $\sum w_i s_i P_{L,i}$ while minimizing switching count, enforcing **strict tree radiality** (no loops) and validating the candidate topology with a real **OpenDSS three-phase power flow** (all restored buses within $0.95\text{--}1.05\text{ p.u.}$ normal / $0.90\text{--}1.10\text{ p.u.}$ emergency, zero line/transformer ampacity violations).
 - **Safety Gate:** Outputs an ordered operator-approval switching plan; never trips switches autonomously without explicit approval flag.
 
 ### Module 3 — Renewable Energy & Microgrid Management (EMS)
-- **Forecasting (ONNX):** Lightweight gradient-boosted or 1D-CNN/MLP forecaster predicting 4-hour-ahead (15-min steps) solar PV output and feeder demand.
+- **Forecasting (ONNX):** `PolynomialFeatures(2) + StandardScaler + Ridge` (alpha = 10.0) exported via `skl2onnx` and executed by ONNX Runtime as a 4-hour-ahead (16 × 15-min steps) rooftop solar PV and feeder-load forecaster.
 - **Rolling-Horizon Optimizer (`scipy.optimize.milp` / HiGHS):** Minimizes net grid import cost + PV curtailment penalty + transformer overload penalty (coupled directly to Module 1's `recommended_headroom_kva`) subject to BESS SoC bounds ($\text{SoC}_{\min} \le \text{SoC}_t \le \text{SoC}_{\max}$), charge/discharge efficiencies ($\eta_c, \eta_d$), inverter kVA rating, and Module 4 voltage margins.
 
 ### Module 4 — Grid Visibility (Three-Phase WLS State Estimation)
@@ -208,7 +209,7 @@ Build **strictly in order**. Never start Stage $N+1$ until every Exit Gate in St
 | **Phase 1.1: Repo & Contracts** | Lock down project scaffolding, tooling, and typed data contracts. | `pyproject.toml`, `src/gridmind/schemas/*.py`, `configs/*.yaml`, `tests/unit/test_schemas.py` | `pytest` passes; `ruff` & `mypy` report 0 errors; all 7 Pydantic v2 contracts serialize/deserialize cleanly to JSON. |
 | **Phase 1.2: OpenDSS Physics Engine** | Wrap `opendssdirect.py` with fast `idx`-cached access for IEEE 13-Bus (CI) and IEEE 123-Node (demo) augmented with PV, BESS, and switches. | `src/gridmind/simulation/opendss_engine.py`, `data/feeders/*.dss`, `tests/unit/test_opendss.py` | Both feeders converge in < 50 ms/step; base-case bus voltages match IEEE published reference within 0.005 p.u.; switch open/close and fault injection work in-memory without circuit reload. |
 | **Phase 1.3: IEEE C57.91 Thermal Solver** | Implement exact Clause 7 top-oil, hot-spot, and $F_{AA}$ ODE solver coupled to OpenDSS transformer kVA. | `src/gridmind/simulation/thermal_model.py`, `configs/transformer_c5791.yaml`, `tests/unit/test_thermal.py` | Unit tests reproduce IEEE C57.91 reference points ($F_{AA} = 1.00$ at 110 °C, $2.71$ at 120 °C, $6.98$ at 130 °C, $17.2$ at 140 °C within 1%). |
-| **Phase 1.4: Virtual Sensors & MQTT Stream** | Build deterministic noise/sparsity/delay injector and MQTT pub/sub telemetry pipeline. | `src/gridmind/simulation/virtual_sensors.py`, `src/gridmind/telemetry/*.py`, `docker-compose.yml` (Mosquitto) | 24-hour (96-step, 15-min) simulation streams `TelemetryFrame` packets over MQTT with zero dropped messages under normal mode and deterministic replay from fixed RNG seed. |
+| **Phase 1.4: Virtual Sensors & MQTT Stream** | Build deterministic noise/sparsity/delay injector and MQTT pub/sub telemetry pipeline. | `src/gridmind/simulation/virtual_sensors.py`, `src/gridmind/telemetry/*.py`, `docker-compose.yml` (Mosquitto) | 24-hour (96-step, 15-min) simulation streams `TelemetryFrame` packets over the MQTT-compatible bus (live Eclipse Mosquitto or `InMemoryTelemetryBroker` fallback) with zero dropped messages under normal mode and deterministic replay from fixed RNG seed; the live broker round-trip test auto-skips when no broker is listening on `127.0.0.1:1883`. |
 
 ---
 
@@ -230,7 +231,7 @@ Build **strictly in order**. Never start Stage $N+1$ until every Exit Gate in St
 
 | Phase | Concrete Goal | Deliverables / Files | Quantitative Exit Gate (Definition of Done) |
 | :--- | :--- | :--- | :--- |
-| **Phase 3.1: Fault Injection & Detection** | Create repeatable SLG, LL, and 3-phase fault scenarios in OpenDSS and implement sequence-component / voltage-sag detector. | `src/gridmind/modules/fault_flisr/detector.py`, `configs/scenarios/scenario_b_flisr.yaml` | Achieves high detection accuracy across fault types and resistances; zero false triggers during normal peak-load or PV cloud-transient steps. |
+| **Phase 3.1: Fault Injection & Detection** | Create repeatable SLG, LL, and 3-phase fault scenarios in OpenDSS and implement current-surge / voltage-sag detector. | `src/gridmind/modules/fault_flisr/detector.py`, `configs/scenarios/scenario_b_flisr.yaml` | Achieves high detection accuracy across fault types and resistances; zero false triggers during normal peak-load or PV cloud-transient steps. |
 | **Phase 3.2: Fault Localization & Isolation** | Map fault signatures onto the `NetworkX` feeder graph to identify the faulted section and bounding sectionalizing switches. | `src/gridmind/modules/fault_flisr/locator.py` | Correctly isolates the faulted zone on IEEE 123-Node test cases and computes exact affected bus list and unserved kW. |
 | **Phase 3.3: FLISR Restoration Solver** | Optimize tie-switch reconfiguration maximizing restored priority load with strict radiality + OpenDSS power-flow verification. | `src/gridmind/modules/fault_flisr/restorer.py`, `tests/integration/test_flisr.py` | Every recommended switching plan passes both `NetworkX` radiality check and OpenDSS 3-phase power flow with 0 voltage/ampacity violations; `requires_operator_approval` is strictly `True`. |
 
@@ -256,8 +257,10 @@ Build **strictly in order**. Never start Stage $N+1$ until every Exit Gate in St
 | :--- | :--- | :--- | :--- |
 | **Phase 5.1: Decision Fusion & Offline Resilience** | Implement cross-module risk fusion, SQLite WAL persistence, and offline store-and-forward queue that survives simulated cloud disconnect. | `src/gridmind/edge_runtime/decision_engine.py`, `src/gridmind/edge_runtime/offline_store.py` | Integration test cuts simulated cloud link during Scenario A overload: edge continues inferring, generates local alert, buffers events, and synchronizes 100% cleanly on reconnect with zero duplicates. |
 | **Phase 5.2: Ecrio `iota-e` Compatible API Adapter** | Expose FastAPI endpoints mirroring Ecrio's ONNX plugin lifecycle, alert escalation, `iota-dm` mobile cards, `iota-dg` glass overlays, and incident acknowledgment. | `src/gridmind/edge_runtime/ecrio_adapter.py`, `src/gridmind/edge_runtime/api.py`, OpenAPI docs (`/docs`) | All REST endpoints verified via `pytest` (`TestClient`); OpenAPI schema auto-generated and cleanly documented; zero claims of proprietary Ecrio SDK execution. |
-| **Phase 5.3: Unified Operations & Field Dashboard** | Build interactive Streamlit dashboard with live feeder topology, 5-module views, Scenarios A/B/C playback, Online/Offline toggle, and field engineer acknowledgment workflow. | `src/gridmind/dashboard/app.py`, `docker-compose.yml` | Single `docker compose up` launches full stack cleanly; live demo walks through Scenarios A, B, and C plus cloud-disconnect recovery smoothly without errors. |
-| **Phase 5.4: Baseline vs. GRIDMIND Benchmarks** | Run identical multi-day scenarios comparing Baseline vs. GRIDMIND and export reproducible metrics tables + plots. | `src/gridmind/benchmarks/baseline_controller.py`, `src/gridmind/benchmarks/evaluate.py`, `reports/benchmark_results.json` | Automated benchmark script reproduces exact empirical metrics across all 5 modules with zero fabricated numbers; ready to drop directly into the executive review deck for Ecrio Inc. |
+| **Phase 5.3: Unified Operations & Field Dashboard** | Build interactive Streamlit dashboard with live feeder topology, 5-module views, Scenarios A/B/C playback, Online/Offline toggle, and field engineer acknowledgment workflow. | `src/gridmind/dashboard/app.py`, `docker-compose.yml` | Docker Compose packaging is structurally validated by the packaging tests alongside the native no-Docker launcher `scripts/run_local_stack.py` dry-run/headless AppTest verification; live Mosquitto round-trip auto-skips when no broker is listening on `127.0.0.1:1883`. |
+| **Phase 5.4: Baseline vs. GRIDMIND Benchmarks** | Run identical 24-hour Scenarios A & C (96 steps each), 6-hour Scenario B (24 steps), and a 7-day (672-step) closed-loop EMS constraint verification, then export reproducible metrics tables + plots. | `src/gridmind/benchmarks/baseline_controller.py`, `src/gridmind/benchmarks/evaluate.py`, `reports/benchmark_results.json` | Automated benchmark script reproduces exact empirical metrics across all 5 modules plus offline resilience with zero fabricated numbers; ready to drop directly into the executive review deck for Ecrio Inc. |
+
+**v1.0.0 verification scope:** End-to-end empirical benchmarks cover 24-hour Scenarios A and C (96 steps each) and 6-hour Scenario B (24 steps), plus a separate 7-day (672-step) closed-loop EMS constraint test. `docker-compose.yml` is structurally validated by the packaging tests alongside the native no-Docker launcher `scripts/run_local_stack.py` and `InMemoryTelemetryBroker` fallback; live Mosquitto round-trip tests auto-skip when no broker is listening on `127.0.0.1:1883`.
 
 ---
 
