@@ -588,6 +588,9 @@ class ThreePhaseWLSEstimator:
         for (bus_id, phase), index in network.node_index.items():
             estimated_voltages.setdefault(bus_id, {})[phase] = float(voltages[index])
             estimated_angles.setdefault(bus_id, {})[phase] = float(angles[index])
+        # Report the WLS solve + exact covariance time; observability/audit
+        # record assembly happens afterwards and must not inflate solve latency.
+        solve_time_ms = (time.perf_counter() - started) * 1000.0
 
         posterior_sigma = np.sqrt(np.maximum(solution.posterior_var, 0.0))
 
@@ -659,7 +662,7 @@ class ThreePhaseWLSEstimator:
             max_normalized_residual=initial_max_residual,
             bad_data_flags=flags,
             observability_pct=observability_pct,
-            solve_time_ms=(time.perf_counter() - started) * 1000.0,
+            solve_time_ms=solve_time_ms,
             source_counts=observability_map.source_counts,
             observability_map=observability_map,
             bad_data_candidates=bad_candidates,

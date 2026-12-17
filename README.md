@@ -72,10 +72,10 @@ Every value below is measured live by `gridmind.benchmarks.evaluate` and committ
 
 | Feeder | Nodes | Observability | Baseline RMSE | GRIDMIND RMSE | Improvement | Bias detected (baseline / GRIDMIND) | Post-rejection RMSE | Median solve |
 | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
-| IEEE 13 | 41 | 31.25% | `0.02347 p.u.` | `0.00724 p.u.` | **69.16% lower** | `False / True` | `0.00726 p.u.` | `3.17 ms` |
-| IEEE 123 | 278 | 30.30% | `0.02350 p.u.` | `0.00581 p.u.` | **75.28% lower** | `False / True` | `0.00582 p.u.` | `9.61 ms` |
+| IEEE 13 | 41 | 31.25% | `0.02347 p.u.` | `0.00724 p.u.` | **69.16% lower** | `False / True` | `0.00726 p.u.` | `2.01 ms` |
+| IEEE 123 | 278 | 30.30% | `0.02350 p.u.` | `0.00581 p.u.` | **75.28% lower** | `False / True` | `0.00582 p.u.` | `5.90 ms` |
 
-Five deterministic sensor draws (`config.seed + draw`, ~30% observability, 1% voltage noise) are averaged per feeder; +0.10 p.u. sensor bias is flagged and rejected on both feeders. Pillar 4 adds multi-source weights (`SUBSTATION_SCADA` 0.003, `TRANSFORMER_MONITOR` 0.005, `SMART_METER_AMI` 0.010, `PSEUDO_MEASUREMENT` 0.045 p.u.), an exact sparse-LU posterior uncertainty / observability map, six-category constraint audit, deterministic topology-mismatch separation and the 7th ONNX `grid_anomaly_detector` (macro-F1 `1.0000`, min class recall `1.0000`, parity `1.63e-07`, p50/p95 `0.0895/0.1235 ms`).
+Five deterministic sensor draws (`config.seed + draw`, ~30% observability, 1% voltage noise) are averaged per feeder; +0.10 p.u. sensor bias is flagged and rejected on both feeders. Pillar 4 adds multi-source weights (`SUBSTATION_SCADA` 0.003, `TRANSFORMER_MONITOR` 0.005, `SMART_METER_AMI` 0.010, `PSEUDO_MEASUREMENT` 0.045 p.u.), an exact sparse-LU posterior uncertainty / observability map, six-category constraint audit, deterministic topology-mismatch separation and the 7th ONNX `grid_anomaly_detector` (macro-F1 `1.0000`, min class recall `1.0000`, parity `1.63e-07`, p50/p95 `0.0907/0.1036 ms`).
 
 ### Scenario A — Transformer Thermal Early Warning + M1→M3 Coupling (IEEE 13, 96 steps)
 
@@ -87,7 +87,7 @@ Five deterministic sensor draws (`config.seed + draw`, ~30% observability, 1% vo
 | Peak transformer loading | `6,065.77 kVA` | `5,980.77 kVA` | Lower loading via coupled dispatch |
 | Flexible load shed | `0 kWh` | `4,252.53 kWh` | Headroom-driven shedding |
 | BESS discharge | `0 kWh` | `588.62 kWh` | Closed-loop BESS support |
-| `transformer_risk.onnx` latency | — | p50 `0.0519 ms` / p95 `0.1056 ms` | Sub-millisecond edge inference |
+| `transformer_risk.onnx` latency | — | p50 `0.0526 ms` / p95 `0.0995 ms` | Sub-millisecond edge inference |
 
 ### Scenario B — Fault Intelligence & FLISR (IEEE 123, 24 steps, 2 fault events)
 
@@ -97,7 +97,7 @@ Five deterministic sensor draws (`config.seed + draw`, ~30% observability, 1% vo
 | Zone-04, 3PH bus 67 | `0 kW` of `1,425 kW` | **`320 kW` (22.46%)** | `OPEN Sw4 → OPEN Sw5 → CLOSE gridmind_tie_151_300` |
 | **Total** | **`0 / 3,400 kW` (0%)** | **`1,745 / 3,400 kW` (51.32%)** | Radiality `100%` · OpenDSS 3-phase PF `100%` |
 
-False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry `requires_operator_approval: True`; median planning latency `15.92 ms`; `fault_classifier.onnx` p50/p95 `0.0551/0.0734 ms`.
+False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry `requires_operator_approval: True`; median planning latency `15.67 ms`; `fault_classifier.onnx` p50/p95 `0.0551/0.0672 ms`.
 
 ### Scenario C — Renewable EMS + Physics-Informed NTL (IEEE 123, 96 steps)
 
@@ -107,13 +107,13 @@ False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry 
 | **M3 EMS** | Peak transformer loading | `2,397.55 kVA` | `2,292.49 kVA` | **4.38% reduction** |
 | **M3 EMS** | Midday maximum voltage | `1.0445 p.u.` | `1.0435 p.u.` | Lower over-voltage stress |
 | **M3 EMS** | PV curtailment / SoC violations / inverter violations | — | `0.000 kWh` / `0` / `0` | Clean constrained dispatch |
-| **M3 EMS** | HiGHS MILP median solve | — | `2.44 ms` | Under `25 ms` edge gate |
+| **M3 EMS** | HiGHS MILP median solve | — | `2.46 ms` | Under `25 ms` edge gate |
 | **M3 EMS** | Flexible load shifted / cumulative EFC / ToU savings | — | `458.65 kWh` / `1.9062` / `$117.71` | Obligation met, self-consumption `100.0%` |
-| **M3 EMS** | `pv_load_forecast.onnx` / `microgrid_renewable_forecast.onnx` latency | — | p50 `0.0952` / `0.0187 ms` | Sub-millisecond |
+| **M3 EMS** | `pv_load_forecast.onnx` / `microgrid_renewable_forecast.onnx` latency | — | p50 `0.0911` / `0.0180 ms` | Sub-millisecond |
 | **M5 NTL** | Energy balance | Feeder billing variance only | Supplied `53,485.48 kWh` · metered `49,928.77 kWh` · OpenDSS technical loss `723.98 kWh` · residual `2,832.73 kWh` (`5.296%`) | Physics-separated residual |
 | **M5 NTL** | Theft accounts identified | `0` | **`3` (`s48`, `s49b`, `s47`)** | `SUSPECTED_NTL` |
 | **M5 NTL** | Drift separation / clean-control false flags | — | `s50c` separated as `METER_DRIFT` / `0` | No false theft classification |
-| **M5 NTL** | `ntl_ranker.onnx` latency | — | p50 `0.2365 ms` | `auto_disconnect: false` on all records |
+| **M5 NTL** | `ntl_ranker.onnx` latency | — | p50 `0.1714 ms` | `auto_disconnect: false` on all records |
 
 ### Edge Offline Resilience — Scenario A WAN Outage (steps 40–79)
 
@@ -122,8 +122,8 @@ False positives: `0` on healthy steps and `0` on Scenarios A+C. All plans carry 
 | Offline duration | `40` steps | `40` steps |
 | Alerts during outage | `34` dropped, `0` recovered | `34` buffered offline, `34` synced on reconnect |
 | Loss / duplication | `34` lost | `0` dropped, `0` duplicates |
-| Unified 5-module pipeline latency | — | median `14.07 ms` (IEEE 13) / `21.28 ms` (IEEE 123) |
-| ONNX runtime health | — | `7` plugins loaded, `0` inference errors · `grid_anomaly_detector` p50/p95 `0.0895/0.1235 ms` |
+| Unified 5-module pipeline latency | — | median `13.99 ms` (IEEE 13) / `21.25 ms` (IEEE 123) |
+| ONNX runtime health | — | `7` plugins loaded, `0` inference errors · `grid_anomaly_detector` p50/p95 `0.0907/0.1036 ms` |
 
 **Benchmark provenance:** Python `3.12.16`, seed `20260401`, IEEE 13-Node and IEEE 123-Node feeders, live report in `reports/benchmark_results.json`, `proprietary_sdk_used: false`. Interactive figures live in [`reports/figures/`](reports/figures/).
 
@@ -135,13 +135,13 @@ All seven plug-ins execute through the SHA-256 verifying `OnnxPluginHost` with `
 
 | Plug-in | Model file | Size | SHA-256 prefix | Input shape | Output shape(s) | Measured latency |
 | --- | --- | ---: | --- | --- | --- | --- |
-| `transformer_risk` | `data/models/transformer_risk.onnx` | `110,481 B` | `62508bd889b8` | `features` float32 `[batch, 8]` | `label` int64, `probabilities` float32 `[batch, 2]` | p50 `0.0519 ms` / p95 `0.1056 ms` |
-| `transformer_fault_mode` | `data/models/transformer_fault_mode.onnx` | `152,177 B` | `aa68f68b7af0` | `features` float32 `[batch, 10]` | `label` int64, `probabilities` float32 `[batch, 5]` | p50 `0.0348 ms` / p95 `0.0600 ms` |
-| `fault_classifier` | `data/models/fault_classifier.onnx` | `566,227 B` | `9d612bf9a0d4` | `features` float32 `[batch, 12]` | `label` int64, `probabilities` float32 `[batch, 4]` | p50 `0.0551 ms` / p95 `0.0734 ms` |
-| `pv_load_forecast` | `data/models/pv_load_forecast.onnx` | `20,579 B` | `bd140e9e5f30` | `features` float32 `[batch, 12]` | `variable` float32 `[batch, 32]` | p50 `0.0952 ms` / p95 `0.1323 ms` |
-| `microgrid_renewable_forecast` | `data/models/microgrid_renewable_forecast.onnx` | `4,591 B` | `15fe9f4cf947` | `features` float32 `[batch, 16]` | `variable` float32 `[batch, 48]` | p50 `0.0187 ms` / p95 `0.0263 ms` |
-| `grid_anomaly_detector` | `data/models/grid_anomaly_detector.onnx` | `270,994 B` | `b15167b04e0f` | `features` float32 `[batch, 14]` | `label` int64, `probabilities` float32 `[batch, 5]` | p50 `0.0895 ms` / p95 `0.1235 ms` |
-| `ntl_ranker` | `data/models/ntl_ranker.onnx` | `23,172 B` | `5d95f242491d` | `features` float32 `[batch, 8]` | `label` int64, `probabilities` float32 `[batch, 2]` | p50 `0.2365 ms` (`p95` not in benchmark JSON) |
+| `transformer_risk` | `data/models/transformer_risk.onnx` | `110,481 B` | `62508bd889b8` | `features` float32 `[batch, 8]` | `label` int64, `probabilities` float32 `[batch, 2]` | p50 `0.0526 ms` / p95 `0.0995 ms` |
+| `transformer_fault_mode` | `data/models/transformer_fault_mode.onnx` | `152,177 B` | `aa68f68b7af0` | `features` float32 `[batch, 10]` | `label` int64, `probabilities` float32 `[batch, 5]` | p50 `0.0347 ms` / p95 `0.0557 ms` |
+| `fault_classifier` | `data/models/fault_classifier.onnx` | `566,227 B` | `9d612bf9a0d4` | `features` float32 `[batch, 12]` | `label` int64, `probabilities` float32 `[batch, 4]` | p50 `0.0551 ms` / p95 `0.0672 ms` |
+| `pv_load_forecast` | `data/models/pv_load_forecast.onnx` | `20,579 B` | `bd140e9e5f30` | `features` float32 `[batch, 12]` | `variable` float32 `[batch, 32]` | p50 `0.0911 ms` / p95 `0.1195 ms` |
+| `microgrid_renewable_forecast` | `data/models/microgrid_renewable_forecast.onnx` | `4,591 B` | `15fe9f4cf947` | `features` float32 `[batch, 16]` | `variable` float32 `[batch, 48]` | p50 `0.0180 ms` / p95 `0.0286 ms` |
+| `grid_anomaly_detector` | `data/models/grid_anomaly_detector.onnx` | `270,994 B` | `b15167b04e0f` | `features` float32 `[batch, 14]` | `label` int64, `probabilities` float32 `[batch, 5]` | p50 `0.0907 ms` / p95 `0.1036 ms` |
+| `ntl_ranker` | `data/models/ntl_ranker.onnx` | `23,172 B` | `5d95f242491d` | `features` float32 `[batch, 8]` | `label` int64, `probabilities` float32 `[batch, 2]` | p50 `0.1714 ms` (`p95` not in benchmark JSON) |
 
 ---
 
