@@ -24,6 +24,7 @@ from gridmind.dashboard.charts import (
     build_ntl_energy_balance_figure,
     build_ntl_suspicious_accounts_figure,
     build_transformer_thermal_figure,
+    build_unified_cross_module_loop_figure,
 )
 from gridmind.dashboard.client import DashboardClient
 from gridmind.edge_runtime.ecrio_adapter import (
@@ -36,6 +37,7 @@ from gridmind.edge_runtime.ecrio_adapter import (
 )
 from gridmind.edge_runtime.offline_store import ConnectivityMode
 from gridmind.schemas import (
+    CROSS_MODULE_LOOP_CODES,
     EcrioAlertEnvelope,
     FlisrIncidentRecord,
     TransformerFleetSummary,
@@ -58,6 +60,240 @@ def _get_embedded_client(db_path: str) -> DashboardClient:
 
     adapter = EcrioAdapterService.from_config(db_path=db_path)
     return DashboardClient.from_adapter(adapter)
+
+
+def _summary_float(
+    summary: dict[str, object], key: str, default: float = 0.0
+) -> float:
+    value = summary.get(key, default)
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        return float(value)
+    return default
+
+
+def _summary_int(summary: dict[str, object], key: str, default: int = 0) -> int:
+    value = summary.get(key, default)
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    return default
+
+
+def _summary_bool(summary: dict[str, object], key: str, default: bool = False) -> bool:
+    value = summary.get(key, default)
+    return value if isinstance(value, bool) else default
+
+
+def _summary_text(summary: dict[str, object], key: str, default: str = "n/a") -> str:
+    value = summary.get(key, default)
+    if value is None:
+        return default
+    return str(value)
+
+
+def _render_unified_overview_tab(client: DashboardClient) -> None:
+    """Executive Unified Operations Overview: composite health + closed-loop trace."""
+    try:
+        overview = client.get_unified_overview()
+        decisions = client.get_unified_decisions(limit=200)
+    except Exception as exc:
+        st.error(f"Failed to fetch unified platform overview: {exc}")
+        return
+
+    st.subheader("Unified Operations Overview — Cross-Module Closed-Loop Intelligence")
+    st.caption(
+        f"Feeder {overview.feeder_id or 'n/a'} | scenario "
+        f"{overview.scenario_id or 'n/a'} | step {overview.step} | "
+        f"integration_mode={overview.integration_mode} | "
+        f"proprietary_sdk_used: {overview.proprietary_sdk_used}"
+    )
+    st.markdown(
+        "**Executive Safety Guardrails:** Software-Only Digital Twin | "
+        "Human-in-the-Loop FLISR | Audit-Only NTL | Generic Open-API Ecrio Emulation"
+    )
+
+    kpi_columns = st.columns(5)
+    with kpi_columns[0]:
+        st.metric(
+            "Platform Health Score (0-100)",
+            f"{overview.platform_health_score:.1f}",
+            overview.platform_status,
+        )
+    with kpi_columns[1]:
+        st.metric(
+            "ONNX Plugins Verified",
+            f"{overview.registered_onnx_plugins}/8",
+            "SHA-256 verified",
+        )
+    with kpi_columns[2]:
+        st.metric(
+            "Edge Connectivity",
+            "ONLINE" if overview.cloud_connected else "OFFLINE",
+            f"{overview.offline_wal_pending} WAL pending",
+        )
+    with kpi_columns[3]:
+        st.metric(
+            "Cross-Module Directives",
+            str(overview.total_cross_module_directives),
+            f"{len(overview.active_feedback_loops)} active loops",
+        )
+    with kpi_columns[4]:
+        invariants_ok = all(
+            overview.safety_invariants.get(key, False) is expected
+            for key, expected in (
+                ("software_only", True),
+                ("human_in_the_loop_flisr", True),
+                ("audit_only_ntl", True),
+                ("proprietary_sdk_used", False),
+            )
+        )
+        st.metric(
+            "Safety Invariants",
+            "ENFORCED" if invariants_ok else "REVIEW",
+            "software-only · HITL · audit-only",
+        )
+
+    summaries = overview.module_summaries
+    m1 = summaries.get("M1", {})
+    m2 = summaries.get("M2", {})
+    m3 = summaries.get("M3", {})
+    m4 = summaries.get("M4", {})
+    m5 = summaries.get("M5", {})
+    st.markdown("#### 5-Module Unified Status Grid")
+    module_columns = st.columns(5)
+    with module_columns[0]:
+        st.metric(
+            "M1 Fleet Health Index",
+            f"{_summary_float(m1, 'fleet_mean_health_index', 100.0):.1f} / 100",
+            f"min {_summary_float(m1, 'fleet_min_health_index', 100.0):.1f} · "
+            f"LoL {_summary_float(m1, 'max_cumulative_lol_pct'):.3f}% · "
+            f"at-risk {_summary_int(m1, 'assets_at_risk_count')}",
+        )
+        st.caption(
+            f"Worst risk {_summary_text(m1, 'worst_risk_level', 'NORMAL')} | "
+            f"hot-spot {_summary_float(m1, 'worst_hot_spot_c'):.1f} C"
+        )
+    with module_columns[1]:
+        st.metric(
+            "M2 FLISR Incidents",
+            str(_summary_int(m2, "flisr_incidents_total")),
+            f"SAIDI saved {_summary_float(m2, 'saidi_minutes_saved'):.1f} min",
+        )
+        st.caption(
+            f"Fault: {_summary_text(m2, 'fault_type', 'NONE')} | restored "
+            f"{_summary_float(m2, 'restored_kw'):.1f}/"
+            f"{_summary_float(m2, 'unserved_kw'):.1f} kW | "
+            f"requires_operator_approval="
+            f"{str(_summary_bool(m2, 'requires_operator_approval', True)).lower()}"
+        )
+    with module_columns[2]:
+        st.metric(
+            "M3 ToU Savings",
+            f"${_summary_float(m3, 'cumulative_savings_usd'):.2f}",
+            f"EFC {_summary_float(m3, 'bess_efc_cumulative'):.3f} · "
+            f"autonomy {'OFFLINE' if _summary_bool(m3, 'offline_autonomy_active') else 'ONLINE'}",
+        )
+        st.caption(
+            f"Condition {_summary_text(m3, 'operating_condition')} | "
+            f"obligation_met={str(_summary_bool(m3, 'energy_obligation_met', True)).lower()} | "
+            f"MILP {_summary_float(m3, 'milp_solve_ms'):.2f} ms"
+        )
+    with module_columns[3]:
+        rmse_value = m4.get("voltage_rmse_pu")
+        rmse_text = (
+            f"{float(rmse_value):.5f}"
+            if isinstance(rmse_value, (int, float))
+            and not isinstance(rmse_value, bool)
+            else "N/A"
+        )
+        st.metric(
+            "M4 WLS Observability",
+            f"{_summary_float(m4, 'direct_observability_pct'):.1f}%",
+            f"RMSE {rmse_text} p.u.",
+        )
+        st.caption(
+            f"Anomaly {_summary_text(m4, 'anomaly_mode', 'NORMAL_STATE')} | "
+            f"chi2_passed={str(_summary_bool(m4, 'chi_square_passed', True)).lower()} | "
+            f"max_lnr {_summary_float(m4, 'max_lnr'):.2f} | topology_consistent="
+            f"{str(_summary_bool(m4, 'topology_consistent', True)).lower()}"
+        )
+    with module_columns[4]:
+        st.metric(
+            "M5 AT&C vs Suspected NTL",
+            f"{_summary_float(m5, 'atc_loss_pct'):.2f}%",
+            f"NTL {_summary_float(m5, 'suspected_ntl_pct'):.2f}% · "
+            f"open cases {_summary_int(m5, 'open_audit_cases')}",
+        )
+        st.caption(
+            f"Billing eff {_summary_float(m5, 'billing_efficiency_pct'):.2f}% | "
+            f"residual {_summary_float(m5, 'residual_unaccounted_kwh'):.1f} kWh | "
+            f"auto_disconnect={str(_summary_bool(m5, 'auto_disconnect', False)).lower()}"
+        )
+
+    st.markdown("#### Cross-Module Intelligence Fusion Panel")
+    st.caption(
+        f"Active feedback loops: "
+        f"{', '.join(overview.active_feedback_loops) or 'none yet'} | "
+        f"integration_mode=GENERIC_OPEN_API_EMULATION | proprietary_sdk_used: False"
+    )
+    st.plotly_chart(
+        build_unified_cross_module_loop_figure(decisions.loop_counts),
+        width="stretch",
+        key="unified_cross_module_loop_figure",
+    )
+    filter_columns = st.columns(2)
+    loop_options = ["ALL", *CROSS_MODULE_LOOP_CODES]
+    with filter_columns[0]:
+        selected_loop = str(
+            st.selectbox(
+                "Filter loop_code",
+                options=loop_options,
+                key="unified_loop_filter",
+            )
+        )
+    with filter_columns[1]:
+        selected_source = str(
+            st.selectbox(
+                "Filter source_module",
+                options=["ALL", "M1", "M2", "M3", "M4", "M5"],
+                key="unified_source_filter",
+            )
+        )
+    try:
+        filtered = client.get_unified_decisions(
+            loop_code=None if selected_loop == "ALL" else selected_loop,
+            source_module=selected_source,
+            limit=200,
+        )
+    except Exception as exc:
+        st.error(f"Failed to filter unified decision traces: {exc}")
+        filtered = decisions
+    trace_rows = [
+        {
+            "source -> target": f"{item.source_module} -> {item.target_module}",
+            "loop_code": item.loop_code,
+            "trigger_signal": item.trigger_signal,
+            "action_taken": item.action_taken,
+            "quantified_impact": item.quantified_impact,
+            "ecrio_channel": item.ecrio_channel,
+            "requires_human_approval": item.requires_human_approval,
+            "auto_disconnect": item.auto_disconnect,
+            "step": item.step,
+        }
+        for item in filtered.decisions
+    ]
+    if trace_rows:
+        st.dataframe(trace_rows, width="stretch", hide_index=True)
+    else:
+        st.info(
+            "No cross-module decisions match the current filter; run a scenario "
+            "to populate the closed-loop trace."
+        )
 
 
 def _render_topology_tab(
@@ -1826,6 +2062,7 @@ def render_app(client: DashboardClient) -> None:
         )
 
     (
+        tab_unified,
         tab_topology,
         tab_transformer,
         tab_flisr,
@@ -1834,6 +2071,7 @@ def render_app(client: DashboardClient) -> None:
         tab_field,
     ) = st.tabs(
         [
+            "Executive Overview — Unified Platform",
             "Grid Monitoring & State Estimation (M4)",
             "Transformer Health (M1)",
             "Fault & FLISR (M2)",
@@ -1842,6 +2080,8 @@ def render_app(client: DashboardClient) -> None:
             "Ecrio Field Console (iota-e/dm/dg)",
         ]
     )
+    with tab_unified:
+        _render_unified_overview_tab(client)
     with tab_topology:
         _render_topology_tab(client, trace, selected_step, selected_trace)
     with tab_transformer:

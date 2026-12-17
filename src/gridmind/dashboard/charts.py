@@ -974,3 +974,60 @@ def build_grid_bus_voltage_figure(
         legend={"orientation": "h", "y": -0.25},
     )
     return figure
+
+
+_UNIFIED_LOOP_LABELS: dict[str, str] = {
+    "M1_TO_M3_THERMAL_RELIEF": "M1 -> M3 Thermal Relief",
+    "M4_TO_M3_VOLTAGE_GUARD": "M4 -> M3 Voltage Guard",
+    "M4_TO_M1_SENSOR_TRUST": "M4 -> M1 Sensor Trust",
+    "M4_TO_M5_BAD_DATA_GUARD": "M4 -> M5 Bad-Data Guard",
+    "M2_TO_M3_FAULT_HOLD": "M2 -> M3 Fault Hold",
+    "M2_TO_M1_BACKUP_HEADROOM_CHECK": "M2 -> M1 Backup Headroom Check",
+    "M3_TO_M5_DER_ACCOUNTING_SYNC": "M3 -> M5 DER Accounting Sync",
+}
+_UNIFIED_LOOP_COLORS: dict[str, str] = {
+    "M1_TO_M3_THERMAL_RELIEF": "#dc2626",
+    "M4_TO_M3_VOLTAGE_GUARD": "#2563eb",
+    "M4_TO_M1_SENSOR_TRUST": "#0891b2",
+    "M4_TO_M5_BAD_DATA_GUARD": "#7c3aed",
+    "M2_TO_M3_FAULT_HOLD": "#ea580c",
+    "M2_TO_M1_BACKUP_HEADROOM_CHECK": "#b45309",
+    "M3_TO_M5_DER_ACCOUNTING_SYNC": "#16a34a",
+}
+
+
+def build_unified_cross_module_loop_figure(
+    loop_counts: Mapping[str, int],
+) -> go.Figure:
+    """Interactive bar chart of active cross-module feedback loop directive counts."""
+    codes = [
+        *_UNIFIED_LOOP_LABELS.keys(),
+        *sorted(code for code in loop_counts if code not in _UNIFIED_LOOP_LABELS),
+    ]
+    labels = [_UNIFIED_LOOP_LABELS.get(code, code) for code in codes]
+    values = [int(loop_counts.get(code, 0)) for code in codes]
+    colors = [_UNIFIED_LOOP_COLORS.get(code, "#64748b") for code in codes]
+    hover = [
+        f"{code}<br>directives={value}" for code, value in zip(codes, values, strict=True)
+    ]
+    figure = go.Figure(
+        go.Bar(
+            x=values,
+            y=labels,
+            orientation="h",
+            marker_color=colors,
+            text=[str(value) for value in values],
+            textposition="auto",
+            hovertext=hover,
+            hovertemplate="%{hovertext}<extra></extra>",
+        )
+    )
+    figure.update_layout(
+        title="Cross-Module Feedback Loop Directive Counts",
+        xaxis_title="Directives fired",
+        yaxis_title="Feedback loop (source -> target)",
+        template="plotly_white",
+        height=360,
+        margin={"l": 10, "r": 20, "t": 50, "b": 40},
+    )
+    return figure

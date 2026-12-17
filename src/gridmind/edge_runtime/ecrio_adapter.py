@@ -75,9 +75,11 @@ from gridmind.modules.transformer_intel import (
     load_transformer_intel_config,
 )
 from gridmind.schemas import (
+    CROSS_MODULE_LOOP_CODES,
     NTL_ROOT_CAUSE_CLASSES,
     BadDataCandidate,
     BusObservabilityEntry,
+    CrossModuleDirective,
     CustomerImpactSummary,
     DispatchPlanEvent,
     DtZoneEnergyBalance,
@@ -116,6 +118,8 @@ from gridmind.schemas import (
     TopologyMismatchCandidate,
     TransformerFleetSummary,
     TransformerRiskEvent,
+    UnifiedDecisionLogResponse,
+    UnifiedPlatformHealthSnapshot,
     UtcDatetime,
     is_terminal_ntl_status,
     utc_now,
@@ -861,6 +865,10 @@ class EcrioAdapterService:
         self._last_ntl_feeder_id: str = ""
         self._last_ntl_step: int = 0
         self._last_ntl_timestamp: UtcDatetime | None = None
+        self._last_unified_health: UnifiedPlatformHealthSnapshot | None = None
+        self._latest_cross_module_directives: tuple[CrossModuleDirective, ...] | None = (
+            None
+        )
         self._closed = False
 
     @classmethod
@@ -1748,6 +1756,24 @@ class EcrioAdapterService:
             self._last_ntl_timestamp = outputs[-1].frame.timestamp_utc
         fleet = pipeline.transformer_monitor.get_fleet_summary()
         self._latest_fleet = fleet if fleet.total_assets > 0 else None
+        all_directives = tuple(
+            directive
+            for output in outputs
+            for directive in output.cross_module_directives
+        )
+        self._latest_cross_module_directives = all_directives
+        latest_health = next(
+            (
+                output.unified_health
+                for output in reversed(outputs)
+                if output.unified_health is not None
+            ),
+            None,
+        )
+        if latest_health is not None:
+            self._last_unified_health = latest_health.model_copy(
+                update={"scenario_id": request.scenario_id}
+            )
         self._latest_trace = ScenarioTracePayload(
             scenario_id=request.scenario_id,
             feeder_id=summary.feeder_id,
@@ -1762,6 +1788,152 @@ class EcrioAdapterService:
     def get_latest_trace(self) -> ScenarioTracePayload | None:
         """Return the most recent scenario replay trace, if any."""
         return self._latest_trace
+
+    # --------------------- unified platform API (Pillar U) ------------------ #
+    @staticmethod
+    def _default_module_summaries() -> dict[str, dict[str, object]]:
+        return {
+            "M1": {
+                "fleet_min_health_index": 100.0,
+                "fleet_mean_health_index": 100.0,
+                "assets_at_risk_count": 0,
+                "total_assets": 0,
+                "max_cumulative_lol_pct": 0.0,
+                "worst_risk_level": "NORMAL",
+                "worst_hot_spot_c": 0.0,
+                "module_score": 100.0,
+            },
+            "M2": {
+                "fault_detected": False,
+                "fault_type": "NONE",
+                "suspected_section": "",
+                "unserved_kw": 0.0,
+                "restored_kw": 0.0,
+                "radiality_verified": True,
+                "powerflow_verified": True,
+                "requires_operator_approval": True,
+                "flisr_incidents_total": 0,
+                "saidi_minutes_saved": 0.0,
+                "module_score": 100.0,
+            },
+            "M3": {
+                "operating_condition": "NORMAL_GRID_CONNECTED",
+                "cumulative_savings_usd": 0.0,
+                "bess_efc_cumulative": 0.0,
+                "offline_autonomy_active": False,
+                "cloud_connected": True,
+                "energy_obligation_met": True,
+                "bess_soc_pct": 50.0,
+                "bess_power_kw": 0.0,
+                "milp_solve_ms": 0.0,
+                "constraint_autonomy_score": 100.0,
+                "module_score": 100.0,
+            },
+            "M4": {
+                "direct_observability_pct": 0.0,
+                "observability_pct": 0.0,
+                "voltage_rmse_pu": None,
+                "anomaly_mode": "NORMAL_STATE",
+                "chi_square_passed": True,
+                "max_lnr": 0.0,
+                "v_min_pu": 1.0,
+                "v_max_pu": 1.0,
+                "max_reverse_flow_kw": 0.0,
+                "topology_consistent": True,
+                "bad_data_flag_count": 0,
+                "wls_observability_integrity_score": 100.0,
+                "module_score": 100.0,
+            },
+            "M5": {
+                "atc_loss_pct": 0.0,
+                "suspected_ntl_pct": 0.0,
+                "billing_efficiency_pct": 0.0,
+                "residual_unaccounted_kwh": 0.0,
+                "attributed_suspected_ntl_kwh": 0.0,
+                "commercial_billing_gap_kwh": 0.0,
+                "open_audit_cases": 0,
+                "total_audit_cases": 0,
+                "energy_accounting_health_score": 100.0,
+                "der_accounting_sync_applied": False,
+                "auto_disconnect": False,
+                "module_score": 100.0,
+            },
+        }
+
+    def get_unified_overview(self) -> UnifiedPlatformHealthSnapshot:
+        """Return the composite five-module unified platform health snapshot."""
+        stats = self._store.get_store_stats()
+        clouds = self._resilience.mode is not ConnectivityMode.OFFLINE
+        registered_plugins = len(self._host.list_plugins())
+        if self._last_unified_health is not None:
+            return self._last_unified_health.model_copy(
+                update={
+                    "offline_wal_pending": int(stats.pending_outbox),
+                    "cloud_connected": bool(clouds),
+                    "registered_onnx_plugins": int(registered_plugins),
+                }
+            )
+        return UnifiedPlatformHealthSnapshot(
+            feeder_id="",
+            scenario_id="",
+            step=0,
+            timestamp=utc_now(),
+            platform_health_score=100.0,
+            platform_status="OPTIMAL",
+            module_summaries=self._default_module_summaries(),
+            active_feedback_loops=[],
+            total_cross_module_directives=0,
+            registered_onnx_plugins=int(registered_plugins),
+            offline_wal_pending=int(stats.pending_outbox),
+            cloud_connected=bool(clouds),
+            safety_invariants={
+                "software_only": True,
+                "human_in_the_loop_flisr": True,
+                "audit_only_ntl": True,
+                "proprietary_sdk_used": False,
+            },
+            integration_mode="GENERIC_OPEN_API_EMULATION",
+            proprietary_sdk_used=False,
+        )
+
+    def get_unified_decisions(
+        self,
+        *,
+        loop_code: str | None = None,
+        source_module: str = "ALL",
+        limit: int = 50,
+    ) -> UnifiedDecisionLogResponse:
+        """Return filtered cross-module decision traces for the latest run."""
+        allowed_sources = {"ALL", "M1", "M2", "M3", "M4", "M5"}
+        if source_module not in allowed_sources:
+            raise AdapterValidationError(
+                f"unknown source_module filter '{source_module}'"
+            )
+        if limit < 1 or limit > 200:
+            raise AdapterValidationError("limit must lie in [1, 200]")
+        source: tuple[CrossModuleDirective, ...]
+        if self._latest_cross_module_directives is not None:
+            source = self._latest_cross_module_directives
+        else:
+            source = tuple(
+                self._store.list_cross_module_directives(limit=100_000)
+            )
+        filtered = [
+            item
+            for item in source
+            if (source_module == "ALL" or item.source_module == source_module)
+            and (loop_code is None or item.loop_code == loop_code)
+        ]
+        loop_counts = {str(code): 0 for code in CROSS_MODULE_LOOP_CODES}
+        for item in filtered:
+            loop_counts[str(item.loop_code)] = loop_counts.get(str(item.loop_code), 0) + 1
+        return UnifiedDecisionLogResponse(
+            total_count=len(filtered),
+            loop_counts=loop_counts,
+            decisions=filtered[:limit],
+            integration_mode="GENERIC_OPEN_API_EMULATION",
+            proprietary_sdk_used=False,
+        )
 
     def get_transformer_fleet(self) -> TransformerFleetSummary | None:
         """Return the most recent ranked transformer fleet health snapshot, if any."""

@@ -44,6 +44,8 @@ from gridmind.schemas import (
     SeverityLevel,
     SyncStatus,
     TransformerFleetSummary,
+    UnifiedDecisionLogResponse,
+    UnifiedPlatformHealthSnapshot,
 )
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -336,6 +338,40 @@ class DashboardClient:
             raise DashboardClientError(
                 f"invalid ScenarioTracePayload from gateway: {exc}"
             ) from exc
+
+    # ------------------------ unified platform API -------------------------- #
+    def get_unified_overview(self) -> UnifiedPlatformHealthSnapshot:
+        if self._adapter is not None:
+            return self._adapter.get_unified_overview()
+        return self._request_model(
+            "GET", "/api/v1/unified/overview", UnifiedPlatformHealthSnapshot
+        )
+
+    def get_unified_decisions(
+        self,
+        *,
+        loop_code: str | None = None,
+        source_module: str = "ALL",
+        limit: int = 50,
+    ) -> UnifiedDecisionLogResponse:
+        if self._adapter is not None:
+            return self._adapter.get_unified_decisions(
+                loop_code=loop_code,
+                source_module=source_module,
+                limit=limit,
+            )
+        params: dict[str, str] = {
+            "source_module": source_module,
+            "limit": str(limit),
+        }
+        if loop_code is not None:
+            params["loop_code"] = loop_code
+        return self._request_model(
+            "GET",
+            "/api/v1/unified/decisions",
+            UnifiedDecisionLogResponse,
+            params=params,
+        )
 
     def get_transformer_fleet(self) -> TransformerFleetSummary | None:
         if self._adapter is not None:

@@ -66,6 +66,8 @@ from gridmind.schemas import (
     SeverityLevel,
     SyncStatus,
     TransformerFleetSummary,
+    UnifiedDecisionLogResponse,
+    UnifiedPlatformHealthSnapshot,
 )
 
 _TITLE = "GRIDMIND Edge AI Gateway (Ecrio iota-e Compatible API)"
@@ -80,7 +82,10 @@ _DESCRIPTION = (
     "fault detection / FLISR, Module 3 renewable EMS forecasting and MILP optimization, "
     "Module 4 three-phase WLS state estimation, and Module 5 energy accounting / "
     "NTL detection with hierarchical DT-zone accounting, AT&C and theft "
-    "separation, and audit-only field inspection cases. ONNX Runtime plug-ins "
+    "separation, and audit-only field inspection cases. The Unified Platform "
+    "Intelligence layer fuses all five modules through closed-loop cross-module "
+    "directives with a composite platform health score and auditable decision "
+    "traces. ONNX Runtime plug-ins "
     "are loaded through the SHA-256 verified "
     "OnnxPluginHost lifecycle with latency telemetry, while alerts and fused decisions "
     "are durably persisted through a SQLite WAL store-and-forward offline resilience "
@@ -198,6 +203,13 @@ def create_app(
                     "Hierarchical feeder/DT energy accounting, AT&C vs. suspected "
                     "NTL decomposition, four-way root-cause attribution and "
                     "audit-only field-inspection case dispatch/closure."
+                ),
+            },
+            {
+                "name": "Unified Platform Intelligence",
+                "description": (
+                    "Composite five-module platform health score, cross-module "
+                    "feedback loop status and auditable decision-trace log."
                 ),
             },
             {
@@ -584,6 +596,31 @@ def create_app(
     ) -> NtlCaseActionResponse:
         return ensure_adapter().close_ntl_case(
             case_id, request.inspector_id, request.outcome, request.notes
+        )
+
+    @app.get(
+        "/api/v1/unified/overview",
+        response_model=UnifiedPlatformHealthSnapshot,
+        tags=["Unified Platform Intelligence"],
+    )
+    def get_unified_overview() -> UnifiedPlatformHealthSnapshot:
+        return ensure_adapter().get_unified_overview()
+
+    @app.get(
+        "/api/v1/unified/decisions",
+        response_model=UnifiedDecisionLogResponse,
+        tags=["Unified Platform Intelligence"],
+        responses={422: {"model": ErrorDetailResponse}},
+    )
+    def get_unified_decisions(
+        loop_code: str | None = None,
+        source_module: Literal["ALL", "M1", "M2", "M3", "M4", "M5"] = "ALL",
+        limit: int = Query(default=50, ge=1, le=200),
+    ) -> UnifiedDecisionLogResponse:
+        return ensure_adapter().get_unified_decisions(
+            loop_code=loop_code,
+            source_module=source_module,
+            limit=limit,
         )
 
     @app.post(
