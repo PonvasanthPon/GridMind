@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0.0",
+  "plugin_id": "microgrid_renewable_forecast",
+  "version": "1.0.0",
+  "module_owner": "renewable_ems",
+  "description": "4-hour solar PV + wind + feeder load horizon forecaster (standardized multi-output ridge regression, 16 features -> 48 targets)",
+  "model_filename": "microgrid_renewable_forecast.onnx",
+  "sha256": "15fe9f4cf947072dda128032527b4a8e6959b0352fb727a4526ce4c14a6051e0",
+  "inputs": [
+    {
+      "name": "features",
+      "dtype": "float32",
+      "shape": [
+        null,
+        16
+      ],
+      "feature_names": [
+        "sin_hour",
+        "cos_hour",
+        "sin_doy",
+        "cos_doy",
+        "pv_kw_t",
+        "pv_kw_t_minus_1",
+        "pv_kw_t_minus_4",
+        "wind_speed_ms_t",
+        "wind_speed_ms_t_minus_1",
+        "wind_kw_t",
+        "load_kw_t",
+        "load_kw_t_minus_1",
+        "load_kw_t_minus_4",
+        "cloud_cover_proxy",
+        "ambient_temp_c",
+        "is_weekend"
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "name": "variable",
+      "dtype": "float32",
+      "shape": [
+        null,
+        48
+      ],
+      "feature_names": null
+    }
+  ],
+  "created_utc": "2026-12-17T10:37:16.403491Z",
+  "metadata": {
+    "training_seed": 20260401,
+    "training_days": 60,
+    "step_minutes": 15.0,
+    "horizon_steps": 16,
+    "pv_r2": 0.9407184746128899,
+    "wind_r2": 0.9144371553179147,
+    "load_r2": 0.9558139248005926,
+    "pv_nrmse": 0.0899109632863414,
+    "wind_nrmse": 0.06748314239640271,
+    "load_nrmse": 0.03455351976348772,
+    "pv_output_scale_kw": 1000.0,
+    "wind_output_scale_kw": 200.0,
+    "load_output_scale_kw": 2600.0,
+    "n_train": 4592,
+    "n_test": 1148,
+    "model": "StandardScaler+Ridge(alpha=2.0)"
+  }
+}
