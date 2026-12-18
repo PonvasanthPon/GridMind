@@ -1,8 +1,9 @@
-"""Industrial dark ADMS / ETAP control-room theme for GRIDMIND Desktop.
+"""Classic ETAP Light CAD theme for GRIDMIND Desktop v5.0.0.
 
-Centralizes the palette, electrical energization / severity colors, Qt
-stylesheets (QSS) and pyqtgraph dark defaults so every native Qt 6 screen
-shares one crisp, high-contrast visual language.
+Authentic light silver-gray industrial CAD styling: crisp 1 px borders, white
+drafting canvas, light blue-gray MDI headers, spreadsheet tables and white
+PyQtGraph engineering plots.  Legacy constant names are retained so every
+desktop module shares the same palette.
 """
 
 from __future__ import annotations
@@ -13,37 +14,60 @@ import pyqtgraph as pg
 from PySide6.QtGui import QColor, QFont
 
 # ------------------------------- surfaces ---------------------------------- #
-BG_MAIN: Final[str] = "#0B0F14"
-BG_PANEL: Final[str] = "#121821"
-BG_CARD: Final[str] = "#18212E"
-BORDER: Final[str] = "#253244"
-BG_CANVAS: Final[str] = "#06090D"
-ROW_ALT_A: Final[str] = "#10161F"
-ROW_ALT_B: Final[str] = "#141C27"
+BG_MAIN: Final[str] = "#F3F5F8"
+BG_PANEL: Final[str] = "#E9EDF2"
+BG_CARD: Final[str] = "#FFFFFF"
+BORDER: Final[str] = "#C5CEDB"
+BG_CANVAS: Final[str] = "#FFFFFF"
+ROW_ALT_A: Final[str] = "#FFFFFF"
+ROW_ALT_B: Final[str] = "#F8FAFC"
+RIBBON_BG: Final[str] = "#E9EDF2"
+PANEL_HEADER_BG: Final[str] = "#DCE4F0"
+PANEL_HEADER_ALT_BG: Final[str] = "#CFD9E8"
+STATUS_BG: Final[str] = "#E9EDF2"
 
-TEXT_PRIMARY: Final[str] = "#E6EDF7"
-TEXT_SECONDARY: Final[str] = "#9FB0C7"
-TEXT_MUTED: Final[str] = "#6B7D96"
-ACCENT: Final[str] = "#29B6F6"
+TEXT_PRIMARY: Final[str] = "#1E293B"
+TEXT_SECONDARY: Final[str] = "#475569"
+TEXT_MUTED: Final[str] = "#64748B"
+ACCENT: Final[str] = "#1565C0"
 
-# -------------------- electrical energization / severity ------------------- #
-ENERGIZED_NORMAL: Final[str] = "#00E676"
-BACKUP_RESTORED_FEED: Final[str] = "#29B6F6"
-BACKUP_RESTORED_ALT: Final[str] = "#BA68C8"
-WARNING_RANGE_A: Final[str] = "#FFB300"
-FAULT_CRITICAL: Final[str] = "#FF3D57"
-DE_ENERGIZED_ISOLATED: Final[str] = "#546E7A"
+# ----------------------- ETAP electrical CAD palette ----------------------- #
+NAVY_BUS: Final[str] = "#1565C0"
+BLACK_SYMBOL: Final[str] = "#111827"
+FEEDER_BLACK: Final[str] = "#1E293B"
+RED_POWER: Final[str] = "#B91C1C"
+BLUE_Q: Final[str] = "#1D4ED8"
+BUS_VOLTAGE_TEXT: Final[str] = "#0F172A"
+GRID_DOT: Final[str] = "#CBD5E1"
+CAUTION_BG: Final[str] = "#FEF3C7"
+CAUTION_BORDER: Final[str] = "#D97706"
+CAUTION_TEXT: Final[str] = "#92400E"
+CRITICAL_BG: Final[str] = "#FEE2E2"
+CRITICAL_TEXT: Final[str] = "#991B1B"
+CLOSED_BREAKER_RED: Final[str] = "#D32F2F"
+OPEN_BREAKER_GREEN: Final[str] = "#2E7D32"
+FLISR_TIE_BLUE: Final[str] = "#0284C7"
 
-UI_FONT_FAMILY: Final[str] = "Inter, Segoe UI, DejaVu Sans, sans-serif"
-MONO_FONT_FAMILY: Final[str] = "JetBrains Mono, DejaVu Sans Mono, monospace"
+# Legacy / semantic electrical energization & severity colors.
+ENERGIZED_NORMAL: Final[str] = "#2E7D32"
+BACKUP_RESTORED_FEED: Final[str] = "#0284C7"
+BACKUP_RESTORED_ALT: Final[str] = "#7C3AED"
+WARNING_RANGE_A: Final[str] = "#D97706"
+FAULT_CRITICAL: Final[str] = "#C62828"
+DE_ENERGIZED_ISOLATED: Final[str] = "#64748B"
+
+UI_FONT_FAMILY: Final[str] = "DejaVu Sans, Segoe UI, Liberation Sans, sans-serif"
+MONO_FONT_FAMILY: Final[str] = "DejaVu Sans Mono, monospace"
 
 _STATUS_COLORS: Final[dict[str, str]] = {
     "NORMAL": ENERGIZED_NORMAL,
     "ENERGIZED_NORMAL": ENERGIZED_NORMAL,
     "BACKUP_RESTORED": BACKUP_RESTORED_FEED,
     "WARNING": WARNING_RANGE_A,
+    "CAUTION": WARNING_RANGE_A,
     "RANGE_A_WARN": WARNING_RANGE_A,
     "CRITICAL": FAULT_CRITICAL,
+    "OVERLOADED": FAULT_CRITICAL,
     "FAULTED": FAULT_CRITICAL,
     "RANGE_B_VIOLATION": FAULT_CRITICAL,
     "OFFLINE": DE_ENERGIZED_ISOLATED,
@@ -51,22 +75,22 @@ _STATUS_COLORS: Final[dict[str, str]] = {
 }
 
 _SEVERITY_COLORS: Final[dict[str, str]] = {
-    "INFO": "#38BDF8",
-    "LOW": "#38BDF8",
-    "WARNING": WARNING_RANGE_A,
-    "MEDIUM": WARNING_RANGE_A,
-    "HIGH": "#FF8A3D",
-    "CRITICAL": FAULT_CRITICAL,
+    "INFO": "#1565C0",
+    "LOW": "#1565C0",
+    "WARNING": "#B45309",
+    "MEDIUM": "#B45309",
+    "HIGH": "#C2410C",
+    "CRITICAL": "#B91C1C",
 }
 
 
 def status_color(status: str) -> str:
-    """Return the ADMS energization color for a node / ANSI status."""
+    """Return the light-CAD status color for a node / ANSI status."""
     return _STATUS_COLORS.get(status.upper(), ENERGIZED_NORMAL)
 
 
 def severity_color(severity: str) -> str:
-    """Return the severity badge color for an alert / risk level."""
+    """Return the severity color for an alert / risk badge."""
     return _SEVERITY_COLORS.get(severity.upper(), TEXT_SECONDARY)
 
 
@@ -77,8 +101,8 @@ def qcolor(hex_value: str, alpha: int = 255) -> QColor:
     return color
 
 
-def ui_font(size: int = 10, *, bold: bool = False) -> QFont:
-    """Return the UI sans-serif font used across the workstation."""
+def ui_font(size: int = 9, *, bold: bool = False) -> QFont:
+    """Return the clean UI sans-serif font used across the workstation."""
     font = QFont("DejaVu Sans")
     font.setStyleHint(QFont.StyleHint.SansSerif)
     font.setPointSize(size)
@@ -86,8 +110,8 @@ def ui_font(size: int = 10, *, bold: bool = False) -> QFont:
     return font
 
 
-def mono_font(size: int = 10, *, bold: bool = False) -> QFont:
-    """Return the strict monospace font used for live electrical readouts."""
+def mono_font(size: int = 9, *, bold: bool = False) -> QFont:
+    """Return the monospace font used for live electrical readouts."""
     font = QFont("DejaVu Sans Mono")
     font.setStyleHint(QFont.StyleHint.Monospace)
     font.setPointSize(size)
@@ -96,22 +120,22 @@ def mono_font(size: int = 10, *, bold: bool = False) -> QFont:
 
 
 def configure_pyqtgraph() -> None:
-    """Apply the global dark pyqtgraph defaults (idempotent)."""
+    """Apply global white-background ETAP engineering plot defaults."""
     pg.setConfigOptions(
-        background=BG_MAIN,
-        foreground="#C9D4E2",
+        background=BG_CANVAS,
+        foreground=TEXT_PRIMARY,
         antialias=True,
     )
 
 
 def build_stylesheet() -> str:
-    """Return the complete dark industrial ADMS / ETAP Qt stylesheet."""
+    """Return the complete Classic ETAP Light CAD Qt stylesheet."""
     return f"""
 QMainWindow, QWidget {{
     background-color: {BG_MAIN};
     color: {TEXT_PRIMARY};
     font-family: {UI_FONT_FAMILY};
-    font-size: 9.5pt;
+    font-size: 9pt;
 }}
 QMainWindow::separator {{
     background: {BORDER};
@@ -119,33 +143,31 @@ QMainWindow::separator {{
     height: 2px;
 }}
 QMenuBar {{
-    background-color: {BG_PANEL};
+    background-color: {BG_MAIN};
     color: {TEXT_PRIMARY};
     border-bottom: 1px solid {BORDER};
-    padding: 2px 6px;
+    padding: 2px 4px;
 }}
 QMenuBar::item {{
-    padding: 4px 10px;
-    border-radius: 4px;
+    padding: 4px 9px;
     background: transparent;
 }}
 QMenuBar::item:selected {{
-    background-color: {BG_CARD};
-    color: {ACCENT};
+    background-color: #DCE7F7;
+    color: #0F172A;
 }}
 QMenu {{
-    background-color: {BG_PANEL};
+    background-color: #FFFFFF;
     color: {TEXT_PRIMARY};
     border: 1px solid {BORDER};
-    padding: 4px;
+    padding: 3px;
 }}
 QMenu::item {{
-    padding: 6px 24px 6px 14px;
-    border-radius: 4px;
+    padding: 5px 26px 5px 12px;
 }}
 QMenu::item:selected {{
-    background-color: {BG_CARD};
-    color: {ACCENT};
+    background-color: #DCE7F7;
+    color: #0F172A;
 }}
 QMenu::separator {{
     height: 1px;
@@ -153,21 +175,50 @@ QMenu::separator {{
     margin: 4px 8px;
 }}
 QToolBar {{
-    background-color: {BG_PANEL};
+    background-color: {RIBBON_BG};
     border: none;
     border-bottom: 1px solid {BORDER};
-    spacing: 6px;
-    padding: 4px 8px;
+    spacing: 4px;
+    padding: 3px 6px;
 }}
 QToolBar QLabel {{
     background: transparent;
     color: {TEXT_SECONDARY};
-    padding: 0px 4px;
+    padding: 0px 3px;
+}}
+QToolButton {{
+    background-color: transparent;
+    color: {TEXT_PRIMARY};
+    border: 1px solid transparent;
+    border-radius: 2px;
+    padding: 3px 5px;
+    font-size: 8.5pt;
+}}
+QToolButton:hover {{
+    background-color: #DCE7F7;
+    border: 1px solid #9BB7D8;
+}}
+QToolButton:checked {{
+    background-color: #CFE0F5;
+    border: 1px solid #5B8FC9;
+    color: #0F172A;
+    font-weight: 600;
+}}
+QToolButton:pressed {{
+    background-color: #BCD2EC;
 }}
 QStatusBar {{
-    background-color: {BG_PANEL};
-    color: {TEXT_SECONDARY};
+    background-color: {STATUS_BG};
+    color: {TEXT_PRIMARY};
     border-top: 1px solid {BORDER};
+    font-family: {MONO_FONT_FAMILY};
+    font-size: 8.5pt;
+}}
+QStatusBar QLabel {{
+    font-family: {MONO_FONT_FAMILY};
+    font-size: 8.5pt;
+    color: {TEXT_PRIMARY};
+    padding: 0px 4px;
 }}
 QDockWidget {{
     color: {TEXT_PRIMARY};
@@ -175,21 +226,25 @@ QDockWidget {{
     titlebar-normal-icon: none;
 }}
 QDockWidget::title {{
-    background-color: {BG_PANEL};
+    background-color: {PANEL_HEADER_BG};
     color: {TEXT_PRIMARY};
-    padding: 6px 10px;
+    padding: 5px 8px;
     border: 1px solid {BORDER};
-    font-weight: 600;
-    letter-spacing: 0.4px;
+    font-weight: 700;
 }}
-QFrame#Panel, QFrame#Card, QFrame#AlarmBar, QFrame#SafetyStrip {{
+QFrame#MdiPaneHeader {{
+    background-color: {PANEL_HEADER_BG};
+    border: 1px solid {BORDER};
+    border-bottom: 2px solid {PANEL_HEADER_ALT_BG};
+}}
+QFrame#MdiPaneHeader QLabel {{
+    background: transparent;
+    color: {TEXT_PRIMARY};
+    font-weight: 700;
+}}
+QFrame#Panel, QFrame#Card, QFrame#SafetyStrip, QFrame#RibbonGroup {{
     background-color: {BG_CARD};
     border: 1px solid {BORDER};
-    border-radius: 6px;
-}}
-QFrame#Sidebar {{
-    background-color: {BG_PANEL};
-    border-right: 1px solid {BORDER};
 }}
 QFrame#TopTicker {{
     background-color: {BG_PANEL};
@@ -200,21 +255,18 @@ QLabel {{
     color: {TEXT_PRIMARY};
 }}
 QLabel[role="title"] {{
-    font-size: 13pt;
+    font-size: 11pt;
     font-weight: 700;
     color: {TEXT_PRIMARY};
-    letter-spacing: 0.4px;
 }}
 QLabel[role="subtitle"] {{
     color: {TEXT_SECONDARY};
-    font-size: 9pt;
+    font-size: 8.5pt;
 }}
 QLabel[role="cardTitle"] {{
     color: {TEXT_SECONDARY};
-    font-size: 8.5pt;
-    font-weight: 600;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
+    font-size: 8pt;
+    font-weight: 700;
 }}
 QLabel[role="mono"] {{
     font-family: {MONO_FONT_FAMILY};
@@ -222,133 +274,147 @@ QLabel[role="mono"] {{
 }}
 QLabel[role="monoValue"] {{
     font-family: {MONO_FONT_FAMILY};
-    font-size: 17pt;
+    font-size: 14pt;
     font-weight: 700;
     color: {TEXT_PRIMARY};
 }}
 QLabel[role="badge"] {{
-    border-radius: 9px;
-    padding: 3px 10px;
+    border: 1px solid {BORDER};
+    border-radius: 2px;
+    padding: 2px 6px;
     font-family: {MONO_FONT_FAMILY};
-    font-size: 8.5pt;
+    font-size: 8pt;
     font-weight: 700;
+    background-color: #FFFFFF;
 }}
 QLabel[role="warningBanner"] {{
-    background-color: #3A1B1F;
-    color: #FFD7DE;
-    border: 1px solid {FAULT_CRITICAL};
-    border-radius: 5px;
-    padding: 7px 10px;
+    background-color: {CAUTION_BG};
+    color: {CAUTION_TEXT};
+    border: 1px solid {CAUTION_BORDER};
+    padding: 5px 8px;
     font-family: {MONO_FONT_FAMILY};
     font-weight: 700;
 }}
 QLabel[role="safetyStrip"] {{
     color: {TEXT_SECONDARY};
     font-family: {MONO_FONT_FAMILY};
-    font-size: 8.5pt;
-    padding: 4px 6px;
+    font-size: 8pt;
+    padding: 3px 5px;
 }}
 QLabel[role="errorBanner"] {{
-    background-color: #3A1B1F;
-    color: #FFD7DE;
-    border: 1px solid {FAULT_CRITICAL};
-    border-radius: 4px;
-    padding: 5px 10px;
+    background-color: {CRITICAL_BG};
+    color: {CRITICAL_TEXT};
+    border: 1px solid #EF4444;
+    padding: 4px 8px;
     font-family: {MONO_FONT_FAMILY};
 }}
-QListWidget#NavList {{
-    background-color: {BG_PANEL};
-    border: none;
-    outline: none;
-    padding: 6px 4px;
-}}
-QListWidget#NavList::item {{
-    padding: 10px 12px;
-    margin: 2px 4px;
-    border-radius: 5px;
-    color: {TEXT_SECONDARY};
-    border-left: 3px solid transparent;
-}}
-QListWidget#NavList::item:hover {{
-    background-color: {BG_CARD};
-    color: {TEXT_PRIMARY};
-}}
-QListWidget#NavList::item:selected {{
-    background-color: {BG_CARD};
-    color: {TEXT_PRIMARY};
-    border-left: 3px solid {ACCENT};
-    font-weight: 600;
-}}
-QPushButton {{
-    background-color: {BG_CARD};
+QListWidget, QTreeWidget {{
+    background-color: #FFFFFF;
     color: {TEXT_PRIMARY};
     border: 1px solid {BORDER};
-    border-radius: 5px;
-    padding: 5px 12px;
+    outline: none;
+    font-size: 8.5pt;
+}}
+QListWidget::item, QTreeWidget::item {{
+    padding: 3px 4px;
+}}
+QListWidget::item:selected, QTreeWidget::item:selected {{
+    background-color: #DCE7F7;
+    color: #0F172A;
+}}
+QTabWidget::pane {{
+    border: 1px solid {BORDER};
+    background-color: #FFFFFF;
+    top: -1px;
+}}
+QTabBar::tab {{
+    background-color: {BG_PANEL};
+    color: {TEXT_SECONDARY};
+    border: 1px solid {BORDER};
+    border-bottom: none;
+    padding: 4px 10px;
+    margin-right: 1px;
+    font-size: 8.5pt;
+}}
+QTabBar::tab:selected {{
+    background-color: #FFFFFF;
+    color: {TEXT_PRIMARY};
+    font-weight: 700;
+    border-top: 2px solid {ACCENT};
+}}
+QTabBar::tab:hover {{
+    background-color: #F1F5F9;
+}}
+QPushButton {{
+    background-color: #F8FAFC;
+    color: {TEXT_PRIMARY};
+    border: 1px solid {BORDER};
+    border-radius: 2px;
+    padding: 4px 9px;
     font-weight: 600;
 }}
 QPushButton:hover {{
-    border-color: {ACCENT};
-    color: {ACCENT};
+    background-color: #E8F0FA;
+    border-color: #7FA6D4;
 }}
 QPushButton:pressed {{
-    background-color: #0F2633;
+    background-color: #D6E4F5;
 }}
 QPushButton:disabled {{
-    color: {TEXT_MUTED};
-    border-color: #1A2431;
-    background-color: #111720;
+    color: #94A3B8;
+    background-color: #F1F5F9;
+    border-color: #D8E0EA;
 }}
 QPushButton[accent="true"] {{
-    background-color: #0F2F3F;
-    border-color: {ACCENT};
-    color: #E6F7FF;
+    background-color: #E3EEFA;
+    border-color: #5B8FC9;
+    color: #0F3E75;
 }}
 QPushButton[danger="true"] {{
-    background-color: #3A1B1F;
-    border-color: {FAULT_CRITICAL};
-    color: #FFD7DE;
+    background-color: #FDECEC;
+    border-color: #E08A8A;
+    color: {CRITICAL_TEXT};
 }}
 QPushButton[success="true"] {{
-    background-color: #103226;
-    border-color: {ENERGIZED_NORMAL};
-    color: #D7FFE8;
+    background-color: #E8F5E9;
+    border-color: #81C784;
+    color: #1B5E20;
 }}
 QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{
-    background-color: {BG_CARD};
+    background-color: #FFFFFF;
     color: {TEXT_PRIMARY};
     border: 1px solid {BORDER};
-    border-radius: 4px;
-    padding: 4px 8px;
-    min-height: 18px;
-    selection-background-color: #0F2F3F;
+    border-radius: 2px;
+    padding: 3px 6px;
+    min-height: 17px;
+    selection-background-color: #DCE7F7;
+    selection-color: #0F172A;
 }}
 QComboBox:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
-    border-color: {ACCENT};
+    border-color: #7FA6D4;
 }}
 QComboBox::drop-down {{
     border: none;
-    width: 18px;
+    width: 16px;
 }}
 QComboBox QAbstractItemView {{
-    background-color: {BG_PANEL};
+    background-color: #FFFFFF;
     color: {TEXT_PRIMARY};
     border: 1px solid {BORDER};
-    selection-background-color: {BG_CARD};
-    selection-color: {ACCENT};
+    selection-background-color: #DCE7F7;
+    selection-color: #0F172A;
     outline: none;
 }}
 QCheckBox {{
     color: {TEXT_PRIMARY};
-    spacing: 6px;
+    spacing: 5px;
     background: transparent;
 }}
 QCheckBox::indicator {{
-    width: 14px;
-    height: 14px;
-    border: 1px solid {BORDER};
-    border-radius: 3px;
-    background-color: {BG_CARD};
+    width: 13px;
+    height: 13px;
+    border: 1px solid #94A3B8;
+    background-color: #FFFFFF;
 }}
 QCheckBox::indicator:checked {{
     background-color: {ACCENT};
@@ -360,99 +426,96 @@ QTableWidget, QTableView {{
     color: {TEXT_PRIMARY};
     gridline-color: {BORDER};
     border: 1px solid {BORDER};
-    border-radius: 4px;
-    selection-background-color: #163A4D;
-    selection-color: #FFFFFF;
+    selection-background-color: #DCE7F7;
+    selection-color: #0F172A;
     font-family: {MONO_FONT_FAMILY};
     font-size: 8.5pt;
 }}
 QTableWidget::item, QTableView::item {{
-    padding: 3px 6px;
+    padding: 2px 5px;
 }}
 QHeaderView::section {{
     background-color: {BG_PANEL};
-    color: {TEXT_SECONDARY};
+    color: {TEXT_PRIMARY};
     border: none;
     border-bottom: 1px solid {BORDER};
     border-right: 1px solid {BORDER};
-    padding: 5px 6px;
+    padding: 4px 6px;
     font-weight: 700;
     font-size: 8.5pt;
     font-family: {UI_FONT_FAMILY};
 }}
 QPlainTextEdit, QTextEdit {{
-    background-color: {BG_CANVAS};
+    background-color: #FFFFFF;
     color: {TEXT_PRIMARY};
     border: 1px solid {BORDER};
-    border-radius: 4px;
     font-family: {MONO_FONT_FAMILY};
-    font-size: 8.5pt;
-    selection-background-color: #163A4D;
+    font-size: 8pt;
+    selection-background-color: #DCE7F7;
 }}
 QGroupBox {{
-    background-color: {BG_CARD};
+    background-color: #FFFFFF;
     border: 1px solid {BORDER};
-    border-radius: 6px;
-    margin-top: 10px;
-    padding-top: 14px;
-    font-weight: 600;
+    margin-top: 9px;
+    padding-top: 12px;
+    font-weight: 700;
 }}
 QGroupBox::title {{
     subcontrol-origin: margin;
-    left: 10px;
-    padding: 0 6px;
-    color: {TEXT_SECONDARY};
+    left: 8px;
+    padding: 0 4px;
+    color: {TEXT_PRIMARY};
 }}
 QScrollArea {{
     background: transparent;
     border: none;
 }}
 QSlider::groove:horizontal {{
-    height: 5px;
+    height: 4px;
     background: {BORDER};
-    border-radius: 2px;
+    border-radius: 1px;
 }}
 QSlider::sub-page:horizontal {{
     background: {ACCENT};
-    border-radius: 2px;
+    border-radius: 1px;
 }}
 QSlider::handle:horizontal {{
-    background: {TEXT_PRIMARY};
+    background: #FFFFFF;
     border: 1px solid {ACCENT};
-    width: 12px;
-    margin: -5px 0;
-    border-radius: 6px;
+    width: 10px;
+    margin: -4px 0;
+    border-radius: 5px;
 }}
 QScrollBar:vertical {{
-    background: {BG_MAIN};
-    width: 10px;
+    background: #F1F5F9;
+    width: 11px;
     margin: 0;
 }}
 QScrollBar::handle:vertical {{
-    background: {BORDER};
-    min-height: 24px;
-    border-radius: 4px;
+    background: #B8C4D4;
+    min-height: 22px;
+    border-radius: 3px;
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0;
 }}
 QScrollBar:horizontal {{
-    background: {BG_MAIN};
-    height: 10px;
+    background: #F1F5F9;
+    height: 11px;
     margin: 0;
 }}
 QScrollBar::handle:horizontal {{
-    background: {BORDER};
-    min-width: 24px;
-    border-radius: 4px;
+    background: #B8C4D4;
+    min-width: 22px;
+    border-radius: 3px;
 }}
 QSplitter::handle {{
     background-color: {BORDER};
 }}
 QToolTip {{
-    background-color: {BG_CARD};
+    background-color: #FFFFFF;
     color: {TEXT_PRIMARY};
-    border: 1px solid {ACCENT};
-    padding: 4px;
+    border: 1px solid {BORDER};
+    padding: 3px;
 }}
 """

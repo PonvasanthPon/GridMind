@@ -268,11 +268,12 @@ def make_plot(
     for axis_name in ("left", "bottom"):
         axis = plot_item.getAxis(axis_name)
         axis.setPen(BORDER)
-        axis.setTextPen(TEXT_SECONDARY)
+        axis.setTextPen(TEXT_PRIMARY)
+        axis.setStyle(tickFont=mono_font(7))
     if legend:
         legend_item = plot_item.addLegend()
         legend_item.setLabelTextColor(TEXT_PRIMARY)
-        legend_item.setBrush(QColor(18, 24, 33, 210))
+        legend_item.setBrush(QColor(255, 255, 255, 235))
         legend_item.setPen(BORDER)
     return widget
 
