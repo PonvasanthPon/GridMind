@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import pyqtgraph as pg
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
+    QScrollArea,
     QTableWidget,
     QVBoxLayout,
     QWidget,
@@ -45,9 +48,21 @@ class OverviewScreen(BaseScreen):
         super().__init__(parent)
         self.engine = engine
         self.last_bundle: DesktopStateBundle | None = None
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.content_scroll = QScrollArea()
+        self.content_scroll.setWidgetResizable(True)
+        self.content_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.content_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.content_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        self.content_widget = QWidget()
+        layout = QVBoxLayout(self.content_widget)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(10)
+        self.content_scroll.setWidget(self.content_widget)
+        outer.addWidget(self.content_scroll)
 
         header = QHBoxLayout()
         title = QLabel("Overview — Executive Digital Twin Command Center")
@@ -109,7 +124,11 @@ class OverviewScreen(BaseScreen):
             self.module_table,
             ["Module", "Score", "Key Live Metric", "Status"],
         )
-        self.module_table.setMinimumHeight(180)
+        self.module_table.setMinimumHeight(205)
+        self.module_table.setWordWrap(True)
+        self.module_table.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         module_layout.addWidget(self.module_table)
         middle.addWidget(module_box, 3)
 
@@ -249,7 +268,28 @@ class OverviewScreen(BaseScreen):
                 [module, f"{score:.2f}", key_metric, status]
             )
         set_table_rows(self.module_table, module_rows)
+        self.module_table.resizeRowsToContents()
         self.module_table.resizeColumnsToContents()
+        self.module_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.module_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.module_table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.Stretch
+        )
+        self.module_table.horizontalHeader().setSectionResizeMode(
+            3, QHeaderView.ResizeMode.ResizeToContents
+        )
+        header_height = max(28, self.module_table.horizontalHeader().height())
+        rows_height = sum(
+            max(24, self.module_table.rowHeight(row))
+            for row in range(self.module_table.rowCount())
+        )
+        self.module_table.setMinimumHeight(
+            max(205, header_height + rows_height + 12)
+        )
 
         # Feedback loops chart.
         counts = {str(code): 0 for code in CROSS_MODULE_LOOP_CODES}
@@ -276,7 +316,15 @@ class OverviewScreen(BaseScreen):
             pen=None,
         )
         plot_item.addItem(bar)
-        short_labels = [code.replace("_TO_", "→").replace("_", " ") for code in codes]
+        short_labels = [
+            "M1→M3",
+            "M4→M3",
+            "M4→M1",
+            "M4→M5",
+            "M2→M3",
+            "M2→M1",
+            "M3→M5",
+        ]
         plot_item.getAxis("bottom").setTicks(
             [[(index, short_labels[index]) for index in xs]]
         )

@@ -148,16 +148,18 @@ def test_main_window_initializes_all_nine_screens(
         assert isinstance(window.energy_loss_screen, EnergyLossScreen)
         assert isinstance(window.scenario_lab_screen, ScenarioLabScreen)
         assert isinstance(window.reports_screen, ReportsScreen)
+        assert window.nav_list.currentRow() == 1
+        assert window.screen_stack.currentIndex() == 1
         for index, name in enumerate(expected):
             assert window.switch_to_screen(name) is True
             assert window.screen_stack.currentIndex() == index
             assert window.nav_list.currentRow() == index
         assert window.last_bundle is not None
-        assert window.last_bundle.simulation.current_step == 0
+        assert window.last_bundle.simulation.current_step >= 1
         assert window.last_bundle.plugin_count == 8
         texts = _all_label_texts(window)
         assert "REAL-TIME SIMULATED TELEMETRY — SOFTWARE-ONLY DIGITAL TWIN" in texts
-        assert window.status_pill.text() == "IDLE"
+        assert window.status_pill.text() == "PAUSED"
         assert window.onnx_pill.text() == "8/8 ONNX"
         assert window.edge_pill.text() == "EDGE: ONLINE"
         assert not window.error_banner.isVisible()
@@ -263,19 +265,24 @@ def test_playback_controls_kpis_alarm_ticker_and_scrubber(
     del qapp
     with _open_window(tmp_path) as window:
         assert window.last_bundle is not None
-        assert window.last_bundle.simulation.status == "IDLE"
-        assert window.timeline_scrubber.step_slider.isEnabled() is False
-        window.step1_button.click()
+        assert window.last_bundle.simulation.status == "PAUSED"
         assert window.last_bundle.simulation.current_step == 1
-        assert window.last_bundle.simulation.status == "RUNNING"
         assert len(window.last_bundle.history) == 1
         assert window.timeline_scrubber.step_slider.isEnabled() is True
-        assert "Replay Step" in window.timeline_scrubber.step_label.text()
+        assert window.timeline_scrubber.step_slider.maximum() == 0
+        window.step1_button.click()
+        assert window.last_bundle.simulation.current_step == 2
+        assert window.last_bundle.simulation.status == "PAUSED"
+        assert len(window.last_bundle.history) == 2
+        assert window.timeline_scrubber.step_slider.isEnabled() is True
+        timeline_text = window.timeline_scrubber.step_label.text()
+        assert "LIVE · Step" in timeline_text
+        assert "Health " in timeline_text
         window.step4_button.click()
-        assert window.last_bundle.simulation.current_step == 5
-        assert len(window.last_bundle.history) == 5
-        assert window.timeline_scrubber.step_slider.maximum() == 4
-        assert window.status_pill.text() == "RUNNING"
+        assert window.last_bundle.simulation.current_step == 6
+        assert len(window.last_bundle.history) == 6
+        assert window.timeline_scrubber.step_slider.maximum() == 5
+        assert window.status_pill.text() == "PAUSED"
         # Overview KPI values updated from live simulated telemetry.
         health_text = window.overview_screen.kpi_cards["health"].value_label.text()
         assert 0.0 <= float(health_text) <= 100.0
@@ -292,7 +299,9 @@ def test_playback_controls_kpis_alarm_ticker_and_scrubber(
         assert window.last_bundle.replay_index == 2
         assert window.last_bundle.replay_entry is not None
         assert window.last_bundle.replay_entry.sim_step == 2
-        assert "REPLAY" in window.timeline_scrubber.step_label.text()
+        replay_label = window.timeline_scrubber.step_label.text()
+        assert "REPLAY" in replay_label
+        assert "Step 3/96" in replay_label
         expected_health = f"{window.last_bundle.replay_entry.platform_health_score:.2f}"
         assert (
             window.overview_screen.kpi_cards["health"].value_label.text()
@@ -930,6 +939,136 @@ def test_feeder_switch_resets_injections_and_topology(
         assert window.last_bundle.feeder_id == "ieee123"
         assert window.digital_twin_screen.sld_view.node_count == 237
         assert window.digital_twin_screen.sld_view.edge_count == 146
+
+
+# --------------------------------------------------------------------------- #
+# 17. Startup pre-step, Digital Twin landing and live Asset Inspector
+# --------------------------------------------------------------------------- #
+def test_startup_launches_prestepped_digital_twin_with_live_inspector(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    del qapp
+    with _open_window(tmp_path) as window:
+        assert window.screen_stack.currentWidget() is window.digital_twin_screen
+        assert window.nav_list.currentRow() == 1
+        assert window.last_bundle is not None
+        bundle = window.last_bundle
+        assert bundle.simulation.current_step >= 1
+        assert len(bundle.history) >= 1
+        assert bundle.fleet is not None and bundle.fleet.assets
+        assert max(asset.hot_spot_c for asset in bundle.fleet.assets) > 0.0
+        assert window.inspector_table.rowCount() > 0
+        assert window._selected_asset_id is not None
+        assert window._selected_asset_id in window.inspector_title.text()
+        assert "NO ASSET SELECTED" not in window.inspector_status_pill.text()
+        strip = window.digital_twin_screen.kpi_strip_values
+        assert float(strip["health"].text()) > 0.0
+        assert "kW" in strip["substation_kw"].text()
+        assert "%" in strip["peak_loading"].text()
+        assert "°C" in strip["hot_spot"].text()
+        assert strip["hot_spot"].text() != "0.0 °C"
+        assert window.overview_screen.kpi_cards["health"].value_label.text() not in (
+            "",
+            "—",
+        )
+        assert (
+            window.alarm_ticker.summary_label.text()
+            == window.alarm_ticker.NOMINAL_TEXT
+        )
+        assert window.alarm_ticker.height() == 30
+        assert window.timeline_scrubber.step_label.text().startswith("LIVE · Step")
+        assert "/96" in window.timeline_scrubber.step_label.text()
+
+
+# --------------------------------------------------------------------------- #
+# 18. Orthogonal SLD spacing and 90-degree conductor routing
+# --------------------------------------------------------------------------- #
+def test_orthogonal_sld_spacing_and_manhattan_routing(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    del qapp
+    with _open_window(tmp_path) as window:
+        view = window.digital_twin_screen.sld_view
+        for feeder in ("ieee13", "ieee123"):
+            if feeder == "ieee123":
+                window.switch_feeder("ieee123")
+            assert window.last_bundle is not None
+            nodes = window.last_bundle.topology.nodes
+            backbone = [
+                node
+                for node in nodes
+                if node.asset_type in ("BUS", "SUBSTATION", "TRANSFORMER")
+            ]
+            coordinates = [(float(node.x), float(node.y)) for node in backbone]
+            assert len(set(coordinates)) == len(coordinates)
+            min_backbone = min(
+                ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+                for index, a in enumerate(coordinates)
+                for b in coordinates[index + 1 :]
+            )
+            assert min_backbone >= 110.0
+            all_coords = [
+                (float(node.x), float(node.y)) for node in nodes
+            ]
+            min_all = min(
+                ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+                for index, a in enumerate(all_coords)
+                for b in all_coords[index + 1 :]
+            )
+            assert min_all >= 75.0
+            assert view.node_count == len(nodes)
+            assert view.edge_count == len(window.last_bundle.topology.edges)
+            for edge_item in view.edge_items.values():
+                assert len(edge_item.points) in (2, 4)
+                for start, end in zip(
+                    edge_item.points, edge_item.points[1:], strict=False
+                ):
+                    dx = abs(end.x() - start.x())
+                    dy = abs(end.y() - start.y())
+                    assert dx < 1e-6 or dy < 1e-6
+            assert len(view.tap_stub_items) > 0
+            for stub in view.tap_stub_items:
+                for start, end in zip(stub.points, stub.points[1:], strict=False):
+                    dx = abs(end.x() - start.x())
+                    dy = abs(end.y() - start.y())
+                    assert dx < 1e-6 or dy < 1e-6
+            branch_degrees = [
+                int(node_item.payload.get("branch_degree", 0))
+                for node_item in view.node_items.values()
+                if node_item.payload.get("asset_type") in ("BUS", "SUBSTATION")
+            ]
+            assert max(branch_degrees) >= 3
+
+
+# --------------------------------------------------------------------------- #
+# 19. Overview 5-module grid rows never clipped
+# --------------------------------------------------------------------------- #
+def test_overview_module_grid_all_five_rows_unclipped(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    with _open_window(tmp_path) as window:
+        window.resize(1366, 768)
+        window.show()
+        qapp.processEvents()
+        window.switch_to_screen("Overview")
+        qapp.processEvents()
+        screen = window.overview_screen
+        table = screen.module_table
+        assert table.rowCount() == 5
+        assert [table.item(row, 0).text() for row in range(5)] == [
+            "M1",
+            "M2",
+            "M3",
+            "M4",
+            "M5",
+        ]
+        row_heights = [table.rowHeight(row) for row in range(5)]
+        assert all(height > 0 for height in row_heights)
+        header_height = table.horizontalHeader().height()
+        assert table.minimumHeight() >= header_height + sum(row_heights)
+        assert table.height() >= header_height + sum(row_heights)
+        assert screen.content_scroll.widget() is screen.content_widget
+        window.close()
 
 
 # --------------------------------------------------------------------------- #

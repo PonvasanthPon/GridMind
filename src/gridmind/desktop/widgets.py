@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QSizePolicy,
-    QSlider,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -37,7 +36,7 @@ from gridmind.desktop.theme import (
     severity_color,
     status_color,
 )
-from gridmind.schemas import EcrioAlertEnvelope, SimulationTimelineEntry
+from gridmind.schemas import EcrioAlertEnvelope
 
 
 class KpiCard(QFrame):
@@ -128,41 +127,66 @@ class PillLabel(QLabel):
 
 
 class AlarmTickerBar(QFrame):
-    """Compact pinned top alarm strip showing the newest active alarms."""
+    """Compact 30px nominal status bar that expands for active alarms."""
 
     MAX_ROWS = 3
+    NOMINAL_TEXT = (
+        "System Nominal — 0 Active Alarms · 8/8 ONNX Active · "
+        "Audit-Only NTL · Human-in-the-Loop FLISR"
+    )
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("TopTicker")
+        self.setFixedHeight(30)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 5, 10, 5)
-        layout.setSpacing(2)
+        layout.setContentsMargins(10, 2, 10, 2)
+        layout.setSpacing(0)
         header = QHBoxLayout()
-        self.header_label = QLabel("LIVE ALARM TICKER")
-        self.header_label.setProperty("role", "cardTitle")
-        header.addWidget(self.header_label)
-        header.addStretch(1)
+        header.setSpacing(6)
+        self.status_dot = QLabel("●")
+        self.status_dot.setFont(mono_font(10, bold=True))
+        self.status_dot.setStyleSheet(
+            f"color: {status_color('NORMAL')}; font-size: 10pt;"
+        )
+        header.addWidget(self.status_dot)
+        self.summary_label = QLabel(self.NOMINAL_TEXT)
+        self.summary_label.setProperty("role", "mono")
+        self.summary_label.setFont(mono_font(8, bold=True))
+        self.summary_label.setStyleSheet(
+            f"color: {status_color('NORMAL')}; font-weight: 700;"
+        )
+        header.addWidget(self.summary_label, 1)
         self.count_label = QLabel("0 active alarms")
         self.count_label.setProperty("role", "mono")
         self.count_label.setFont(mono_font(8))
+        self.count_label.setVisible(False)
         header.addWidget(self.count_label)
         layout.addLayout(header)
+
+        self.rows_container = QWidget()
+        rows_layout = QVBoxLayout(self.rows_container)
+        rows_layout.setContentsMargins(16, 0, 0, 0)
+        rows_layout.setSpacing(0)
         self.rows: list[QLabel] = []
         for _ in range(self.MAX_ROWS):
-            row = QLabel("No active alarms — grid nominal")
+            row = QLabel("")
             row.setProperty("role", "mono")
             row.setFont(mono_font(8))
             row.setStyleSheet(f"color: {TEXT_SECONDARY};")
             row.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
-            layout.addWidget(row)
+            row.setWordWrap(True)
+            row.setVisible(False)
+            rows_layout.addWidget(row)
             self.rows.append(row)
+        self.rows_container.setVisible(False)
+        layout.addWidget(self.rows_container)
         self.active_alarm_texts: list[str] = []
 
     def set_alerts(self, alerts: Sequence[EcrioAlertEnvelope]) -> None:
-        """Display the newest up to three alarms with severity colors."""
+        """Collapse to a 30px nominal bar or expand top 3 active alarms."""
         ordered = sorted(
             alerts,
             key=lambda item: item.timestamp_utc,
@@ -171,129 +195,53 @@ class AlarmTickerBar(QFrame):
         self.count_label.setText(f"{len(alerts)} active alarms")
         self.active_alarm_texts = []
         if not ordered:
-            self.rows[0].setText("No active alarms — grid nominal")
-            self.rows[0].setStyleSheet(f"color: {status_color('NORMAL')};")
-            for row in self.rows[1:]:
+            self.summary_label.setText(self.NOMINAL_TEXT)
+            self.summary_label.setStyleSheet(
+                f"color: {status_color('NORMAL')}; font-weight: 700;"
+            )
+            self.status_dot.setStyleSheet(
+                f"color: {status_color('NORMAL')}; font-size: 10pt;"
+            )
+            for row in self.rows:
                 row.setText("")
+                row.setVisible(False)
+            self.rows_container.setVisible(False)
+            self.setFixedHeight(30)
             return
+        critical = any(
+            alert.severity.value == "CRITICAL" for alert in ordered
+        )
+        dot_color = FAULT_CRITICAL if critical else WARNING_RANGE_A
+        self.status_dot.setStyleSheet(
+            f"color: {dot_color}; font-size: 10pt;"
+        )
+        self.summary_label.setText(
+            f"{len(ordered)} ACTIVE ALARMS · 8/8 ONNX Active · "
+            "Audit-Only NTL · Human-in-the-Loop FLISR"
+        )
+        self.summary_label.setStyleSheet(
+            f"color: {dot_color}; font-weight: 700;"
+        )
+        visible_count = min(len(ordered), self.MAX_ROWS)
         for index, row in enumerate(self.rows):
-            if index >= len(ordered):
+            if index >= visible_count:
                 row.setText("")
+                row.setVisible(False)
                 continue
             alert = ordered[index]
             stamp = alert.timestamp_utc.strftime("%H:%M:%S")
             text = (
-                f"[{alert.severity.value}] {stamp} · {alert.source_module.value} · "
-                f"{alert.asset_id} — {alert.summary}"
+                f"[{alert.severity.value}] {stamp} · "
+                f"{alert.source_module.value} · {alert.asset_id} — "
+                f"{alert.summary}"
             )
             color = severity_color(alert.severity.value)
             row.setText(text)
             row.setStyleSheet(f"color: {color}; font-weight: 600;")
+            row.setVisible(True)
             self.active_alarm_texts.append(text)
-
-
-class TimelineScrubber(QWidget):
-    """Bottom replay scrubber with PyQtGraph event-density strip and slider."""
-
-    step_selected: Signal = Signal(int)
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("TimelineScrubber")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
-        layout.setSpacing(2)
-        top = QHBoxLayout()
-        self.title_label = QLabel("INTERACTIVE TIMELINE SCRUBBER")
-        self.title_label.setProperty("role", "cardTitle")
-        top.addWidget(self.title_label)
-        top.addStretch(1)
-        self.step_label = QLabel("Replay Step: 0/0 — run simulation to record telemetry")
-        self.step_label.setProperty("role", "mono")
-        self.step_label.setFont(mono_font(8))
-        top.addWidget(self.step_label)
-        layout.addLayout(top)
-
-        self.density_plot = pg.PlotWidget(background=BG_CANVAS)
-        self.density_plot.setFixedHeight(54)
-        self.density_plot.setMenuEnabled(False)
-        self.density_plot.hideButtons()
-        self.density_plot.setMouseEnabled(x=False, y=False)
-        plot_item = self.density_plot.getPlotItem()
-        plot_item.hideAxis("left")
-        plot_item.hideAxis("bottom")
-        plot_item.setMouseEnabled(x=False, y=False)
-        self._density_item: pg.BarGraphItem | None = None
-        layout.addWidget(self.density_plot)
-
-        self.step_slider = QSlider(Qt.Orientation.Horizontal)
-        self.step_slider.setMinimum(0)
-        self.step_slider.setMaximum(0)
-        self.step_slider.setEnabled(False)
-        self.step_slider.setTracking(True)
-        self.step_slider.valueChanged.connect(self._on_slider_changed)
-        layout.addWidget(self.step_slider)
-        self._updating = False
-
-    def _on_slider_changed(self, value: int) -> None:
-        if self._updating:
-            return
-        self.step_selected.emit(int(value))
-
-    def update_history(
-        self,
-        history: Sequence[SimulationTimelineEntry],
-        replay_index: int | None,
-    ) -> None:
-        """Refresh the event-density bars and slider position."""
-        entries = list(history)
-        plot_item = self.density_plot.getPlotItem()
-        if self._density_item is not None:
-            plot_item.removeItem(self._density_item)
-            self._density_item = None
-        if entries:
-            xs = [index for index, _ in enumerate(entries)]
-            heights = [
-                max(
-                    0.15,
-                    float(entry.alerts_count + entry.directives_count),
-                )
-                for entry in entries
-            ]
-            self._density_item = pg.BarGraphItem(
-                x=xs,
-                height=heights,
-                width=0.8,
-                brush=ACCENT,
-                pen=None,
-            )
-            plot_item.addItem(self._density_item)
-        self._updating = True
-        try:
-            count = len(entries)
-            self.step_slider.setEnabled(count > 0)
-            self.step_slider.setMaximum(max(0, count - 1))
-            if count == 0:
-                self.step_slider.setValue(0)
-                self.step_label.setText(
-                    "Replay Step: 0/0 — run simulation to record telemetry"
-                )
-            else:
-                selected = (
-                    replay_index
-                    if replay_index is not None and 0 <= replay_index < count
-                    else count - 1
-                )
-                self.step_slider.setValue(selected)
-                entry = entries[selected]
-                mode = "REPLAY" if replay_index is not None else "LIVE"
-                self.step_label.setText(
-                    f"{mode} · Replay Step {selected + 1}/{count} · "
-                    f"sim_step={entry.sim_step} · health={entry.platform_health_score:.2f} · "
-                    f"alerts={entry.alerts_count} · directives={entry.directives_count}"
-                )
-        finally:
-            self._updating = False
+        self.rows_container.setVisible(True)
+        self.setFixedHeight(30 + visible_count * 30)
 
 
 def make_plot(

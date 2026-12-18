@@ -17,6 +17,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
+    QFontMetricsF,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -55,8 +56,8 @@ from gridmind.desktop.theme import (
 )
 from gridmind.schemas import DigitalTwinEdge, DigitalTwinNode, DigitalTwinTopologySnapshot
 
-X_SCALE = 11.0
-Y_FLIP = 70.0
+PILL_BG = QColor(8, 12, 18, 215)
+PILL_BORDER = "#253244"
 
 
 @dataclass
@@ -73,6 +74,57 @@ class RenderOptions:
 
 def _polygon(points: list[tuple[float, float]]) -> QPolygonF:
     return QPolygonF([QPointF(x, y) for x, y in points])
+
+
+def _orthogonal_points(start: QPointF, end: QPointF) -> list[QPointF]:
+    """Return a 90-degree Manhattan Z-bend route from start to end."""
+    dx = end.x() - start.x()
+    dy = end.y() - start.y()
+    if abs(dx) < 1e-6 or abs(dy) < 1e-6:
+        return [start, end]
+    mid_x = start.x() + dx / 2.0
+    return [
+        start,
+        QPointF(mid_x, start.y()),
+        QPointF(mid_x, end.y()),
+        end,
+    ]
+
+
+def _pill_width(text: str, *, bold: bool = False, font_size: int = 12) -> float:
+    font = mono_font(font_size, bold=bold)
+    metrics = QFontMetricsF(font)
+    return max(68.0, float(metrics.horizontalAdvance(text)) + 20.0)
+
+
+def _draw_pill(
+    painter: QPainter,
+    x: float,
+    y: float,
+    text: str,
+    *,
+    text_color: str = TEXT_PRIMARY,
+    bold: bool = False,
+    font_size: int = 12,
+    center_x: float | None = None,
+) -> QRectF:
+    """Draw a crisp dark translucent telemetry pill and return its rect."""
+    font = mono_font(font_size, bold=bold)
+    width = _pill_width(text, bold=bold, font_size=font_size)
+    height = 28.0 if font_size >= 12 else 25.0
+    left = x if center_x is None else center_x - width / 2.0
+    rect = QRectF(left, y, width, height)
+    painter.setPen(QPen(QColor(PILL_BORDER), 1.2))
+    painter.setBrush(QBrush(PILL_BG))
+    painter.drawRoundedRect(rect, 5.0, 5.0)
+    painter.setFont(font)
+    painter.setPen(QPen(QColor(text_color)))
+    painter.drawText(
+        rect.adjusted(9.0, 0.0, -6.0, 0.0),
+        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+        text,
+    )
+    return rect
 
 
 def _as_float(value: object, default: float = 0.0) -> float:
@@ -146,7 +198,7 @@ class ElectricalAssetItem(QGraphicsItem):
 
 
 class SubstationItem(ElectricalAssetItem):
-    """Double-framed busbar header with grid source hatch and live badge."""
+    """Double-framed busbar header with grid source hatch and live pill."""
 
     def __init__(
         self,
@@ -157,7 +209,7 @@ class SubstationItem(ElectricalAssetItem):
     ) -> None:
         super().__init__(
             payload,
-            QRectF(-34.0, -22.0, 150.0, 44.0),
+            QRectF(-200.0, -56.0, 420.0, 96.0),
             options,
             z_value=14.0,
         )
@@ -180,26 +232,14 @@ class SubstationItem(ElectricalAssetItem):
         painter.drawRoundedRect(QRectF(-24.0, -18.0, 48.0, 36.0), 3.0, 3.0)
         painter.setPen(QPen(color, 1.2))
         painter.drawRoundedRect(QRectF(-19.0, -13.0, 38.0, 26.0), 2.0, 2.0)
-        # Grid source hatch lines.
         painter.setPen(QPen(qcolor(color.name(), 170), 1.0))
         for offset in range(-14, 15, 5):
             painter.drawLine(
                 QPointF(float(offset), -8.0), QPointF(float(offset), 8.0)
             )
-        # Heavy busbar header.
-        painter.setPen(QPen(color, 4.0))
+        painter.setPen(QPen(color, 4.5))
         painter.drawLine(QPointF(-20.0, 12.0), QPointF(20.0, 12.0))
         if self.options.show_labels:
-            painter.setPen(QPen(QColor(TEXT_PRIMARY)))
-            painter.setFont(mono_font(8, bold=True))
-            painter.drawText(
-                QRectF(28.0, -20.0, 122.0, 18.0),
-                int(
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                ),
-                self._label_text(),
-            )
             voltage = _as_float(self.payload.get("voltage_pu"), 1.0)
             kv = voltage * 4.16
             kw_text = (
@@ -207,15 +247,15 @@ class SubstationItem(ElectricalAssetItem):
                 if self._substation_import_kw is not None
                 else "— kW"
             )
-            painter.setPen(QPen(QColor(TEXT_SECONDARY)))
-            painter.setFont(mono_font(8))
-            painter.drawText(
-                QRectF(28.0, -2.0, 122.0, 18.0),
-                int(
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                ),
-                f"{kv:.2f} kV | {kw_text}",
+            _draw_pill(
+                painter,
+                0.0,
+                -48.0,
+                f"Substation · {kv:.2f} kV | {kw_text}",
+                text_color=TEXT_PRIMARY,
+                bold=True,
+                font_size=13,
+                center_x=0.0,
             )
             painter.setPen(QPen(QColor(TEXT_SECONDARY)))
             painter.setFont(mono_font(7))
@@ -227,14 +267,14 @@ class SubstationItem(ElectricalAssetItem):
 
 
 class TransformerItem(ElectricalAssetItem):
-    """IEEE dual-interlocking winding circles with live telemetry callout."""
+    """IEEE dual-interlocking winding circles with live telemetry pill."""
 
     def __init__(
         self, payload: dict[str, object], options: RenderOptions
     ) -> None:
         super().__init__(
             payload,
-            QRectF(-20.0, -18.0, 132.0, 36.0),
+            QRectF(-130.0, -24.0, 260.0, 72.0),
             options,
             z_value=15.0,
         )
@@ -256,7 +296,6 @@ class TransformerItem(ElectricalAssetItem):
         hot_spot = detail_map.get("hot_spot_c")
         loading = _as_float(self.payload.get("loading_pct"), 0.0)
 
-        # Health ring around the dual-winding symbol.
         ring_pen = QPen(
             QColor(ENERGIZED_NORMAL)
             if health >= 85.0
@@ -267,9 +306,11 @@ class TransformerItem(ElectricalAssetItem):
         )
         painter.setPen(ring_pen)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawArc(QRectF(-17.0, -17.0, 34.0, 34.0), 90 * 16, -int(health * 3.6 * 16))
-
-        # Two interlocking winding circles.
+        painter.drawArc(
+            QRectF(-17.0, -17.0, 34.0, 34.0),
+            90 * 16,
+            -int(health * 3.6 * 16),
+        )
         pen = QPen(QColor(ACCENT), 2.4) if self._is_selected() else QPen(color, 2.2)
         painter.setPen(pen)
         painter.setBrush(QBrush(qcolor(BG_CANVAS, 235)))
@@ -280,41 +321,33 @@ class TransformerItem(ElectricalAssetItem):
         painter.drawLine(QPointF(15.0, -7.0), QPointF(15.0, 7.0))
 
         if self.options.show_labels:
-            painter.setPen(QPen(QColor(TEXT_PRIMARY)))
-            painter.setFont(mono_font(7, bold=True))
-            painter.drawText(
-                QRectF(22.0, -17.0, 112.0, 15.0),
-                int(
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                ),
-                self._label_text().split(".")[-1],
-            )
-            painter.setFont(mono_font(7))
+            short_name = self._label_text().split(".")[-1]
             if self.options.loading_labels:
                 hot_text = (
                     f"{_as_float(hot_spot):.1f}°C"
                     if isinstance(hot_spot, (int, float))
                     else "—°C"
                 )
-                callout = f"{loading:.1f}% | {hot_text}"
+                text = f"{short_name} · {loading:.1f}% | {hot_text}"
+                text_color = (
+                    FAULT_CRITICAL
+                    if loading >= 100.0
+                    else WARNING_RANGE_A
+                    if loading >= 85.0
+                    else TEXT_PRIMARY
+                )
             else:
-                callout = f"{loading:.1f}%"
-            callout_color = (
-                FAULT_CRITICAL
-                if loading >= 100.0
-                else WARNING_RANGE_A
-                if loading >= 85.0
-                else TEXT_SECONDARY
-            )
-            painter.setPen(QPen(QColor(callout_color)))
-            painter.drawText(
-                QRectF(22.0, 0.0, 112.0, 15.0),
-                int(
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                ),
-                callout,
+                text = short_name
+                text_color = TEXT_PRIMARY
+            _draw_pill(
+                painter,
+                0.0,
+                20.0,
+                text,
+                text_color=text_color,
+                bold=True,
+                font_size=12,
+                center_x=0.0,
             )
 
 
@@ -371,14 +404,14 @@ class BreakerSwitchItem(ElectricalAssetItem):
 
 
 class DerUnitItem(ElectricalAssetItem):
-    """Vector PV panel, wind turbine or BESS battery symbol."""
+    """Vector PV panel, wind turbine or BESS battery symbol with pill."""
 
     def __init__(
         self, payload: dict[str, object], options: RenderOptions
     ) -> None:
         super().__init__(
             payload,
-            QRectF(-18.0, -18.0, 108.0, 36.0),
+            QRectF(-20.0, -24.0, 230.0, 48.0),
             options,
             z_value=16.0,
         )
@@ -421,7 +454,7 @@ class DerUnitItem(ElectricalAssetItem):
                 painter.drawLine(hub, tip)
             painter.setBrush(QBrush(color))
             painter.drawEllipse(hub, 2.4, 2.4)
-        else:  # BESS battery cell + SoC bar
+        else:
             painter.drawRoundedRect(QRectF(-12.0, -9.0, 24.0, 18.0), 2.5, 2.5)
             painter.drawRect(QRectF(12.0, -4.0, 3.0, 8.0))
             soc = _as_float(detail_map.get("soc_pct"), 50.0)
@@ -437,48 +470,42 @@ class DerUnitItem(ElectricalAssetItem):
             fill_width = 20.0 * soc_clamped / 100.0
             painter.drawRect(QRectF(-10.0, -7.0, fill_width, 14.0))
         if self.options.show_labels:
-            painter.setPen(QPen(QColor(TEXT_PRIMARY)))
-            painter.setFont(mono_font(7, bold=True))
-            painter.drawText(
-                QRectF(20.0, -16.0, 88.0, 15.0),
-                int(
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                ),
-                self._label_text(),
-            )
+            label = self._label_text()
+            compact = label.replace("gridmind_pv_", "PV ").replace(
+                "gridmind_bess_", "BESS "
+            ).replace("gridmind_wind_", "Wind ")
             if self.options.loading_labels:
                 if asset_type == "BESS":
                     soc = _as_float(detail_map.get("soc_pct"), 0.0)
-                    power = _as_float(detail_map.get("power_kw"), 0.0)
-                    line = f"SoC {soc:.1f}% | {power:+.1f} kW"
+                    text = f"{compact} · SoC {soc:.1f}%"
                 elif asset_type == "PV_DER":
                     output = _as_float(detail_map.get("output_kw"), 0.0)
-                    line = f"{output:.1f} kW"
+                    text = f"{compact} · {output:.1f} kW"
                 else:
                     output = _as_float(detail_map.get("output_kw"), 0.0)
-                    line = f"{output:.1f} kW"
-                painter.setPen(QPen(QColor(TEXT_SECONDARY)))
-                painter.setFont(mono_font(7))
-                painter.drawText(
-                    QRectF(20.0, 0.0, 88.0, 15.0),
-                    int(
-                        Qt.AlignmentFlag.AlignLeft
-                        | Qt.AlignmentFlag.AlignVCenter
-                    ),
-                    line,
-                )
+                    text = f"{compact} · {output:.1f} kW"
+            else:
+                text = compact
+            _draw_pill(
+                painter,
+                18.0,
+                -12.0,
+                text,
+                text_color=TEXT_PRIMARY,
+                bold=True,
+                font_size=11,
+            )
 
 
 class BusNodeItem(ElectricalAssetItem):
-    """Busbar tick / node colored by ANSI voltage and energization state."""
+    """ANSI-colored busbar bar/node with translucent telemetry pill."""
 
     def __init__(
         self, payload: dict[str, object], options: RenderOptions
     ) -> None:
         super().__init__(
             payload,
-            QRectF(-13.0, -13.0, 94.0, 26.0),
+            QRectF(-140.0, -48.0, 280.0, 88.0),
             options,
             z_value=12.0,
         )
@@ -492,61 +519,55 @@ class BusNodeItem(ElectricalAssetItem):
         del option, widget
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         color = self._node_color()
-        painter.setPen(QPen(color, 1.8))
-        painter.setBrush(QBrush(qcolor(BG_CANVAS, 245)))
-        painter.drawEllipse(QPointF(0.0, 0.0), 6.0, 6.0)
-        painter.setPen(QPen(color, 2.0))
-        painter.drawLine(QPointF(-10.0, 0.0), QPointF(10.0, 0.0))
+        degree = int(_as_float(self.payload.get("branch_degree"), 0.0))
+        bar_half = 18.0 if degree >= 3 else 12.0
+        bar_width = 4.5 if degree >= 3 else 3.2
+        painter.setPen(QPen(color, bar_width))
+        painter.drawLine(QPointF(-bar_half, 0.0), QPointF(bar_half, 0.0))
+        painter.setPen(QPen(color, 1.4))
+        painter.setBrush(QBrush(QColor(color)))
+        painter.drawEllipse(QPointF(0.0, 0.0), 3.8, 3.8)
         if self._is_selected():
             painter.setPen(QPen(QColor(ACCENT), 2.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(QPointF(0.0, 0.0), 10.0, 10.0)
+            painter.drawEllipse(QPointF(0.0, 0.0), 11.0, 11.0)
         details = self.payload.get("inspector_details")
         detail_map: dict[str, object] = (
             details if isinstance(details, dict) else {}
         )
         bus_id = str(detail_map.get("bus_id", "")).lower()
-        if (
-            self.options.ntl_residual_zones
-            and bus_id in self.options.ntl_buses
-        ):
+        if self.options.ntl_residual_zones and bus_id in self.options.ntl_buses:
             painter.setPen(QPen(QColor(WARNING_RANGE_A), 1.8, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(QPointF(0.0, 0.0), 11.0, 11.0)
+            painter.drawEllipse(QPointF(0.0, 0.0), 12.0, 12.0)
         if self.options.show_labels:
-            painter.setPen(QPen(QColor(TEXT_PRIMARY)))
-            painter.setFont(mono_font(7, bold=True))
-            painter.drawText(
-                QRectF(12.0, -12.0, 82.0, 13.0),
-                int(
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                ),
-                self._label_text(),
-            )
+            label = self._label_text()
             if self.options.loading_labels:
                 voltage = _as_float(self.payload.get("voltage_pu"), 1.0)
-                painter.setPen(QPen(QColor(TEXT_SECONDARY)))
-                painter.setFont(mono_font(7))
-                painter.drawText(
-                    QRectF(12.0, 1.0, 82.0, 13.0),
-                    int(
-                        Qt.AlignmentFlag.AlignLeft
-                        | Qt.AlignmentFlag.AlignVCenter
-                    ),
-                    f"{voltage:.3f} pu",
-                )
+                text = f"{label} · {voltage:.3f} pu"
+            else:
+                text = label
+            _draw_pill(
+                painter,
+                0.0,
+                -44.0,
+                text,
+                text_color=TEXT_PRIMARY,
+                bold=True,
+                font_size=13,
+                center_x=0.0,
+            )
 
 
 class LoadNodeItem(ElectricalAssetItem):
-    """Downward consumer-load arrow colored by host bus energization."""
+    """Downward consumer-load arrow with compact telemetry pill."""
 
     def __init__(
         self, payload: dict[str, object], options: RenderOptions
     ) -> None:
         super().__init__(
             payload,
-            QRectF(-16.0, -16.0, 102.0, 32.0),
+            QRectF(-18.0, -24.0, 200.0, 48.0),
             options,
             z_value=11.0,
         )
@@ -560,52 +581,43 @@ class LoadNodeItem(ElectricalAssetItem):
         del option, widget
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         color = self._node_color()
-        painter.setPen(QPen(QColor(ACCENT), 2.2) if self._is_selected() else QPen(color, 1.8))
+        painter.setPen(
+            QPen(QColor(ACCENT), 2.2)
+            if self._is_selected()
+            else QPen(color, 1.8)
+        )
         painter.setBrush(QBrush(qcolor(BG_PANEL, 235)))
         painter.drawLine(QPointF(0.0, -9.0), QPointF(0.0, 7.0))
-        painter.drawPolygon(
-            _polygon([(-4.5, 5.0), (4.5, 5.0), (0.0, 12.0)])
-        )
+        painter.drawPolygon(_polygon([(-4.5, 5.0), (4.5, 5.0), (0.0, 12.0)]))
         details = self.payload.get("inspector_details")
         detail_map: dict[str, object] = (
             details if isinstance(details, dict) else {}
         )
         bus_id = str(detail_map.get("bus_id", "")).lower()
-        if (
-            self.options.ntl_residual_zones
-            and bus_id in self.options.ntl_buses
-        ):
+        if self.options.ntl_residual_zones and bus_id in self.options.ntl_buses:
             painter.setPen(QPen(QColor(WARNING_RANGE_A), 1.6, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(QPointF(0.0, 0.0), 12.0, 12.0)
         if self.options.show_labels:
-            painter.setPen(QPen(QColor(TEXT_PRIMARY)))
-            painter.setFont(mono_font(7))
-            painter.drawText(
-                QRectF(14.0, -14.0, 86.0, 14.0),
-                int(
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                ),
-                self._label_text(),
+            label = self._label_text()
+            kw = detail_map.get("actual_kw")
+            if self.options.loading_labels and isinstance(kw, (int, float)):
+                text = f"{label} · {_as_float(kw):.1f} kW"
+            else:
+                text = label
+            _draw_pill(
+                painter,
+                16.0,
+                -12.0,
+                text,
+                text_color=TEXT_PRIMARY,
+                bold=False,
+                font_size=11,
             )
-            if self.options.loading_labels:
-                kw = detail_map.get("actual_kw")
-                if isinstance(kw, (int, float)):
-                    painter.setPen(QPen(QColor(TEXT_SECONDARY)))
-                    painter.setFont(mono_font(7))
-                    painter.drawText(
-                        QRectF(14.0, 0.0, 86.0, 14.0),
-                        int(
-                            Qt.AlignmentFlag.AlignLeft
-                            | Qt.AlignmentFlag.AlignVCenter
-                        ),
-                        f"{_as_float(kw):.1f} kW",
-                    )
 
 
 class FeederEdgeItem(ElectricalAssetItem):
-    """Feeder conductor / transformer link / switch connection line."""
+    """Orthogonal 90-degree feeder conductor with directional power arrows."""
 
     def __init__(
         self,
@@ -614,17 +626,51 @@ class FeederEdgeItem(ElectricalAssetItem):
         start: QPointF,
         end: QPointF,
     ) -> None:
-        rect = QRectF(start, end).normalized().adjusted(-6.0, -6.0, 6.0, 6.0)
-        super().__init__(payload, rect, options, z_value=4.0)
         self.start = start
         self.end = end
-        self._path = QPainterPath(start)
-        self._path.lineTo(end)
+        self.points = _orthogonal_points(start, end)
+        self._path = QPainterPath(self.points[0])
+        for point in self.points[1:]:
+            self._path.lineTo(point)
+        rect = self._path.boundingRect().adjusted(-4.0, -4.0, 4.0, 4.0)
+        super().__init__(payload, rect, options, z_value=4.0)
 
     def shape(self) -> QPainterPath:
         stroker = QPainterPathStroker()
         stroker.setWidth(10.0)
         return stroker.createStroke(self._path)
+
+    def midpoint(self) -> QPointF:
+        if self._path.length() <= 1e-6:
+            return QPointF(self.start)
+        return self._path.pointAtPercent(0.5)
+
+    def _point_and_angle(self, fraction: float) -> tuple[QPointF, float]:
+        segments: list[tuple[QPointF, QPointF, float]] = []
+        total = 0.0
+        for left, right in zip(self.points, self.points[1:], strict=False):
+            length = math.hypot(right.x() - left.x(), right.y() - left.y())
+            if length > 1e-6:
+                segments.append((left, right, length))
+                total += length
+        if total <= 1e-6 or not segments:
+            return QPointF(self.start), 0.0
+        target = max(0.0, min(1.0, fraction)) * total
+        traversed = 0.0
+        for left, right, length in segments:
+            if traversed + length >= target or (left, right, length) == segments[-1]:
+                local = (target - traversed) / length if length > 1e-9 else 0.0
+                local = max(0.0, min(1.0, local))
+                point = QPointF(
+                    left.x() + (right.x() - left.x()) * local,
+                    left.y() + (right.y() - left.y()) * local,
+                )
+                angle = math.degrees(
+                    math.atan2(right.y() - left.y(), right.x() - left.x())
+                )
+                return point, angle
+            traversed += length
+        return QPointF(self.end), 0.0
 
     def _edge_color(self) -> QColor:
         faulted = bool(self.payload.get("is_faulted_segment", False))
@@ -645,6 +691,30 @@ class FeederEdgeItem(ElectricalAssetItem):
             return QColor(WARNING_RANGE_A)
         return QColor(ENERGIZED_NORMAL)
 
+    def _draw_arrow(
+        self,
+        painter: QPainter,
+        fraction: float,
+        *,
+        reverse: bool,
+        color: QColor,
+    ) -> None:
+        point, angle = self._point_and_angle(fraction)
+        if reverse:
+            angle += 180.0
+        angle_rad = math.radians(angle)
+        ux = math.cos(angle_rad)
+        uy = math.sin(angle_rad)
+        px = -uy
+        py = ux
+        tip = QPointF(point.x() + ux * 7.0, point.y() + uy * 7.0)
+        base = QPointF(point.x() - ux * 4.0, point.y() - uy * 4.0)
+        left = QPointF(base.x() + px * 4.5, base.y() + py * 4.5)
+        right = QPointF(base.x() - px * 4.5, base.y() - py * 4.5)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(color))
+        painter.drawPolygon(QPolygonF([tip, left, right]))
+
     def paint(
         self,
         painter: QPainter,
@@ -663,38 +733,68 @@ class FeederEdgeItem(ElectricalAssetItem):
         if faulted and self.options.fault_flisr_path:
             glow = QPen(qcolor(FAULT_CRITICAL, 75), 9.0)
             glow.setCapStyle(Qt.PenCapStyle.RoundCap)
+            glow.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             painter.setPen(glow)
-            painter.drawLine(self.start, self.end)
+            painter.drawPath(self._path)
         pen = QPen(color, 2.4)
         pen.setStyle(pen_style)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         if self._is_selected():
             pen = QPen(QColor(ACCENT), 3.2)
         painter.setPen(pen)
-        painter.drawLine(self.start, self.end)
-        # Reverse power flow directional chevron.
+        painter.drawPath(self._path)
+        if closed and edge_type != "TIE_SWITCH":
+            self._draw_arrow(painter, 0.64, reverse=False, color=color)
         if bool(self.payload.get("reverse_power_flow", False)):
-            dx = self.end.x() - self.start.x()
-            dy = self.end.y() - self.start.y()
-            length = math.hypot(dx, dy)
-            if length > 1e-6:
-                ux, uy = dx / length, dy / length
-                # Reverse flow chevron points from to_node back toward from_node.
-                cx = self.start.x() + dx * 0.58
-                cy = self.start.y() + dy * 0.58
-                tip = QPointF(cx - ux * 7.0, cy - uy * 7.0)
-                base = QPointF(cx + ux * 5.0, cy + uy * 5.0)
-                px, py = -uy * 5.0, ux * 5.0
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QBrush(QColor(WARNING_RANGE_A)))
-                painter.drawPolygon(
-                    QPolygonF(
-                        [
-                            tip,
-                            QPointF(base.x() + px, base.y() + py),
-                            QPointF(base.x() - px, base.y() - py),
-                        ]
-                    )
-                )
+            self._draw_arrow(
+                painter,
+                0.36,
+                reverse=True,
+                color=QColor(BACKUP_RESTORED_FEED),
+            )
+
+
+class TapStubItem(QGraphicsItem):
+    """Short orthogonal tap stub connecting a host bus to a leaf asset."""
+
+    def __init__(
+        self, start: QPointF, end: QPointF, color: QColor
+    ) -> None:
+        super().__init__()
+        self.start = start
+        self.end = end
+        self.color = color
+        self.points = _orthogonal_points(start, end)
+        self._path = QPainterPath(self.points[0])
+        for point in self.points[1:]:
+            self._path.lineTo(point)
+        self.setZValue(3.0)
+
+    def boundingRect(self) -> QRectF:  # noqa: N802
+        return self._path.boundingRect().adjusted(-4.0, -4.0, 4.0, 4.0)
+
+    def shape(self) -> QPainterPath:
+        stroker = QPainterPathStroker()
+        stroker.setWidth(6.0)
+        return stroker.createStroke(self._path)
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionGraphicsItem,
+        widget: QWidget | None = None,
+    ) -> None:
+        del option, widget
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(qcolor(self.color.name(), 185), 1.5)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.drawPath(self._path)
+        painter.setPen(QPen(self.color, 1.0))
+        painter.setBrush(QBrush(self.color))
+        painter.drawEllipse(self.end, 2.2, 2.2)
 
 
 class FaultOverlayItem(QGraphicsItem):
@@ -808,6 +908,7 @@ class SingleLineDiagramView(QGraphicsView):
         self.node_items: dict[str, ElectricalAssetItem] = {}
         self.edge_items: dict[str, FeederEdgeItem] = {}
         self.switch_items: dict[str, BreakerSwitchItem] = {}
+        self.tap_stub_items: list[TapStubItem] = []
         self.fault_overlays: list[FaultOverlayItem] = []
         self.legend_overlay = EnergizationLegend(self.viewport())
         self.legend_overlay.show()
@@ -849,17 +950,21 @@ class SingleLineDiagramView(QGraphicsView):
         self.node_items.clear()
         self.edge_items.clear()
         self.switch_items.clear()
+        self.tap_stub_items.clear()
         self.fault_overlays.clear()
         self._last_selected_id = None
         if not snapshot.nodes:
             return
 
-        positions: dict[str, QPointF] = {}
-        for node in snapshot.nodes:
-            positions[node.node_id] = QPointF(
-                float(node.x) * X_SCALE,
-                (Y_FLIP - float(node.y)) * X_SCALE,
-            )
+        positions: dict[str, QPointF] = {
+            node.node_id: QPointF(float(node.x), float(node.y))
+            for node in snapshot.nodes
+        }
+        branch_degree: dict[str, int] = {}
+        for edge in snapshot.edges:
+            for node_id in (edge.from_node, edge.to_node):
+                if node_id.startswith("bus:"):
+                    branch_degree[node_id] = branch_degree.get(node_id, 0) + 1
 
         for edge in snapshot.edges:
             start = positions.get(edge.from_node)
@@ -870,9 +975,7 @@ class SingleLineDiagramView(QGraphicsView):
             edge_item = FeederEdgeItem(payload, self._options, start, end)
             self._scene.addItem(edge_item)
             self.edge_items[edge.edge_id] = edge_item
-            midpoint = QPointF(
-                (start.x() + end.x()) / 2.0, (start.y() + end.y()) / 2.0
-            )
+            midpoint = edge_item.midpoint()
             if edge.edge_type in ("SECTIONALIZING_SWITCH", "TIE_SWITCH"):
                 switch_item = BreakerSwitchItem(
                     payload, self._options, midpoint
@@ -886,7 +989,9 @@ class SingleLineDiagramView(QGraphicsView):
 
         for node in snapshot.nodes:
             position = positions[node.node_id]
-            payload = self._node_payload(node)
+            payload = self._node_payload(
+                node, branch_degree=branch_degree.get(node.node_id, 0)
+            )
             item = self._build_node_item(node, payload)
             item.setPos(position)
             self._scene.addItem(item)
@@ -898,13 +1003,39 @@ class SingleLineDiagramView(QGraphicsView):
                 self._scene.addItem(overlay)
                 self.fault_overlays.append(overlay)
 
-        bounds = self._scene.itemsBoundingRect().adjusted(-50.0, -50.0, 50.0, 50.0)
+        # Orthogonal tap stubs from each host bus to attached loads/PV/BESS/Wind.
+        for node in snapshot.nodes:
+            if node.asset_type not in (
+                "PV_DER",
+                "WIND_DER",
+                "BESS",
+                "CONSUMER_LOAD",
+            ):
+                continue
+            details = node.inspector_details
+            host_bus = str(details.get("bus_id", "")).lower()
+            host_position = positions.get(f"bus:{host_bus}")
+            node_position = positions.get(node.node_id)
+            if host_position is None or node_position is None:
+                continue
+            stub = TapStubItem(
+                host_position,
+                node_position,
+                QColor(status_color(node.status)),
+            )
+            self._scene.addItem(stub)
+            self.tap_stub_items.append(stub)
+
+        bounds = self._scene.itemsBoundingRect().adjusted(-40.0, -40.0, 40.0, 40.0)
         self._scene.setSceneRect(bounds)
         if self.auto_fit:
             self.fit_to_view()
+        self._position_legend()
         self._scene.update()
 
-    def _node_payload(self, node: DigitalTwinNode) -> dict[str, object]:
+    def _node_payload(
+        self, node: DigitalTwinNode, *, branch_degree: int = 0
+    ) -> dict[str, object]:
         return {
             "kind": "node",
             "asset_id": node.node_id,
@@ -915,6 +1046,7 @@ class SingleLineDiagramView(QGraphicsView):
             "voltage_pu": float(node.voltage_pu),
             "loading_pct": float(node.loading_pct),
             "observability_tier": node.observability_tier,
+            "branch_degree": int(branch_degree),
             "x": float(node.x),
             "y": float(node.y),
             "inspector_details": dict(node.inspector_details),
@@ -1051,9 +1183,15 @@ class SingleLineDiagramView(QGraphicsView):
     # ------------------------------ viewport events ------------------------ #
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if self.auto_fit and abs(self._zoom - 1.0) < 1e-9:
+            self.fit_to_view()
         self._position_legend()
 
     def _position_legend(self) -> None:
         self.legend_overlay.adjustSize()
-        self.legend_overlay.move(12, 12)
+        bottom_left_y = max(
+            12,
+            self.viewport().height() - self.legend_overlay.height() - 12,
+        )
+        self.legend_overlay.move(12, bottom_left_y)
         self.legend_overlay.raise_()

@@ -8,11 +8,12 @@ from pathlib import Path
 
 import PySide6
 from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QCloseEvent, QDesktopServices
+from PySide6.QtGui import QAction, QCloseEvent, QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QMainWindow,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTableWidget,
+    QTableWidgetItem,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -46,11 +48,13 @@ from gridmind.desktop.theme import (
     build_stylesheet,
     configure_pyqtgraph,
     mono_font,
+    severity_color,
+    status_color,
 )
+from gridmind.desktop.timeline import TimelineScrubber
 from gridmind.desktop.widgets import (
     AlarmTickerBar,
     PillLabel,
-    TimelineScrubber,
     configure_table,
     format_timestamp,
     set_table_rows,
@@ -111,6 +115,7 @@ class GridMindMainWindow(QMainWindow):
         self._selected_asset_id: str | None = None
         self._updating_toolbar = False
         self._playback_speed = 1.0
+        self._startup_complete = False
         self.gateway_process: QProcess | None = None
 
         configure_pyqtgraph()
@@ -130,8 +135,11 @@ class GridMindMainWindow(QMainWindow):
         self._connect_engine()
         self.reset_dock_layout()
 
-        # Initial deterministic reset (emits snapshot synchronously in sync mode).
+        # Live pre-stepped startup: reset -> 1 OpenDSS/ONNX step -> paused.
         self.engine.initialize("ieee13", "scenario_a")
+        self.engine.step_simulation(1)
+        self.engine.pause_playback()
+        self.switch_to_screen("Digital Twin")
 
     # ------------------------------ menus ---------------------------------- #
     def _build_menus(self) -> None:
@@ -348,7 +356,10 @@ class GridMindMainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.nav_list.currentRowChanged.connect(self._on_nav_changed)
-        self.nav_list.setCurrentRow(0)
+        self.nav_list.setCurrentRow(self.SCREEN_ORDER.index("Digital Twin"))
+        self.screen_stack.setCurrentIndex(
+            self.SCREEN_ORDER.index("Digital Twin")
+        )
         self.digital_twin_screen.sld_view.asset_selected.connect(
             self._on_asset_selected
         )
@@ -368,11 +379,23 @@ class GridMindMainWindow(QMainWindow):
         self.inspector_title.setProperty("role", "cardTitle")
         self.inspector_title.setWordWrap(True)
         inspector_layout.addWidget(self.inspector_title)
+        self.inspector_status_pill = PillLabel(
+            "NO ASSET SELECTED", color=TEXT_SECONDARY
+        )
+        inspector_layout.addWidget(self.inspector_status_pill)
         self.inspector_table = QTableWidget()
         configure_table(self.inspector_table, ["Property", "Value"])
-        self.inspector_table.setMinimumWidth(290)
+        self.inspector_table.setMinimumWidth(330)
+        self.inspector_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.inspector_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+        self.inspector_table.horizontalHeader().setStretchLastSection(True)
         inspector_layout.addWidget(self.inspector_table, 1)
         self.inspector_dock.setWidget(inspector_widget)
+        self.inspector_dock.setMinimumWidth(330)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.inspector_dock)
 
         self.events_dock = QDockWidget("Live Events & Decisions", self)
@@ -399,11 +422,23 @@ class GridMindMainWindow(QMainWindow):
         events_layout.addLayout(filter_row)
         self.events_table = QTableWidget()
         configure_table(
-            self.events_table, ["Time", "Kind", "Route / Loop", "Summary"]
+            self.events_table,
+            ["Time", "Event / Cross-Module Directive"],
         )
-        self.events_table.setMinimumWidth(290)
+        self.events_table.setMinimumWidth(340)
+        self.events_table.setWordWrap(True)
+        self.events_table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.events_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Fixed
+        )
+        self.events_table.setColumnWidth(0, 64)
+        self.events_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+        self.events_table.horizontalHeader().setStretchLastSection(True)
         events_layout.addWidget(self.events_table, 1)
         self.events_dock.setWidget(events_widget)
+        self.events_dock.setMinimumWidth(340)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.events_dock)
         self.splitDockWidget(
             self.inspector_dock,
@@ -554,11 +589,20 @@ class GridMindMainWindow(QMainWindow):
         self.addDockWidget(
             Qt.DockWidgetArea.BottomDockWidgetArea, self.timeline_dock
         )
+        self.resizeDocks(
+            [self.inspector_dock, self.events_dock],
+            [350, 370],
+            Qt.Orientation.Horizontal,
+        )
 
     # ----------------------------- snapshots ------------------------------- #
     def _on_snapshot(self, bundle: object) -> None:
         if not isinstance(bundle, DesktopStateBundle):
             return
+        if not self._startup_complete:
+            if bundle.simulation.current_step < 1:
+                return
+            self._startup_complete = True
         self.last_bundle = bundle
         simulation = bundle.simulation
         self._updating_toolbar = True
@@ -595,22 +639,35 @@ class GridMindMainWindow(QMainWindow):
         else:
             self.edge_pill.set_state("EDGE: OFFLINE", WARNING_RANGE_A)
         self.alarm_ticker.set_alerts(bundle.alerts)
-        self.timeline_scrubber.update_history(bundle.history, bundle.replay_index)
+        self.timeline_scrubber.update_history(
+            bundle.history,
+            bundle.replay_index,
+            bundle.simulation.total_steps,
+        )
 
-        if self._selected_asset_id is not None:
-            payload = self._find_asset_payload(bundle, self._selected_asset_id)
-            if payload is not None:
-                self._populate_inspector(payload)
-            else:
-                self._selected_asset_id = None
-                self.inspector_title.setText(
-                    "Select an asset on the Digital Twin SLD"
-                )
-                set_table_rows(self.inspector_table, [])
+        desired_asset = self._selected_asset_id
+        if desired_asset is not None and self._find_asset_payload(
+            bundle, desired_asset
+        ) is None:
+            desired_asset = None
 
         for screen in self.screens.values():
             screen.update_bundle(bundle)
         self._refresh_events_dock()
+
+        if desired_asset is None:
+            desired_asset = self._primary_asset_id(bundle)
+        if desired_asset is not None:
+            self.digital_twin_screen.sld_view.select_asset(desired_asset)
+        else:
+            self._selected_asset_id = None
+            self.inspector_title.setText(
+                "Select an asset on the Digital Twin SLD"
+            )
+            self.inspector_status_pill.set_state(
+                "NO ASSET SELECTED", TEXT_SECONDARY
+            )
+            set_table_rows(self.inspector_table, [])
 
         if status == "COMPLETED":
             self.playback_timer.stop()
@@ -630,6 +687,27 @@ class GridMindMainWindow(QMainWindow):
         self.statusBar().showMessage(f"Error: {message}", 12000)
 
     # ----------------------------- inspector ------------------------------- #
+    @staticmethod
+    def _primary_asset_id(bundle: DesktopStateBundle) -> str | None:
+        nodes = list(bundle.topology.nodes)
+        transformers = [
+            node for node in nodes if node.asset_type == "TRANSFORMER"
+        ]
+        if transformers:
+            best = max(
+                transformers,
+                key=lambda node: (float(node.loading_pct), node.node_id),
+            )
+            return best.node_id
+        substations = [
+            node for node in nodes if node.asset_type == "SUBSTATION"
+        ]
+        if substations:
+            return sorted(substations, key=lambda node: node.node_id)[0].node_id
+        if nodes:
+            return sorted(nodes, key=lambda node: node.node_id)[0].node_id
+        return None
+
     def _find_asset_payload(
         self, bundle: DesktopStateBundle, asset_id: str
     ) -> dict[str, object] | None:
@@ -680,7 +758,8 @@ class GridMindMainWindow(QMainWindow):
             return
         self._selected_asset_id = asset_id
         self._populate_inspector(payload)
-        self.inspector_dock.show()
+        if self.inspector_dock.isHidden():
+            self.inspector_dock.show()
         self.inspector_dock.raise_()
 
     def inspect_asset(self, asset_id: str) -> bool:
@@ -696,6 +775,11 @@ class GridMindMainWindow(QMainWindow):
         kind = str(payload.get("kind", "node"))
         asset_type = str(payload.get("asset_type", ""))
         self.inspector_title.setText(f"Asset Inspector — {asset_id} ({kind})")
+        status = str(payload.get("status", "NORMAL"))
+        self.inspector_status_pill.set_state(
+            f"{asset_id} · {asset_type} · {status}",
+            status_color(status),
+        )
         rows: list[list[object]] = [
             ["Asset ID", asset_id],
             ["Kind", kind],
@@ -728,8 +812,13 @@ class GridMindMainWindow(QMainWindow):
             for key, value in sorted(details.items()):
                 rows.append([str(key), self._format_detail_value(value)])
         set_table_rows(self.inspector_table, rows)
-        self.inspector_table.resizeColumnsToContents()
-        self.inspector_table.horizontalHeader().setStretchLastSection(True)
+        self.inspector_table.resizeRowsToContents()
+        self.inspector_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.inspector_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
 
     @staticmethod
     def _as_float(value: object, default: float) -> float:
@@ -787,10 +876,37 @@ class GridMindMainWindow(QMainWindow):
         entries.sort(key=lambda item: item[0], reverse=True)
         rows = [[item[1], item[2], item[3]] for item in entries[:100]]
         if not rows:
-            rows = [["--:--:--", "SYSTEM", "No events for filter — run simulation"]]
-        set_table_rows(self.events_table, rows)
-        self.events_table.resizeColumnsToContents()
-        self.events_table.horizontalHeader().setStretchLastSection(True)
+            rows = [
+                [
+                    "--:--:--",
+                    "SYSTEM",
+                    "No events for filter — run simulation",
+                ]
+            ]
+        self.events_table.setRowCount(0)
+        self.events_table.setRowCount(len(rows))
+        for row_index, (time_text, route, summary) in enumerate(rows):
+            full_text = f"{route}\n{summary}"
+            time_item = QTableWidgetItem(time_text)
+            time_item.setTextAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+            )
+            body_item = QTableWidgetItem(full_text)
+            body_item.setTextAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+            )
+            body_item.setToolTip(f"{time_text} · {full_text}")
+            if "ALERT" in route:
+                severity = (
+                    route.split("·")[-1].strip() if "·" in route else "WARNING"
+                )
+                body_item.setForeground(QColor(severity_color(severity)))
+            elif "DIRECTIVE" in route:
+                body_item.setForeground(QColor(ACCENT))
+            self.events_table.setItem(row_index, 0, time_item)
+            self.events_table.setItem(row_index, 1, body_item)
+        self.events_table.setColumnWidth(0, 64)
+        self.events_table.resizeRowsToContents()
 
     @staticmethod
     def _directive_matches_filter(

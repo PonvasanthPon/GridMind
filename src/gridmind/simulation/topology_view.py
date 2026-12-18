@@ -2,16 +2,17 @@
 
 Constructs a deterministic, render-ready :class:`DigitalTwinTopologySnapshot`
 directly from the live OpenDSS feeder plus the latest Module 1-5 edge state.
-The backbone (substation + buses) is laid out once per feeder with NetworkX
-Kamada-Kawai and cached; DER, BESS, transformer and consumer-load nodes are
-placed deterministically around their host bus.  No feeder ``.dss`` files or
-runtime state are modified.
+The feeder backbone is laid out once per feeder as a deterministic hierarchical
+left-to-right orthogonal schematic using NetworkX BFS depth layers and
+subtree-leaf-count sibling spacing; transformer/regulator banks, DER, BESS and
+consumer-load taps are placed on dedicated orthogonal stubs with strict
+minimum spacing.  No feeder ``.dss`` files or runtime state are modified.
 """
 
 from __future__ import annotations
 
-import hashlib
 import math
+from collections import deque
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
@@ -39,10 +40,21 @@ from gridmind.simulation.opendss_engine import (
     PowerFlowSnapshot,
 )
 
-_LAYOUT_CACHE: dict[
-    tuple[str, tuple[str, ...], tuple[tuple[str, str], ...]],
-    dict[str, tuple[float, float]],
-] = {}
+# Orthogonal schematic layout constants (in QGraphicsScene pixels).
+BUS_LAYER_DX = 320.0
+TRANSFORMER_LAYER_DX = 160.0
+TAP_STUB_DX = 80.0
+SIBLING_DY = 130.0
+PARALLEL_TRANSFORMER_DY = 130.0
+
+LayoutKey = tuple[
+    str,
+    tuple[str, ...],
+    tuple[tuple[str, str], ...],
+    tuple[tuple[str, str, str], ...],
+    tuple[tuple[str, str, str], ...],
+]
+_LAYOUT_CACHE: dict[LayoutKey, dict[str, tuple[float, float]]] = {}
 
 _STATUS_ORDER: dict[DigitalTwinNodeStatus, int] = {
     "NORMAL": 0,
@@ -69,11 +81,22 @@ def _voltage_status(voltage_pu: float) -> DigitalTwinNodeStatus:
     return "NORMAL"
 
 
-def _backbone_layout(
+def _orthogonal_layout(
     feeder_id: str,
     buses: Sequence[str],
     connections: Sequence[tuple[str, str]],
+    attachments: Sequence[tuple[str, str, str]],
+    transformer_specs: Sequence[tuple[str, str, str]],
+    source_bus: str,
 ) -> dict[str, tuple[float, float]]:
+    """Build a deterministic left-to-right orthogonal schematic layout.
+
+    Bus depth layers come from a NetworkX BFS from the substation.  Sibling
+    subtrees receive contiguous leaf slots (Reingold-Tilford style leaf-count
+    spacing), transformer banks sit on the mid-layer between parent and child
+    buses, and loads/PV/BESS/Wind tap off their host bus on short orthogonal
+    stubs.  All coordinates are finite scene pixels cached per feeder graph.
+    """
     sorted_buses = tuple(sorted(set(buses)))
     normalized_connections = tuple(
         sorted(
@@ -84,61 +107,211 @@ def _backbone_layout(
             }
         )
     )
-    key = (feeder_id, sorted_buses, normalized_connections)
+    sorted_attachments = tuple(sorted(attachments))
+    sorted_transformers = tuple(sorted(transformer_specs))
+    key: LayoutKey = (
+        feeder_id,
+        sorted_buses,
+        normalized_connections,
+        sorted_attachments,
+        sorted_transformers,
+    )
     cached = _LAYOUT_CACHE.get(key)
     if cached is not None:
         return cached
+
     graph = nx.Graph()
     for bus in sorted_buses:
         graph.add_node(bus)
     for left, right in normalized_connections:
         graph.add_edge(left, right)
-    positions: dict[str, tuple[float, float]]
-    try:
-        raw = nx.kamada_kawai_layout(graph)
-        positions = {
-            str(node): (float(point[0]), float(point[1]))
-            for node, point in raw.items()
-        }
-    except Exception:
-        raw_spring = nx.spring_layout(graph, seed=42, iterations=60)
-        positions = {
-            str(node): (float(point[0]), float(point[1]))
-            for node, point in raw_spring.items()
-        }
+
+    root = source_bus if source_bus in sorted_buses else (
+        sorted_buses[0] if sorted_buses else ""
+    )
+    depth: dict[str, int] = {}
+    parent_of: dict[str, str] = {}
+    component_offset_x: dict[str, float] = {}
+    roots: list[str] = []
+    max_primary_depth = 0
+
+    def _bfs_depths(component_root: str) -> dict[str, int]:
+        depths: dict[str, int] = {component_root: 0}
+        queue: deque[str] = deque([component_root])
+        while queue:
+            current = queue.popleft()
+            for neighbor in sorted(
+                str(item) for item in graph.neighbors(current)
+            ):
+                if neighbor not in depths:
+                    depths[neighbor] = depths[current] + 1
+                    queue.append(neighbor)
+        return depths
+
+    def _explore_tree(component_root: str, offset_x: float) -> None:
+        nonlocal max_primary_depth
+        if component_root not in graph:
+            return
+        roots.append(component_root)
+        component_depth = _bfs_depths(component_root)
+        component_nodes = sorted(
+            (node for node in component_depth if node not in depth),
+            key=lambda node: (int(component_depth[node]), str(node)),
+        )
+        for node in component_nodes:
+            depth[str(node)] = int(component_depth[node])
+            component_offset_x[str(node)] = offset_x
+            if node != component_root and node not in parent_of:
+                # Deterministic BFS parent: nearest predecessor at depth-1.
+                predecessors = sorted(
+                    str(neighbor)
+                    for neighbor in graph.neighbors(node)
+                    if str(neighbor) in depth
+                    and depth[str(neighbor)] == depth[str(node)] - 1
+                )
+                if predecessors:
+                    parent_of[str(node)] = predecessors[0]
+        max_primary_depth = max(max_primary_depth, max(component_depth.values(), default=0))
+
+    if root:
+        _explore_tree(root, 0.0)
+    next_component_x = float(max_primary_depth + 2) * BUS_LAYER_DX
     for bus in sorted_buses:
-        x, y = positions.get(bus, (0.0, 0.0))
-        if not (math.isfinite(x) and math.isfinite(y)):
-            x, y = 0.0, 0.0
-        positions[bus] = (x, y)
-    if len(positions) > 1:
-        xs = [point[0] for point in positions.values()]
-        ys = [point[1] for point in positions.values()]
-        span_x = max(xs) - min(xs)
-        span_y = max(ys) - min(ys)
-        scale = max(span_x, span_y, 1e-9)
-        normalized: dict[str, tuple[float, float]] = {}
-        for bus, (x, y) in positions.items():
-            nx_pos = 50.0 + (x - (max(xs) + min(xs)) / 2.0) / scale * 80.0
-            ny_pos = 35.0 + (y - (max(ys) + min(ys)) / 2.0) / scale * 55.0
-            normalized[bus] = (round(nx_pos, 4), round(ny_pos, 4))
-        positions = normalized
-    elif positions:
-        only = next(iter(positions))
-        positions[only] = (50.0, 35.0)
+        if bus not in depth:
+            _explore_tree(bus, next_component_x)
+            next_component_x += float(max_primary_depth + 2) * BUS_LAYER_DX
+
+    children_buses: dict[str, list[str]] = {}
+    for child, parent in sorted(parent_of.items()):
+        children_buses.setdefault(parent, []).append(child)
+    for children in children_buses.values():
+        children.sort()
+
+    attachments_by_bus: dict[str, list[tuple[str, str, str]]] = {}
+    orphan_attachments: list[tuple[str, str, str]] = []
+    for node_id, host_bus, asset_type in sorted_attachments:
+        if host_bus in depth:
+            attachments_by_bus.setdefault(host_bus, []).append(
+                (node_id, host_bus, asset_type)
+            )
+        else:
+            orphan_attachments.append((node_id, host_bus, asset_type))
+
+    positions: dict[str, tuple[float, float]] = {}
+    bus_y: dict[str, float] = {}
+    tap_spacing = 90.0
+
+    def _own_height(bus: str) -> float:
+        count = len(attachments_by_bus.get(bus, []))
+        if count <= 1:
+            return SIBLING_DY
+        return max(SIBLING_DY, float(count - 1) * tap_spacing + tap_spacing)
+
+    subtree_height: dict[str, float] = {}
+
+    def _measure_bus(bus: str) -> float:
+        children = children_buses.get(bus, [])
+        children_total = sum(_measure_bus(child) for child in children)
+        height = max(_own_height(bus), children_total, SIBLING_DY)
+        subtree_height[bus] = height
+        return height
+
+    def _place_taps(bus: str, x: float, y: float) -> None:
+        taps = attachments_by_bus.get(bus, [])
+        count = len(taps)
+        if count == 0:
+            return
+        for index, (node_id, _host_bus, _asset_type) in enumerate(taps):
+            offset = (float(index) - float(count - 1) / 2.0) * tap_spacing
+            positions[node_id] = (
+                round(x + TAP_STUB_DX, 4),
+                round(y + offset, 4),
+            )
+
+    def _place_bus(bus: str, top: float) -> None:
+        x = component_offset_x.get(bus, 0.0) + float(depth.get(bus, 0)) * BUS_LAYER_DX
+        height = subtree_height[bus]
+        children = children_buses.get(bus, [])
+        if children:
+            children_total = sum(subtree_height[child] for child in children)
+            cursor = top + (height - children_total) / 2.0
+            for child in children:
+                _place_bus(child, cursor)
+                cursor += subtree_height[child]
+        y = top + height / 2.0
+        bus_y[bus] = y
+        positions[f"bus:{bus}"] = (round(x, 4), round(y, 4))
+        _place_taps(bus, x, y)
+
+    cursor_y = 0.0
+    for component_root in roots:
+        if f"bus:{component_root}" not in positions:
+            height = _measure_bus(component_root)
+            _place_bus(component_root, cursor_y)
+            cursor_y += height
+    # Any orphan bus (defensive fallback) still receives finite unique coords.
+    for bus in sorted_buses:
+        if f"bus:{bus}" not in positions:
+            x = float(depth.get(bus, 0)) * BUS_LAYER_DX
+            height = SIBLING_DY
+            y = cursor_y + height / 2.0
+            cursor_y += height
+            bus_y[bus] = y
+            positions[f"bus:{bus}"] = (round(x, 4), round(y, 4))
+            _place_taps(bus, x, y)
+    # Orphan attachments tap off the substation/root column.
+    root_y = positions.get(f"bus:{root}", (0.0, 0.0))[1] if root else 0.0
+    for index, (node_id, _host_bus, _asset_type) in enumerate(orphan_attachments):
+        offset = (float(index) - float(len(orphan_attachments) - 1) / 2.0) * 90.0
+        positions[node_id] = (round(TAP_STUB_DX, 4), round(root_y + offset, 4))
+
+    # Place transformer/regulator banks at the mid-layer between parent & child.
+    transformer_groups: dict[tuple[str, str], list[str]] = {}
+    for short_name, bus1, bus2 in sorted_transformers:
+        left = str(bus1).lower()
+        right = str(bus2).lower()
+        if left == right or left not in depth or right not in depth:
+            continue
+        if parent_of.get(right) == left:
+            parent, child = left, right
+        elif parent_of.get(left) == right:
+            parent, child = right, left
+        elif depth[left] <= depth[right]:
+            parent, child = left, right
+        else:
+            parent, child = right, left
+        transformer_groups.setdefault((parent, child), []).append(short_name)
+    for (parent, child), names in sorted(transformer_groups.items()):
+        parent_xy = positions[f"bus:{parent}"]
+        child_xy = positions[f"bus:{child}"]
+        parent_depth = depth.get(parent, 0)
+        child_depth = depth.get(child, parent_depth)
+        if child_depth > parent_depth:
+            x = parent_xy[0] + TRANSFORMER_LAYER_DX
+        else:
+            x = (parent_xy[0] + child_xy[0]) / 2.0
+        y_mid = (parent_xy[1] + child_xy[1]) / 2.0
+        count = len(names)
+        for index, short_name in enumerate(sorted(names)):
+            offset = (float(index) - float(count - 1) / 2.0) * PARALLEL_TRANSFORMER_DY
+            y = y_mid + offset
+            if not math.isfinite(x) or not math.isfinite(y):
+                x, y = 0.0, 0.0
+            positions[f"transformer:{short_name}"] = (
+                round(x, 4),
+                round(y, 4),
+            )
+
+    if positions:
+        min_x = min(point[0] for point in positions.values())
+        min_y = min(point[1] for point in positions.values())
+        if min_x != 0.0 or min_y != 0.0:
+            positions = {
+                node_id: (round(point[0] - min_x, 4), round(point[1] - min_y, 4))
+                for node_id, point in positions.items()
+            }
     _LAYOUT_CACHE[key] = positions
     return positions
-
-
-def _offset_position(
-    host_xy: tuple[float, float], node_id: str, index: int = 0
-) -> tuple[float, float]:
-    digest = hashlib.sha256(node_id.encode("utf-8")).digest()
-    angle = 2.0 * math.pi * (int.from_bytes(digest[:4], "big") / 2**32)
-    ring = 4.5 + float(index % 3) * 1.7
-    x = host_xy[0] + ring * math.cos(angle)
-    y = host_xy[1] + ring * math.sin(angle)
-    return (round(x, 4), round(y, 4))
 
 
 def _mean_phases(values: Mapping[int, float], default: float = 1.0) -> float:
@@ -186,13 +359,46 @@ def build_digital_twin_topology(
     sorted_buses = sorted(bus_names)
 
     connection_pairs: list[tuple[str, str]] = []
+    transformer_specs: list[tuple[str, str, str]] = []
     for edge in topology_edges:
         left = str(edge.bus1).lower()
         right = str(edge.bus2).lower()
         if left != right:
             connection_pairs.append((left, right))
-    backbone_positions = _backbone_layout(
-        engine.feeder_id, sorted_buses, connection_pairs
+        if edge.element_type == "transformer":
+            short_name = edge.element_name.split(".")[-1].lower()
+            transformer_specs.append((short_name, left, right))
+
+    load_kw_by_name = engine.get_load_kw_by_name()
+    pv_outputs = dict(frame.pv_outputs_kw) if frame is not None else {}
+    wind_outputs = dict(frame.wind_outputs_kw) if frame is not None else {}
+    bess_soc = dict(frame.bess_soc_pct) if frame is not None else {}
+    bess_power = dict(frame.bess_power_kw) if frame is not None else {}
+    attachment_specs: list[tuple[str, str, str]] = []
+    for pv in feeder_config.pv_units:
+        attachment_specs.append(
+            (f"pv:{pv.name.lower()}", str(pv.bus).lower(), "PV_DER")
+        )
+    for bess in feeder_config.bess_units:
+        attachment_specs.append(
+            (f"bess:{bess.name.lower()}", str(bess.bus).lower(), "BESS")
+        )
+    for load_name, (load_bus, _actual_kw) in sorted(load_kw_by_name.items()):
+        attachment_specs.append(
+            (f"load:{load_name.lower()}", str(load_bus).lower(), "CONSUMER_LOAD")
+        )
+    for wind_name in sorted(wind_outputs):
+        wind_bus = "67" if "67" in bus_names else source_bus
+        attachment_specs.append(
+            (f"wind:{wind_name.lower()}", wind_bus, "WIND_DER")
+        )
+    positions = _orthogonal_layout(
+        engine.feeder_id,
+        sorted_buses,
+        connection_pairs,
+        attachment_specs,
+        transformer_specs,
+        source_bus,
     )
 
     # Estimated / measured bus voltage profiles.
@@ -279,7 +485,7 @@ def build_digital_twin_topology(
 
     # ---- bus / substation nodes ---- #
     for bus in sorted_buses:
-        xy = backbone_positions.get(bus, (50.0, 35.0))
+        xy = positions.get(f"bus:{bus}", (0.0, 0.0))
         phases = live_phases.get(bus, {})
         voltage = _mean_phases(phases)
         obs_entry = observability_by_bus.get(bus)
@@ -337,15 +543,6 @@ def build_digital_twin_topology(
         )
 
     # ---- line / switch / transformer edges + transformer nodes ---- #
-    attachment_index: dict[str, int] = {}
-
-    def next_offset(host_bus: str, node_id: str) -> tuple[float, float]:
-        index = attachment_index.get(host_bus, 0)
-        attachment_index[host_bus] = index + 1
-        return _offset_position(
-            backbone_positions.get(host_bus, (50.0, 35.0)), node_id, index
-        )
-
     for edge in topology_edges:
         short = edge.element_name.split(".")[-1].lower()
         left = str(edge.bus1).lower()
@@ -355,7 +552,7 @@ def build_digital_twin_topology(
             loading = transformer_loading.get(short, 0.0)
             transformer_risk = risk_by_asset.get(short)
             asset_id = f"transformer:{short}"
-            xy = next_offset(right, asset_id)
+            xy = positions.get(asset_id, (0.0, 0.0))
             transformer_host_voltage = _mean_phases(live_phases.get(right, {}))
             status = _voltage_status(transformer_host_voltage)
             if loading >= 100.0:
@@ -496,11 +693,10 @@ def build_digital_twin_topology(
         return "DIRECT_SENSOR" if key in observed_measured_buses else "PSEUDO_ESTIMATED"
 
     # ---- PV DER nodes ---- #
-    pv_outputs = dict(frame.pv_outputs_kw) if frame is not None else {}
     for pv in feeder_config.pv_units:
         node_id = f"pv:{pv.name.lower()}"
         bus = str(pv.bus).lower()
-        xy = next_offset(bus, node_id)
+        xy = positions.get(node_id, (0.0, 0.0))
         output_kw = max(0.0, float(pv_outputs.get(pv.name, 0.0)))
         loading = min(500.0, output_kw / max(float(pv.rated_kw), 1e-9) * 100.0)
         add_node(
@@ -530,11 +726,10 @@ def build_digital_twin_topology(
         )
 
     # ---- runtime wind DER nodes (when wind mode is enabled) ---- #
-    wind_outputs = dict(frame.wind_outputs_kw) if frame is not None else {}
     for wind_name, wind_kw in sorted(wind_outputs.items()):
         node_id = f"wind:{wind_name.lower()}"
         bus = "67" if "67" in bus_names else source_bus
-        xy = next_offset(bus, node_id)
+        xy = positions.get(node_id, (0.0, 0.0))
         output_kw = max(0.0, float(wind_kw))
         add_node(
             DigitalTwinNode(
@@ -558,12 +753,10 @@ def build_digital_twin_topology(
         )
 
     # ---- BESS nodes ---- #
-    bess_soc = dict(frame.bess_soc_pct) if frame is not None else {}
-    bess_power = dict(frame.bess_power_kw) if frame is not None else {}
     for bess in feeder_config.bess_units:
         node_id = f"bess:{bess.name.lower()}"
         bus = str(bess.bus).lower()
-        xy = next_offset(bus, node_id)
+        xy = positions.get(node_id, (0.0, 0.0))
         soc = float(bess_soc.get(bess.name, 50.0))
         power_kw = float(bess_power.get(bess.name, 0.0))
         if power_kw > 0.05:
@@ -606,12 +799,11 @@ def build_digital_twin_topology(
         )
 
     # ---- consumer load nodes ---- #
-    load_kw_by_name = engine.get_load_kw_by_name()
     smart_meters = dict(frame.smart_meters) if frame is not None else {}
     for load_name, (bus, actual_kw) in sorted(load_kw_by_name.items()):
         node_id = f"load:{load_name.lower()}"
         bus_key = str(bus).lower()
-        xy = next_offset(bus_key, node_id)
+        xy = positions.get(node_id, (0.0, 0.0))
         meter = smart_meters.get(load_name)
         interval_kwh = float(meter.interval_kwh) if meter is not None else None
         status = host_status(bus_key)
