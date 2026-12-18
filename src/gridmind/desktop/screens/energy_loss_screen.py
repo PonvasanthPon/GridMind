@@ -1,4 +1,4 @@
-"""Screen 7 — Module 5 Energy Intelligence & NTL Audit Workbench."""
+"""Energy Loss & NTL (M5) compact audit-only analysis pane."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -19,14 +18,14 @@ from PySide6.QtWidgets import (
 from gridmind.desktop.screens.base import BaseScreen
 from gridmind.desktop.theme import (
     ACCENT,
-    ENERGIZED_NORMAL,
+    CAUTION_BORDER,
     FAULT_CRITICAL,
+    OPEN_BREAKER_GREEN,
     TEXT_SECONDARY,
     WARNING_RANGE_A,
     mono_font,
 )
 from gridmind.desktop.widgets import (
-    KpiCard,
     configure_table,
     format_timestamp,
     make_plot,
@@ -36,7 +35,7 @@ from gridmind.desktop.worker import DesktopStateBundle, SimulationEngineBridge
 
 
 class EnergyLossScreen(BaseScreen):
-    """AT&C vs suspected NTL KPIs, RDSS waterfall, zone table and case queue."""
+    """AT&C vs suspected NTL waterfall, priority cases and field dispatch."""
 
     TERMINAL_OUTCOMES = (
         "CONFIRMED_THEFT",
@@ -53,118 +52,34 @@ class EnergyLossScreen(BaseScreen):
         self.last_bundle: DesktopStateBundle | None = None
         self.selected_case_id: str | None = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(8)
-
-        header = QHBoxLayout()
-        title = QLabel(
-            "Energy Intelligence — Module 5 RDSS Energy Accounting & NTL Audit"
-        )
-        title.setProperty("role", "title")
-        header.addWidget(title)
-        header.addStretch(1)
-        self.summary_label = QLabel("Energy accounting: awaiting simulation step")
-        self.summary_label.setProperty("role", "mono")
-        self.summary_label.setFont(mono_font(9))
-        self.summary_label.setStyleSheet(f"color: {TEXT_SECONDARY};")
-        header.addWidget(self.summary_label)
-        layout.addLayout(header)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(4)
 
         self.lock_banner = QLabel(
-            "AUTO-DISCONNECT: DISABLED (AUDIT ONLY) — NO REMOTE CONSUMER "
-            "DISCONNECTION EXISTS · auto_disconnect=False · referral & field "
-            "inspection workflow only"
+            "Audit-Only: Auto-Disconnect Disabled — NO REMOTE CONSUMER "
+            "DISCONNECTION · auto_disconnect=False"
         )
         self.lock_banner.setProperty("role", "warningBanner")
-        self.lock_banner.setFont(mono_font(9))
+        self.lock_banner.setFont(mono_font(8))
         self.lock_banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lock_banner.setWordWrap(True)
         layout.addWidget(self.lock_banner)
 
-        kpi_row = QHBoxLayout()
-        kpi_row.setSpacing(8)
-        self.atc_card = KpiCard(
-            "AT&C Loss",
-            unit="%",
-            subtitle="Billing x collection efficiency",
-        )
-        self.ntl_card = KpiCard(
-            "Suspected NTL",
-            unit="%",
-            subtitle="Physics-separated theft residual",
-        )
-        self.revenue_card = KpiCard(
-            "Revenue at Risk", unit="USD", subtitle="Estimated tariff exposure"
-        )
-        self.residual_card = KpiCard(
-            "Residual Unaccounted",
-            unit="kWh",
-            subtitle="Supplied - metered - technical",
-        )
-        for card in (
-            self.atc_card,
-            self.ntl_card,
-            self.revenue_card,
-            self.residual_card,
-        ):
-            kpi_row.addWidget(card)
-        layout.addLayout(kpi_row)
+        self.summary_label = QLabel("AT&C / NTL: awaiting simulation step")
+        self.summary_label.setProperty("role", "mono")
+        self.summary_label.setFont(mono_font(8))
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        layout.addWidget(self.summary_label)
 
-        waterfall_frame = QFrame()
-        waterfall_frame.setObjectName("Card")
-        waterfall_layout = QVBoxLayout(waterfall_frame)
-        waterfall_layout.setContentsMargins(8, 6, 8, 6)
-        waterfall_title = QLabel("RDSS ENERGY-ACCOUNTING WATERFALL")
-        waterfall_title.setProperty("role", "cardTitle")
-        waterfall_layout.addWidget(waterfall_title)
         self.waterfall_plot = make_plot(
+            title="RDSS Energy-Accounting Waterfall",
             left_label="Energy (kWh)",
-            bottom_label="RDSS energy-accounting stage",
-            min_height=190,
+            bottom_label="Stage",
+            min_height=150,
         )
-        waterfall_layout.addWidget(self.waterfall_plot)
-        layout.addWidget(waterfall_frame, 2)
+        layout.addWidget(self.waterfall_plot, 1)
 
-        tables_row = QHBoxLayout()
-        tables_row.setSpacing(8)
-        zone_frame = QFrame()
-        zone_frame.setObjectName("Card")
-        zone_layout = QVBoxLayout(zone_frame)
-        zone_layout.setContentsMargins(8, 6, 8, 6)
-        zone_title = QLabel("DT / LATERAL-ZONE ENERGY BALANCE (clickable)")
-        zone_title.setProperty("role", "cardTitle")
-        zone_layout.addWidget(zone_title)
-        self.zone_table = QTableWidget()
-        configure_table(
-            self.zone_table,
-            [
-                "Zone",
-                "Transformer",
-                "Meters",
-                "Supplied kWh",
-                "Tech Loss kWh",
-                "Metered kWh",
-                "Residual kWh",
-                "Suspected NTL kWh",
-                "NTL %",
-                "Revenue at Risk $",
-            ],
-        )
-        self.zone_table.setMinimumHeight(130)
-        zone_layout.addWidget(self.zone_table)
-        self.zone_detail_label = QLabel("Select a DT zone row for accounting detail.")
-        self.zone_detail_label.setProperty("role", "mono")
-        self.zone_detail_label.setFont(mono_font(8))
-        self.zone_detail_label.setWordWrap(True)
-        zone_layout.addWidget(self.zone_detail_label)
-        tables_row.addWidget(zone_frame, 2)
-
-        case_frame = QFrame()
-        case_frame.setObjectName("Card")
-        case_layout = QVBoxLayout(case_frame)
-        case_layout.setContentsMargins(8, 6, 8, 6)
-        case_title = QLabel("PRIORITIZED INVESTIGATION QUEUE (AUDIT ONLY)")
-        case_title.setProperty("role", "cardTitle")
-        case_layout.addWidget(case_title)
         self.case_table = QTableWidget()
         configure_table(
             self.case_table,
@@ -174,16 +89,18 @@ class EnergyLossScreen(BaseScreen):
                 "Bus",
                 "Zone",
                 "Root Cause",
-                "Recommended Team",
+                "Team",
                 "Priority",
                 "Attributed kWh",
-                "Revenue Risk $",
                 "Status",
             ],
         )
-        self.case_table.setMinimumHeight(130)
-        case_layout.addWidget(self.case_table)
+        self.case_table.setMinimumHeight(105)
+        self.case_table.setMaximumHeight(125)
+        layout.addWidget(self.case_table)
+
         action_row = QHBoxLayout()
+        action_row.setSpacing(4)
         self.dispatch_button = QPushButton("Dispatch Field Crew")
         self.dispatch_button.setProperty("accent", "true")
         self.close_outcome_combo = QComboBox()
@@ -193,29 +110,18 @@ class EnergyLossScreen(BaseScreen):
         action_row.addWidget(self.dispatch_button)
         action_row.addWidget(self.close_outcome_combo)
         action_row.addWidget(self.close_button)
-        case_layout.addLayout(action_row)
-        tables_row.addWidget(case_frame, 3)
-        layout.addLayout(tables_row, 2)
+        action_row.addStretch(1)
+        layout.addLayout(action_row)
 
-        transcript_frame = QFrame()
-        transcript_frame.setObjectName("Card")
-        transcript_layout = QVBoxLayout(transcript_frame)
-        transcript_layout.setContentsMargins(8, 6, 8, 6)
-        transcript_title = QLabel("ECRIO MCPTT_PTT FIELD-INSPECTION TRANSCRIPT LOG")
-        transcript_title.setProperty("role", "cardTitle")
-        transcript_layout.addWidget(transcript_title)
         self.transcript_view = QPlainTextEdit()
         self.transcript_view.setReadOnly(True)
-        self.transcript_view.setMaximumHeight(110)
-        transcript_layout.addWidget(self.transcript_view)
-        layout.addWidget(transcript_frame)
+        self.transcript_view.setMaximumHeight(70)
+        layout.addWidget(self.transcript_view, 1)
 
         self.dispatch_button.clicked.connect(self.dispatch_selected_case)
         self.close_button.clicked.connect(self.close_selected_case)
         self.case_table.itemSelectionChanged.connect(self._on_case_selection)
-        self.zone_table.cellClicked.connect(self._on_zone_clicked)
 
-    # ----------------------------- case actions ---------------------------- #
     def _on_case_selection(self) -> None:
         rows = self.case_table.selectionModel().selectedRows()
         if not rows:
@@ -225,7 +131,6 @@ class EnergyLossScreen(BaseScreen):
             self.selected_case_id = item.text()
 
     def select_case(self, case_id: str) -> bool:
-        """Select one NTL case row by case_id and remember it."""
         for row in range(self.case_table.rowCount()):
             item = self.case_table.item(row, 0)
             if item is not None and item.text() == case_id:
@@ -241,7 +146,7 @@ class EnergyLossScreen(BaseScreen):
             self.selected_case_id,
             "operator-1",
             "crew-alpha",
-            "dispatched from desktop energy intelligence screen",
+            "dispatched from ETAP CAD energy loss pane",
         )
 
     def close_selected_case(self) -> None:
@@ -251,65 +156,23 @@ class EnergyLossScreen(BaseScreen):
             self.selected_case_id,
             "inspector-1",
             self.close_outcome_combo.currentText(),
-            "field inspection closure via desktop workstation",
+            "field inspection closure via ETAP CAD pane",
         )
 
-    def _on_zone_clicked(self, row: int, column: int) -> None:
-        del column
-        if self.last_bundle is None:
-            return
-        zones = self.last_bundle.accounting.dt_zones
-        if 0 <= row < len(zones):
-            zone = zones[row]
-            self.zone_detail_label.setText(
-                f"Zone {zone.zone_id} (transformer {zone.upstream_transformer_id or '—'}) · "
-                f"buses {', '.join(zone.bus_ids[:8]) or '—'} · "
-                f"meters {zone.meter_count} · supplied {zone.energy_supplied_kwh:.2f} kWh · "
-                f"technical {zone.technical_loss_kwh:.2f} kWh · "
-                f"metered {zone.energy_metered_kwh:.2f} kWh · "
-                f"residual {zone.residual_unaccounted_kwh:.2f} kWh · "
-                f"suspected NTL {zone.attributed_suspected_ntl_kwh:.2f} kWh "
-                f"({zone.suspected_ntl_pct:.2f}%) · revenue-at-risk "
-                f"${zone.estimated_revenue_at_risk_usd:.2f} · "
-                f"auto_disconnect={zone.auto_disconnect}"
-            )
-
-    # ----------------------------- update ---------------------------------- #
     def update_bundle(self, bundle: DesktopStateBundle) -> None:
-        """Refresh KPI cards, RDSS waterfall, zone table, cases and transcript."""
         self.last_bundle = bundle
         accounting = bundle.accounting
         waterfall = accounting.waterfall
         self.summary_label.setText(
             f"Feeder {accounting.feeder_id or bundle.feeder_id} · "
-            f"step {accounting.step} · billing eff {waterfall.billing_efficiency_pct:.2f}% · "
-            f"collection eff {waterfall.collection_efficiency_pct:.2f}% · "
-            f"T&D loss {waterfall.td_loss_pct:.2f}% · "
-            f"auto_disconnect={accounting.auto_disconnect} · "
-            f"proprietary_sdk_used={accounting.proprietary_sdk_used}"
+            f"AT&C {waterfall.atc_loss_pct:.2f}% · Suspected NTL "
+            f"{waterfall.suspected_ntl_pct:.2f}% · Supplied "
+            f"{waterfall.energy_supplied_kwh:.1f} kWh · Metered "
+            f"{waterfall.energy_metered_kwh:.1f} kWh · Residual "
+            f"{waterfall.residual_unaccounted_kwh:.2f} kWh · Revenue-at-risk "
+            f"${waterfall.estimated_revenue_at_risk_usd:.2f} · "
+            f"auto_disconnect={accounting.auto_disconnect}"
         )
-        self.atc_card.set_value(
-            f"{waterfall.atc_loss_pct:.2f}",
-            subtitle="AT&C loss %",
-            color=WARNING_RANGE_A if waterfall.atc_loss_pct > 5.0 else ENERGIZED_NORMAL,
-        )
-        self.ntl_card.set_value(
-            f"{waterfall.suspected_ntl_pct:.2f}",
-            subtitle="Suspected NTL %",
-            color=FAULT_CRITICAL if waterfall.suspected_ntl_pct > 2.0 else WARNING_RANGE_A,
-        )
-        self.revenue_card.set_value(
-            f"{waterfall.estimated_revenue_at_risk_usd:.2f}",
-            subtitle="Estimated exposure",
-            color=WARNING_RANGE_A,
-        )
-        self.residual_card.set_value(
-            f"{waterfall.residual_unaccounted_kwh:.2f}",
-            subtitle=f"Attributed NTL {waterfall.attributed_suspected_ntl_kwh:.2f} kWh",
-            color=ACCENT,
-        )
-
-        # RDSS waterfall chart.
         labels = [
             "Supplied",
             "Tech Loss",
@@ -331,12 +194,12 @@ class EnergyLossScreen(BaseScreen):
             float(waterfall.residual_unaccounted_kwh),
         ]
         colors = [
-            ENERGIZED_NORMAL,
+            OPEN_BREAKER_GREEN,
             WARNING_RANGE_A,
             ACCENT,
-            "#7C4DFF",
-            WARNING_RANGE_A,
-            "#FF8A3D",
+            "#7C3AED",
+            CAUTION_BORDER,
+            "#EA580C",
             FAULT_CRITICAL,
             FAULT_CRITICAL,
         ]
@@ -345,49 +208,19 @@ class EnergyLossScreen(BaseScreen):
         xs = list(range(len(labels)))
         plot_item.addItem(
             pg.BarGraphItem(
-                x=xs,
-                height=values,
-                width=0.62,
-                brushes=colors,
-                pen=None,
+                x=xs, height=values, width=0.62, brushes=colors, pen=None
             )
         )
         plot_item.getAxis("bottom").setTicks(
             [[(index, labels[index]) for index in xs]]
         )
-        plot_item.getAxis("bottom").setStyle(tickFont=mono_font(7))
+        plot_item.getAxis("bottom").setStyle(tickFont=mono_font(6))
         plot_item.setYRange(0.0, max(1.0, max(values) * 1.15))
-
-        # DT / lateral-zone table.
-        zone_rows: list[list[object]] = [
-            [
-                zone.zone_id,
-                zone.upstream_transformer_id or "—",
-                zone.meter_count,
-                f"{zone.energy_supplied_kwh:.2f}",
-                f"{zone.technical_loss_kwh:.2f}",
-                f"{zone.energy_metered_kwh:.2f}",
-                f"{zone.residual_unaccounted_kwh:.2f}",
-                f"{zone.attributed_suspected_ntl_kwh:.2f}",
-                f"{zone.suspected_ntl_pct:.2f}",
-                f"{zone.estimated_revenue_at_risk_usd:.2f}",
-            ]
-            for zone in accounting.dt_zones
-        ]
-        if not zone_rows:
-            zone_rows = [
-                ["—", "—", 0, "0.00", "0.00", "0.00", "0.00", "0.00", "0.00", "0.00"]
-            ]
-        set_table_rows(self.zone_table, zone_rows)
-        self.zone_table.resizeColumnsToContents()
-        self.zone_table.horizontalHeader().setStretchLastSection(True)
-
-        # NTL investigation queue.
         cases = list(bundle.ntl_cases.cases)
         case_ids = [case.case_id for case in cases]
         if self.selected_case_id not in case_ids:
             self.selected_case_id = case_ids[0] if case_ids else None
-        case_rows: list[list[object]] = [
+        case_rows = [
             [
                 case.case_id,
                 case.meter_id,
@@ -397,25 +230,13 @@ class EnergyLossScreen(BaseScreen):
                 case.recommended_team.value,
                 f"{case.priority_score:.1f}",
                 f"{case.attributed_kwh:.2f}",
-                f"{case.estimated_revenue_at_risk_usd:.2f}",
                 case.status.value,
             ]
             for case in cases
         ]
         if not case_rows:
             case_rows = [
-                [
-                    "—",
-                    "—",
-                    "—",
-                    "—",
-                    "NORMAL",
-                    "NO_ACTION",
-                    "0.0",
-                    "0.00",
-                    "0.00",
-                    "NO_CASES",
-                ]
+                ["—", "—", "—", "—", "NORMAL", "NO_ACTION", "0.0", "0.00", "NO_CASES"]
             ]
         set_table_rows(self.case_table, case_rows)
         self.case_table.resizeColumnsToContents()
@@ -437,17 +258,12 @@ class EnergyLossScreen(BaseScreen):
                 for case in cases
             )
         )
-
-        # MCPTT transcript log.
         lines = [
             f"[{format_timestamp(item.timestamp_utc)}] {item.channel_type} "
-            f"{item.sender_role} -> {','.join(item.recipient_roles)} "
-            f"({item.talkgroup_id}): {item.message_text} "
-            f"[auto_disconnect={item.auto_disconnect}, {item.delivery_status}]"
-            for item in list(bundle.escalations)[-40:]
+            f"{item.sender_role}->{','.join(item.recipient_roles)}: {item.message_text} "
+            f"[auto_disconnect={item.auto_disconnect}]"
+            for item in list(bundle.escalations)[-20:]
         ]
         self.transcript_view.setPlainText(
-            "\n".join(lines)
-            if lines
-            else "No field-inspection MCPTT transcripts yet."
+            "\n".join(lines) if lines else "No NTL field-inspection transcripts yet."
         )

@@ -63,7 +63,7 @@ from gridmind.desktop.theme import (
 from gridmind.schemas import DigitalTwinEdge, DigitalTwinNode, DigitalTwinTopologySnapshot
 
 # Scene layout compression so IEEE 13 labels stay legible at 1366x768 / 1920x1080.
-LAYOUT_SCALE = 0.62
+LAYOUT_SCALE = 0.55
 GRID_DOT_SPACING = 24.0
 
 

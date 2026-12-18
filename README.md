@@ -1,8 +1,8 @@
 # GRIDMIND — Edge AI-Powered Digital Twin for Intelligent Power Distribution & Renewable Energy Management
 
-**Author:** Ponvasanth · **Release:** `v4.0.0-desktop-workstation` · **Review audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering
+**Author:** Ponvasanth · **Release:** `v5.0.0-etap-workstation` · **Review audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering
 
-GRIDMIND v4.0.0 adds **GRIDMIND Desktop**, a 100% native Qt 6 (`PySide6` + `PyQtGraph`) industrial ADMS/ETAP-style engineering workstation with a `QGraphicsScene` electrical single-line diagram, 9 engineering screens, dockable Asset Inspector and Events panels, an interactive timeline scrubber, a background `QThread` engine bridge and a turnkey Windows `GRIDMIND_Setup.exe` installer pipeline — zero browser, zero Electron, zero mandatory localhost server.
+GRIDMIND v5.0.0 delivers **GRIDMIND Desktop — Classic ETAP Light CAD Workstation**, a 100% native Qt 6 (`PySide6` + `PyQtGraph`) light industrial CAD engineering workstation with a 4-zone layout (engineering ribbon, left Symbol Palette/Project Explorer dock, white dotted CAD One-Line Diagram + right MDI analysis plots, bottom 6-tab spreadsheet Study Results panel + slim status bar with inline replay slider), pre-stepped live startup, inline red/blue P/Q annotations, ETAP yellow overload caution callouts, toggleable voltage contour heatmap and a background `QThread` engine bridge — zero browser, zero Electron, zero mandatory localhost server.
 
 GRIDMIND is a 100% software-only industrial digital twin that unites authoritative three-phase unbalanced OpenDSS distribution physics and IEEE Std C57.91-2011 transformer thermal ODEs with five coupled edge-intelligence modules. It runs eight SHA-256 verified ONNX Runtime plug-ins, multi-source three-phase WLS state estimation with posterior uncertainty and topology auditing, radiality-verified FLISR restoration, HiGHS MILP renewable/BESS optimization, and physics-informed non-technical-loss detection behind a SQLite WAL offline-resilience store. The platform exposes an Ecrio `iota-e` / `iota-dm` / `iota-dg` / MCPTT-compatible FastAPI gateway with OpenAPI 3.1 docs (38 paths / 39 operations) and an upgraded standalone Streamlit + Plotly product console with 8 tabs. The Unified Pillar cross-module fusion layer closes five feedback loops between M1–M5, persists deterministic UUIDv5 `CrossModuleDirective` traces in SQLite WAL, computes a composite `platform_health_score`, and exposes unified executive overview and decision-log APIs. Level 3 adds an interactive visual Digital Twin, Asset Inspector, playback controls with replay scrubber, eight bounded scenario disturbance injectors, CSV/JSON/PDF/PNG engineering report downloads, cross-platform launchers and a four-volume industrial engineering handbook.
 
@@ -177,6 +177,19 @@ All eight plug-ins execute through the SHA-256 verifying `OnnxPluginHost` with `
 
 ---
 
+## Classic ETAP Light CAD Workstation (`v5.0.0-etap-workstation`)
+
+| ETAP CAD capability | Verified implementation |
+| --- | --- |
+| **Authentic Light CAD Theme** | Complete replacement of the dark dashboard theme with crisp light silver-gray chrome (`#F3F5F8` / `#E9EDF2`), blue-gray MDI headers (`#DCE4F0`), white plotting backgrounds, white/slate spreadsheet tables, 1 px `#C5CEDB` borders and native DejaVu Sans / monospace typography. |
+| **White Dotted CAD One-Line Diagram** | Pure white `#FFFFFF` drafting canvas with 24 px `#CBD5E1` grid dots, bold navy `#1565C0` busbars, crisp black IEEE symbols, red closed / green open breaker squares, orthogonal black Manhattan conductors, inline red `P` / blue `Q` load-flow annotations, dark-slate bus voltage labels, yellow ETAP overload/caution callout boxes, fault lightning + `TRIPPED` markers and a toggleable translucent green-yellow-red Voltage Contour `QImage` heatmap behind the vector symbols. |
+| **4-Zone Workstation Layout** | Native menu bar + compact engineering ribbon toolbar (`Run`, `Pause`, `Step +1`, `Reset`, zoom/grid/contour/labels + 8 exclusive Study Mode buttons); left narrow **Symbol Palette** (10 custom `QPainter` IEEE symbol tiles with live counts and CAD filtering) + **Project Explorer** `QTreeWidget`; center white CAD SLD + right **Analysis & Plots — Real-Time Study** MDI pane; bottom 6-tab **Study Results** spreadsheet (`Bus Results`, `Branch / Transformer`, `Generation & Storage`, `Cross-Module Decisions`, `Alarms & Warnings (N)`, `Asset Inspector`) and slim status bar with inline replay slider. |
+| **8 Study Modes** | `Load Flow` (default: Hot-Spot Temperature + Three-Phase Bus Voltage plots), `Thermal` (M1), `FLISR` (M2), `Microgrid` (M3), `State Est` (M4), `Energy Loss` (M5), `Scenario Lab` (all 8 injectors) and `Reports` (native CSV/JSON/PDF/PNG exports). |
+| **Pre-Stepped Live Startup** | Startup executes `RESET → STEP 1 → PAUSE`, lands on the white CAD One-Line Diagram in `Load Flow` mode with `transformer:xfm1` selected, live Asset Inspector rows, populated Load Flow thermal/voltage plots and `Step: 1/96 (PAUSED)` status bar. |
+| **Honest Boundaries** | Status bar always displays `REAL-TIME SIMULATED TELEMETRY`; FLISR always requires `requires_operator_approval=True` (`OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE`); NTL always shows `Audit-Only: Auto-Disconnect Disabled` (`auto_disconnect=False`); `GENERIC_OPEN_API_EMULATION` and `proprietary_sdk_used=False` remain unchanged. |
+
+---
+
 ## Native Qt 6 Desktop Workstation (`v4.0.0-desktop-workstation`)
 
 | Desktop capability | Verified implementation |
@@ -303,7 +316,7 @@ The thirteen exported contracts under `docs/handoff/schemas/` are the seven modu
 | `src/gridmind/simulation/` | OpenDSS engine, C57.91-2011 thermal model, virtual sensors, scenario runner, interactive controller, digital twin topology builder |
 | `src/gridmind/modules/` | M1 `transformer_intel`, M2 `fault_flisr`, M3 `renewable_ems`, M4 `state_estimation`, M5 `energy_loss` |
 | `src/gridmind/edge_runtime/` | ONNX host, unified 5-module pipeline, decision fusion, SQLite WAL offline store, Ecrio adapter, FastAPI gateway |
-| `src/gridmind/desktop/` | Native Qt 6 (PySide6 + PyQtGraph) desktop workstation: dark ADMS theme, `QThread` engine bridge, `QGraphicsScene` SLD, 9 screens, docks, timeline scrubber and native report exports |
+| `src/gridmind/desktop/` | Native Qt 6 (PySide6 + PyQtGraph) Classic ETAP Light CAD workstation: 4-zone layout, white dotted CAD SLD + voltage contour, Symbol Palette/Project Explorer, 8 MDI study panes, 6-tab Study Results spreadsheet, `QThread` engine bridge and native report exports |
 | `src/gridmind/dashboard/` | Typed dual-mode client, pure Plotly chart builders, optional Streamlit product console (8 tabs) |
 | `src/gridmind/reporting/` | CSV/JSON exporter, zero-dependency PDF 1.4 writer and Pillow PNG chart renderer |
 | `launcher/` | Native Qt 6 desktop launchers (`start_desktop.sh`, `start_desktop.bat`) plus optional web-stack launchers (`start.sh` / `stop.sh`, `start.bat` / `stop.bat`) |

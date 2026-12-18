@@ -191,8 +191,8 @@ QToolButton {{
     color: {TEXT_PRIMARY};
     border: 1px solid transparent;
     border-radius: 2px;
-    padding: 3px 5px;
-    font-size: 8.5pt;
+    padding: 2px 4px;
+    font-size: 7.5pt;
 }}
 QToolButton:hover {{
     background-color: #DCE7F7;
@@ -332,9 +332,9 @@ QTabBar::tab {{
     color: {TEXT_SECONDARY};
     border: 1px solid {BORDER};
     border-bottom: none;
-    padding: 4px 10px;
+    padding: 3px 6px;
     margin-right: 1px;
-    font-size: 8.5pt;
+    font-size: 8pt;
 }}
 QTabBar::tab:selected {{
     background-color: #FFFFFF;

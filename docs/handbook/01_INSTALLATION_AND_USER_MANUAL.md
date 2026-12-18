@@ -1,7 +1,7 @@
-# GRIDMIND v4.0.0 — Installation and User Manual
+# GRIDMIND v5.0.0 — Installation and User Manual
 
 **Product:** GRIDMIND — Distribution Grid Intelligence Platform  
-**Release:** `v4.0.0-desktop-workstation`  
+**Release:** `v5.0.0-etap-workstation`  
 **Telemetry provenance:** `REAL_TIME_SIMULATED_TELEMETRY` — 100% software-only OpenDSS digital twin (zero physical hardware)  
 **Decision scope:** operational decision support and simulation only; not a certified protection relay or breaker controller
 
@@ -24,6 +24,19 @@ No proprietary SDK binaries, no external database server, no browser-based chart
 ---
 
 ## 2. Installation and Launch
+
+### 2.1 Flagship — Classic ETAP Light CAD Native Qt 6 Workstation (`v5.0.0`)
+
+GRIDMIND Desktop v5.0.0 is a **Classic ETAP Light CAD engineering workstation** built with native Qt 6 (`PySide6` + `PyQtGraph`). It replaces the dark dashboard aesthetic with a light silver-gray industrial CAD shell (`#F3F5F8` / `#E9EDF2`), blue-gray MDI headers (`#DCE4F0`), white plotting backgrounds and 1 px `#C5CEDB` borders. It requires no browser, no Electron, no web view and no mandatory localhost server.
+
+The 4-zone workstation layout comprises:
+
+1. **Native menu bar + compact engineering ribbon toolbar:** `File` (`IEEE 13 Feeder`, `IEEE 123 Feeder`, `Export Report…`, `Quit`), `Edit` (`Reset Layout`, `Clear Injections`), `Study` (all 8 study modes), `Simulation` (`Run`, `Pause`, `Step +1`, `Step +4`, `Reset`), `View` (`Toggle Symbol Palette`, `Toggle Analysis Plots`, `Toggle Study Results`, `Voltage Contour Overlay`, `Telemetry Labels`), `Tools` (optional local Ecrio Open-API gateway) and `Help` (`About GRIDMIND`).
+2. **Left Symbol Palette + Project Explorer dock:** 10 custom `QPainter` IEEE symbol tiles (`Busbar H`, `2-Wdg Trans`, `Breaker`, `Tie Switch`, `Utility Grid`, `Solar PV`, `Wind Gen`, `BESS`, `Load`, `Meter / CT`) with live asset counts and CAD filtering; hierarchical `QTreeWidget` feeder tree synchronized two-way with the CAD canvas and Asset Inspector.
+3. **Center white dotted CAD One-Line Diagram + right MDI analysis pane:** pure white `#FFFFFF` canvas with 24 px `#CBD5E1` grid dots, bold navy `#1565C0` busbars, black IEEE symbols, red closed / green open breakers, orthogonal Manhattan feeders, inline red `P` / blue `Q` annotations, dark-slate voltage labels, yellow ETAP caution/overload callout boxes (`WARNING: XFM1 OVERLOAD ...`), fault lightning + `TRIPPED` markers, toggleable Voltage Contour heatmap and 8 Study Mode panes (`Load Flow` default with Hot-Spot Temperature + Three-Phase Bus Voltage plots, `Thermal`, `FLISR`, `Microgrid`, `State Est`, `Energy Loss`, `Scenario Lab`, `Reports`).
+4. **Bottom 6-tab Study Results spreadsheet + slim status bar:** `Bus Results`, `Branch / Transformer`, `Generation & Storage`, `Cross-Module Decisions`, `Alarms & Warnings (N)` and `Asset Inspector`, with yellow caution / red critical row tints; slim 24 px status bar showing `Case`, `Solver: OpenDSS`, `Step`, `Health`, `ONNX`, `FLISR: Approval Required`, `NTL: Audit-Only`, `REAL-TIME SIMULATED TELEMETRY` and a compact inline replay slider.
+
+Startup automatically pre-steps `RESET → STEP 1 → PAUSE`, opens in `Load Flow` mode on the white CAD One-Line Diagram with `transformer:xfm1` selected and live Asset Inspector + thermal/voltage plots populated.
 
 ### 2.1 Flagship — Native Qt 6 Desktop Workstation (`./launcher/start_desktop.sh` / `GRIDMIND_Setup.exe`)
 

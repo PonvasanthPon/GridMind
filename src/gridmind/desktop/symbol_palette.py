@@ -197,6 +197,7 @@ class SymbolPaletteWidget(QWidget):
             tile.clicked.connect(self._on_tile_clicked)
             grid.addWidget(tile, index // 2, index % 2)
             self.tiles[key] = tile
+        grid.setRowStretch((len(SYMBOL_SPECS) + 1) // 2, 1)
         scroll.setWidget(host)
         layout.addWidget(scroll, 1)
         self.hint_label = QLabel("Click a symbol to highlight matching assets")

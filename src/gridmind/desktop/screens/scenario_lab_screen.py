@@ -1,13 +1,13 @@
-"""Screen 8 — Scenario Laboratory with all 8 bounded disturbance injectors."""
+"""Scenario Laboratory compact pane with all 8 disturbance injectors."""
 
 from __future__ import annotations
 
 from typing import Literal, cast
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
-    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from gridmind.desktop.screens.base import BaseScreen
-from gridmind.desktop.theme import ACCENT, mono_font
+from gridmind.desktop.theme import ACCENT, TEXT_SECONDARY, mono_font
 from gridmind.desktop.widgets import (
     configure_table,
     format_timestamp,
@@ -36,19 +36,19 @@ from gridmind.schemas import (
 )
 
 _INJECTOR_DESCRIPTIONS: dict[str, str] = {
-    "TRANSFORMER_OVERLOAD": "1.45x load multiplier ramp · M1/M3 thermal relief",
-    "TRANSFORMER_DEGRADATION": "Cooling efficiency degradation · M1 fault mode",
-    "FEEDER_FAULT": "OpenDSS SLG/LL/3PH fault · M2 FLISR (operator approval)",
-    "RENEWABLE_FLUCTUATION": "PV cloud drop or surge · M3/M4 voltage guard",
-    "BATTERY_CONSTRAINT": "Tightened SoC ceiling + inverter derate · M3 MILP",
-    "VOLTAGE_IMBALANCE": "Phase A/B load asymmetry · M4 NEMA VUF",
+    "TRANSFORMER_OVERLOAD": "1.45x load ramp · M1/M3 thermal relief",
+    "TRANSFORMER_DEGRADATION": "Cooling degradation · M1 fault mode",
+    "FEEDER_FAULT": "SLG/LL/3PH fault · M2 FLISR approval",
+    "RENEWABLE_FLUCTUATION": "PV cloud drop/surge · M3/M4 voltage guard",
+    "BATTERY_CONSTRAINT": "SoC ceiling + inverter derate · M3 MILP",
+    "VOLTAGE_IMBALANCE": "Phase A/B asymmetry · M4 NEMA VUF",
     "ENERGY_THEFT_DISCREPANCY": "Meter bypass shortfall · M5 audit only",
-    "COMMUNICATION_INTERRUPTION": "WAN outage + sensor bias · M3/M4/M5 offline",
+    "COMMUNICATION_INTERRUPTION": "WAN outage + bias · M3/M4/M5 offline",
 }
 
 
 class ScenarioLabScreen(BaseScreen):
-    """Grid of eight disturbance injectors + active injections + before/after."""
+    """Grid of eight disturbance injectors + active/response summary."""
 
     def __init__(
         self, engine: SimulationEngineBridge, parent: QWidget | None = None
@@ -64,112 +64,83 @@ class ScenarioLabScreen(BaseScreen):
         self.injector_fault_types: dict[str, QComboBox] = {}
         self.injector_renewable_modes: dict[str, QComboBox] = {}
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(8)
-        header = QHBoxLayout()
-        title = QLabel("Scenario Laboratory — 8 Bounded Disturbance Injectors")
-        title.setProperty("role", "title")
-        header.addWidget(title)
-        header.addStretch(1)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        host = QWidget()
+        layout = QVBoxLayout(host)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(5)
         self.boundary_label = QLabel(
             "Reversible · requires_operator_approval=True · auto_disconnect=False · "
             "REAL-TIME SIMULATED TELEMETRY"
         )
         self.boundary_label.setProperty("role", "mono")
-        self.boundary_label.setFont(mono_font(8))
+        self.boundary_label.setFont(mono_font(7))
         self.boundary_label.setStyleSheet(f"color: {ACCENT};")
-        header.addWidget(self.boundary_label)
-        layout.addLayout(header)
+        self.boundary_label.setWordWrap(True)
+        layout.addWidget(self.boundary_label)
 
-        # ------------------------ injector grid ---------------------------- #
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        grid_host = QWidget()
-        grid = QGridLayout(grid_host)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(8)
+        grid = QGridLayout()
+        grid.setSpacing(5)
         for index, injection_type in enumerate(INJECTION_TYPES):
-            card = self._build_injector_card(injection_type)
-            grid.addWidget(card, index // 2, index % 2)
-        scroll.setWidget(grid_host)
-        layout.addWidget(scroll, 3)
+            grid.addWidget(
+                self._build_injector_card(injection_type), index // 2, index % 2
+            )
+        layout.addLayout(grid)
 
-        # --------------------- response summary row ------------------------ #
-        summary_row = QHBoxLayout()
-        summary_row.setSpacing(8)
-        response_frame = QFrame()
-        response_frame.setObjectName("Card")
-        response_layout = QVBoxLayout(response_frame)
-        response_layout.setContentsMargins(10, 6, 10, 6)
-        response_title = QLabel("BEFORE / AFTER RESPONDING-MODULE SUMMARY")
-        response_title.setProperty("role", "cardTitle")
-        response_layout.addWidget(response_title)
         self.response_label = QLabel(
             "No injection applied yet — choose an injector card above."
         )
         self.response_label.setWordWrap(True)
-        self.response_label.setFont(mono_font(8))
-        response_layout.addWidget(self.response_label)
-        summary_row.addWidget(response_frame, 3)
+        self.response_label.setFont(mono_font(7))
+        self.response_label.setStyleSheet(
+            "background-color: #FFFFFF; border: 1px solid #C5CEDB; padding: 4px;"
+        )
+        layout.addWidget(self.response_label)
 
         self.before_after_table = QTableWidget()
-        configure_table(
-            self.before_after_table,
-            ["Metric", "Before", "After"],
-        )
-        self.before_after_table.setMaximumHeight(150)
-        summary_row.addWidget(self.before_after_table, 2)
-        layout.addLayout(summary_row, 1)
+        configure_table(self.before_after_table, ["Metric", "Before", "After"])
+        self.before_after_table.setMinimumHeight(100)
+        self.before_after_table.setMaximumHeight(120)
+        layout.addWidget(self.before_after_table)
 
-        # --------------------- active injections table --------------------- #
-        active_frame = QFrame()
-        active_frame.setObjectName("Card")
-        active_layout = QVBoxLayout(active_frame)
-        active_layout.setContentsMargins(8, 6, 8, 6)
-        active_title = QLabel("ACTIVE INJECTIONS")
-        active_title.setProperty("role", "cardTitle")
-        active_layout.addWidget(active_title)
         self.active_table = QTableWidget()
         configure_table(
             self.active_table,
-            [
-                "Injection Type",
-                "Target Asset",
-                "Severity",
-                "Started Step",
-                "Responding Modules",
-                "Applied At",
-                "Notes",
-            ],
+            ["Type", "Target", "Severity", "Step", "Modules", "Notes"],
         )
-        self.active_table.setMaximumHeight(130)
-        active_layout.addWidget(self.active_table)
-        layout.addWidget(active_frame, 1)
-
+        self.active_table.setMinimumHeight(70)
+        self.active_table.setMaximumHeight(90)
+        layout.addWidget(self.active_table)
+        scroll.setWidget(host)
+        outer.addWidget(scroll)
         self.engine.injection_applied.connect(self._on_injection_applied)
 
     def _build_injector_card(self, injection_type: InjectionType) -> QGroupBox:
         box = QGroupBox(injection_type.replace("_", " "))
         box_layout = QVBoxLayout(box)
-        box_layout.setContentsMargins(10, 8, 10, 8)
-        box_layout.setSpacing(4)
+        box_layout.setContentsMargins(6, 5, 6, 5)
+        box_layout.setSpacing(3)
         desc = QLabel(_INJECTOR_DESCRIPTIONS.get(str(injection_type), ""))
         desc.setProperty("role", "subtitle")
         desc.setWordWrap(True)
+        desc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 7pt;")
         box_layout.addWidget(desc)
         controls = QHBoxLayout()
-        controls.setSpacing(4)
-        controls.addWidget(QLabel("Severity:"))
+        controls.setSpacing(3)
         severity = QDoubleSpinBox()
         severity.setRange(0.1, 3.0)
         severity.setSingleStep(0.1)
         severity.setDecimals(1)
         severity.setValue(1.0)
+        severity.setMaximumWidth(55)
         controls.addWidget(severity)
         self.injector_severity[str(injection_type)] = severity
         target = QLineEdit()
-        target.setPlaceholderText("optional target (bus/asset/meter)")
+        target.setPlaceholderText("target (optional)")
         target.setClearButtonEnabled(True)
         controls.addWidget(target, 1)
         self.injector_targets[str(injection_type)] = target
@@ -194,9 +165,7 @@ class ScenarioLabScreen(BaseScreen):
         self.injector_buttons[str(injection_type)] = button
         return box
 
-    # ----------------------------- injection ------------------------------- #
     def inject(self, injection_type: str) -> None:
-        """Inject one disturbance using the card's current controls."""
         if injection_type not in self.injector_severity:
             return
         severity = float(self.injector_severity[injection_type].value())
@@ -223,7 +192,7 @@ class ScenarioLabScreen(BaseScreen):
                 severity=severity,
                 fault_type=fault_type,
                 renewable_mode=renewable_mode,
-                notes=f"Scenario Laboratory: {injection_type}",
+                notes=f"ETAP CAD Scenario Lab: {injection_type}",
             )
         )
 
@@ -232,8 +201,7 @@ class ScenarioLabScreen(BaseScreen):
             return
         self.last_injection_response = response
         details = " · ".join(
-            f"{key}={value}"
-            for key, value in list(response.details.items())[:6]
+            f"{key}={value}" for key, value in list(response.details.items())[:5]
         )
         self.response_label.setText(
             f"Injection {response.injection_type} executed at step {response.step} — "
@@ -255,57 +223,31 @@ class ScenarioLabScreen(BaseScreen):
                 f"{self._current_health:.2f}",
                 f"{response.updated_health_score:.2f}",
             ],
-            [
-                "Responding modules",
-                "—",
-                ", ".join(response.responding_modules) or "none",
-            ],
-            [
-                "Active injections",
-                str(before_injections),
-                str(len(response.active_injections)),
-            ],
+            ["Responding modules", "—", ", ".join(response.responding_modules) or "none"],
+            ["Active injections", str(before_injections), str(len(response.active_injections))],
             ["New alerts", "0", str(response.new_alert_count)],
-            [
-                "Responding directives",
-                "—",
-                ", ".join(response.responding_directives) or "none",
-            ],
+            ["Directives", "—", ", ".join(response.responding_directives) or "none"],
         ]
         set_table_rows(self.before_after_table, rows)
         self.before_after_table.resizeColumnsToContents()
         self.before_after_table.horizontalHeader().setStretchLastSection(True)
 
-    # ----------------------------- update ---------------------------------- #
     def update_bundle(self, bundle: DesktopStateBundle) -> None:
-        """Refresh active injections and remember latest health baseline."""
         self.last_bundle = bundle
         self._current_health = float(bundle.unified.platform_health_score)
-        rows: list[list[object]] = [
+        rows = [
             [
                 record.injection_type,
                 record.target_asset or "auto",
                 f"{record.severity:.2f}",
                 record.started_step,
                 ", ".join(record.responding_modules) or "pending",
-                format_timestamp(record.applied_at_utc),
-                record.notes,
+                f"{format_timestamp(record.applied_at_utc)} · {record.notes}",
             ]
             for record in bundle.simulation.active_injections
         ]
         if not rows:
-            rows = [
-                [
-                    "NONE",
-                    "—",
-                    "—",
-                    "—",
-                    "—",
-                    "--:--:--",
-                    "No active disturbances",
-                ]
-            ]
+            rows = [["NONE", "—", "—", "—", "—", "No active disturbances"]]
         set_table_rows(self.active_table, rows)
         self.active_table.resizeColumnsToContents()
         self.active_table.horizontalHeader().setStretchLastSection(True)
-        self.active_table.setProperty("active_count", len(bundle.simulation.active_injections))

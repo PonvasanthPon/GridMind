@@ -1,4 +1,4 @@
-"""Screen 9 — Native OS Engineering Report Exports (CSV/JSON/PDF/PNG)."""
+"""Reports compact analysis pane for native CSV/JSON/PDF/PNG exports."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -36,7 +35,7 @@ _SCOPE_LABELS: dict[ReportScope, str] = {
 
 
 class ReportsScreen(BaseScreen):
-    """Scope selector, native QFileDialog export buttons, preview and log."""
+    """Scope selector, native OS export buttons, preview and export log."""
 
     def __init__(
         self, engine: SimulationEngineBridge, parent: QWidget | None = None
@@ -47,36 +46,28 @@ class ReportsScreen(BaseScreen):
         self.last_exported: ExportedReport | None = None
         self.export_buttons: dict[str, QPushButton] = {}
         self._scope_keys: tuple[ReportScope, ...] = REPORT_SCOPES
-
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(8)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(5)
 
-        header = QHBoxLayout()
-        title = QLabel(
-            "Reports — Multi-Format Engineering Report Exports (CSV / JSON / PDF / PNG)"
-        )
-        title.setProperty("role", "title")
-        header.addWidget(title)
-        header.addStretch(1)
         self.export_status_label = QLabel("No report exported in this session")
         self.export_status_label.setProperty("role", "mono")
-        self.export_status_label.setFont(mono_font(9))
+        self.export_status_label.setFont(mono_font(8))
+        self.export_status_label.setWordWrap(True)
         self.export_status_label.setStyleSheet(f"color: {TEXT_SECONDARY};")
-        header.addWidget(self.export_status_label)
-        layout.addLayout(header)
+        layout.addWidget(self.export_status_label)
 
-        controls_frame = QFrame()
-        controls_frame.setObjectName("Card")
-        controls_layout = QHBoxLayout(controls_frame)
-        controls_layout.setContentsMargins(10, 8, 10, 8)
-        controls_layout.addWidget(QLabel("Report Scope:"))
+        controls = QHBoxLayout()
+        controls.setSpacing(4)
+        controls.addWidget(QLabel("Scope:"))
         self.scope_combo = QComboBox()
-        self.scope_combo.setMinimumWidth(260)
         for scope in self._scope_keys:
             self.scope_combo.addItem(_SCOPE_LABELS[scope], scope)
-        controls_layout.addWidget(self.scope_combo)
-        controls_layout.addStretch(1)
+        controls.addWidget(self.scope_combo, 1)
+        layout.addLayout(controls)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(4)
         for fmt in REPORT_FORMATS:
             button = QPushButton(f"Export {fmt.upper()}…")
             button.setProperty("accent", "true" if fmt in ("pdf", "json") else "false")
@@ -84,39 +75,21 @@ class ReportsScreen(BaseScreen):
                 lambda _checked=False, fmt_key=str(fmt): self.export_with_dialog(fmt_key)
             )
             self.export_buttons[str(fmt)] = button
-            controls_layout.addWidget(button)
-        layout.addWidget(controls_frame)
+            buttons.addWidget(button)
+        layout.addLayout(buttons)
 
-        preview_frame = QFrame()
-        preview_frame.setObjectName("Card")
-        preview_layout = QVBoxLayout(preview_frame)
-        preview_layout.setContentsMargins(10, 8, 10, 8)
-        preview_title = QLabel("LIVE INLINE REPORT PREVIEW SUMMARY")
-        preview_title.setProperty("role", "cardTitle")
-        preview_layout.addWidget(preview_title)
         self.preview_text = QPlainTextEdit()
         self.preview_text.setReadOnly(True)
-        self.preview_text.setMinimumHeight(240)
-        preview_layout.addWidget(self.preview_text)
-        layout.addWidget(preview_frame, 2)
-
-        log_frame = QFrame()
-        log_frame.setObjectName("Card")
-        log_layout = QVBoxLayout(log_frame)
-        log_layout.setContentsMargins(10, 8, 10, 8)
-        log_title = QLabel("QUICK-EXPORT STATUS LOG")
-        log_title.setProperty("role", "cardTitle")
-        log_layout.addWidget(log_title)
+        self.preview_text.setMinimumHeight(180)
+        layout.addWidget(self.preview_text, 2)
         self.status_log = QPlainTextEdit()
         self.status_log.setReadOnly(True)
-        self.status_log.setMaximumHeight(150)
-        log_layout.addWidget(self.status_log)
-        layout.addWidget(log_frame, 1)
+        self.status_log.setMaximumHeight(80)
+        layout.addWidget(self.status_log, 1)
 
         self.scope_combo.currentIndexChanged.connect(self._refresh_preview)
         self.engine.report_exported.connect(self._on_report_exported)
 
-    # ----------------------------- export API ------------------------------ #
     def current_scope(self) -> ReportScope:
         index = self.scope_combo.currentIndex()
         if 0 <= index < len(self._scope_keys):
@@ -126,11 +99,9 @@ class ReportsScreen(BaseScreen):
     def export_to_path(
         self, scope: ReportScope, fmt: ReportFormat, dest_path: str | Path
     ) -> None:
-        """Export a report directly to ``dest_path`` (no dialog, testable)."""
         self.engine.export_report(scope, fmt, str(dest_path))
 
     def export_with_dialog(self, fmt_key: str) -> None:
-        """Open the native OS save dialog and export the selected scope."""
         fmt: ReportFormat = "csv"
         if fmt_key == "json":
             fmt = "json"
@@ -173,7 +144,14 @@ class ReportsScreen(BaseScreen):
         )
         self.status_log.setPlainText(f"{existing}\n{line}".strip())
 
-    # ----------------------------- preview --------------------------------- #
+    @staticmethod
+    def _as_float(value: object) -> float:
+        if isinstance(value, bool):
+            return 0.0
+        if isinstance(value, (int, float)):
+            return float(value)
+        return 0.0
+
     def _refresh_preview(self, index: int | None = None) -> None:
         del index
         bundle = self.last_bundle
@@ -192,7 +170,7 @@ class ReportsScreen(BaseScreen):
             )
         )
         lines = [
-            "GRIDMIND v4.0.0 Desktop Engineering Report Preview",
+            "GRIDMIND v5.0.0 ETAP CAD Desktop Engineering Report Preview",
             f"Scope: {scope} ({_SCOPE_LABELS[scope]})",
             f"Feeder: {bundle.feeder_id} | Scenario: {bundle.scenario_id} | "
             f"Sim step: {bundle.simulation.current_step}/{bundle.simulation.total_steps}",
@@ -229,28 +207,10 @@ class ReportsScreen(BaseScreen):
                         f"Assets at risk: {fleet.assets_at_risk_count}",
                     ]
                 )
-                for risk in list(fleet.assets)[:5]:
-                    lines.append(
-                        f"  {risk.asset_id}: health {risk.health_index:.1f}, "
-                        f"hot-spot {risk.hot_spot_c:.1f} °C, loading "
-                        f"{risk.load_factor_k * 100.0:.1f}%, mode {risk.fault_mode.value}"
-                    )
-            else:
-                lines.append("No transformer fleet snapshot recorded yet.")
         elif scope == "m2_fault_flisr":
-            incidents = bundle.flisr_incidents
-            lines.append(f"FLISR incidents: {len(incidents)}")
-            for incident in list(incidents)[-5:]:
-                plan = incident.plan
-                lines.append(
-                    f"  {incident.incident_id[:8]}: {incident.status.value} · "
-                    f"{plan.fault_type.value} @ {plan.suspected_section or '—'} · "
-                    f"restored {plan.restored_kw:.1f} kW · "
-                    f"requires_operator_approval={plan.requires_operator_approval}"
-                )
+            lines.append(f"FLISR incidents: {len(bundle.flisr_incidents)}")
         elif scope == "m3_microgrid":
             status = bundle.microgrid_status
-            schedule = bundle.microgrid_schedule
             lines.extend(
                 [
                     f"Operating condition: {status.operating_condition}",
@@ -258,13 +218,9 @@ class ReportsScreen(BaseScreen):
                     f"{status.offline_autonomy_active}",
                     f"PV / Wind / BESS: {status.pv_dispatched_kw:.1f} / "
                     f"{status.wind_dispatched_kw:.1f} / {status.bess_power_kw:+.1f} kW",
-                    f"BESS SoC: {status.bess_soc_pct:.1f}% | effective floor "
-                    f"{status.bess_soc_min_effective_pct:.1f}% | "
-                    f"EFC {status.bess_efc_cumulative:.4f}",
-                    f"ToU savings: ${status.cumulative_savings_usd:.2f} | curtailment "
-                    f"{status.total_curtailment_kwh:.2f} kWh | MILP {status.milp_solve_ms:.2f} ms",
-                    f"Schedule horizon: {schedule.horizon_steps} steps · "
-                    f"solver={schedule.solver_status}",
+                    f"BESS SoC: {status.bess_soc_pct:.1f}% | EFC "
+                    f"{status.bess_efc_cumulative:.4f} | savings "
+                    f"${status.cumulative_savings_usd:.2f}",
                 ]
             )
         elif scope == "m4_state_estimation":
@@ -277,19 +233,10 @@ class ReportsScreen(BaseScreen):
             lines.extend(
                 [
                     f"Direct observability: "
-                    f"{grid.observability_summary.direct_observability_pct:.1f}% "
-                    f"({grid.observability_summary.direct_sensor_buses} direct / "
-                    f"{grid.observability_summary.pseudo_estimated_buses} pseudo)",
-                    f"WLS converged={grid.wls_metrics.converged} · "
-                    f"RMSE={rmse:.5f} p.u. · "
-                    f"max_lnr={grid.wls_metrics.max_lnr:.2f} · "
-                    f"chi_square_passed={grid.wls_metrics.chi_square_passed}",
-                    f"Anomaly: {grid.anomaly_classification.mode} "
-                    f"({grid.anomaly_classification.confidence * 100.0:.1f}%)",
-                    f"Voltage range: {grid.voltage_summary.v_min_pu:.3f}-"
-                    f"{grid.voltage_summary.v_max_pu:.3f} p.u. · violations "
-                    f"{grid.voltage_summary.total_voltage_violations}",
-                    f"Reverse power-flow branches: {len(grid.reverse_power_flow_branches)}",
+                    f"{grid.observability_summary.direct_observability_pct:.1f}%",
+                    f"WLS converged={grid.wls_metrics.converged} · RMSE={rmse:.5f} p.u. · "
+                    f"max_lnr={grid.wls_metrics.max_lnr:.2f}",
+                    f"Anomaly: {grid.anomaly_classification.mode}",
                 ]
             )
         else:
@@ -300,37 +247,22 @@ class ReportsScreen(BaseScreen):
                 [
                     f"AT&C loss: {waterfall.atc_loss_pct:.2f}% | suspected NTL: "
                     f"{waterfall.suspected_ntl_pct:.2f}%",
-                    f"Supplied {waterfall.energy_supplied_kwh:.2f} kWh · metered "
-                    f"{waterfall.energy_metered_kwh:.2f} kWh · residual "
-                    f"{waterfall.residual_unaccounted_kwh:.2f} kWh",
-                    f"Attributed suspected NTL: {waterfall.attributed_suspected_ntl_kwh:.2f} kWh · "
+                    f"Residual unaccounted: {waterfall.residual_unaccounted_kwh:.2f} kWh · "
                     f"revenue-at-risk ${waterfall.estimated_revenue_at_risk_usd:.2f}",
-                    f"DT zones: {len(accounting.dt_zones)} · NTL cases: "
-                    f"{summary.total_cases} (open {summary.open_cases}, "
+                    f"NTL cases: {summary.total_cases} (open {summary.open_cases}, "
                     f"dispatched {summary.dispatched_cases}, closed {summary.closed_cases})",
-                    f"AUTO-DISCONNECT: DISABLED (AUDIT ONLY) · "
+                    f"Audit-Only: Auto-Disconnect Disabled · "
                     f"auto_disconnect={accounting.auto_disconnect}",
                 ]
             )
         lines.extend(
             [
                 "",
-                "Available formats: CSV (metric rows), JSON (full payload), "
-                "PDF 1.4 (pure-Python writer), PNG (1200x700 Pillow chart).",
-                "Use the Export buttons above to invoke the native OS save dialog.",
+                "Formats: CSV, JSON, PDF 1.4 (pure-Python), PNG 1200x700.",
             ]
         )
         self.preview_text.setPlainText("\n".join(lines))
 
-    @staticmethod
-    def _as_float(value: object) -> float:
-        if isinstance(value, bool):
-            return 0.0
-        if isinstance(value, (int, float)):
-            return float(value)
-        return 0.0
-
     def update_bundle(self, bundle: DesktopStateBundle) -> None:
-        """Refresh the live inline report preview summary."""
         self.last_bundle = bundle
         self._refresh_preview()
