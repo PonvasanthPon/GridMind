@@ -1,4 +1,4 @@
-"""Classic ETAP Light CAD theme for GRIDMIND Desktop v5.1.0.
+"""Classic ETAP Light CAD theme for GRIDMIND Desktop v6.0.0.
 
 Authentic light silver-gray industrial CAD styling: crisp 1 px borders, white
 drafting canvas, light blue-gray MDI headers, spreadsheet tables and white

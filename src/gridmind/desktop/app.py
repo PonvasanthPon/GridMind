@@ -26,7 +26,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gridmind-desktop",
         description=(
-            "GRIDMIND Desktop v4.0.0 — native Qt 6 (PySide6 + PyQtGraph) "
+            "GRIDMIND Desktop v6.0.0 — native Qt 6 (PySide6 + PyQtGraph) "
             "software-only distribution-grid digital twin workstation."
         ),
     )

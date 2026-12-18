@@ -1,4 +1,4 @@
-"""GRIDMIND Desktop v5.1.0 — Classic ETAP Light CAD 4-zone workstation."""
+"""GRIDMIND Desktop v6.0.0 — Classic ETAP Light CAD workstation + engineering suite."""
 
 from __future__ import annotations
 
@@ -9,11 +9,19 @@ from pathlib import Path
 from typing import ClassVar
 
 import PySide6
-from PySide6.QtCore import QProcess, QProcessEnvironment, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QIcon
+from PySide6.QtCore import (
+    QProcess,
+    QProcessEnvironment,
+    QSettings,
+    QSize,
+    Qt,
+    QTimer,
+)
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QGuiApplication, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -30,6 +38,14 @@ from PySide6.QtWidgets import (
 )
 
 from gridmind.desktop.icons import make_cad_icon
+from gridmind.desktop.project_store import (
+    DisplayOptions,
+    GridMindProjectFile,
+    ProjectPreferences,
+    ProjectStore,
+    ProjectStoreError,
+    default_project,
+)
 from gridmind.desktop.screens import (
     EnergyLossScreen,
     FaultScreen,
@@ -41,6 +57,7 @@ from gridmind.desktop.screens import (
     TransformerScreen,
 )
 from gridmind.desktop.screens.base import BaseScreen
+from gridmind.desktop.search_dialog import AssetSearchDialog
 from gridmind.desktop.sld_view import SingleLineDiagramView
 from gridmind.desktop.study_results import StudyResultsPanel
 from gridmind.desktop.symbol_palette import (
@@ -54,7 +71,16 @@ from gridmind.desktop.theme import (
     configure_pyqtgraph,
     mono_font,
 )
+from gridmind.desktop.tools_dialogs import (
+    AIModelManagerDialog,
+    DiagnosticsDialog,
+    ElectricalCalcDialog,
+    KeyboardShortcutsGlossaryDialog,
+    PreferencesDialog,
+    ProjectPropertiesDialog,
+)
 from gridmind.desktop.worker import DesktopStateBundle, SimulationEngineBridge
+from gridmind.schemas import ScenarioInjectionRequest
 
 
 class GridMindMainWindow(QMainWindow):
@@ -98,6 +124,7 @@ class GridMindMainWindow(QMainWindow):
         project_root: Path | None = None,
         sync_mode: bool = True,
         db_path: str | Path | None = None,
+        settings: QSettings | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -106,6 +133,24 @@ class GridMindMainWindow(QMainWindow):
             if project_root is not None
             else Path(__file__).resolve().parents[3]
         ).resolve()
+        self.project_store = ProjectStore(settings=settings)
+        self.preferences: ProjectPreferences = self.project_store.load_preferences()
+        self._current_project: GridMindProjectFile = default_project(self.preferences)
+        self._current_project_path: Path | None = None
+        self._dirty = False
+        self._initializing = True
+        self._loading_project = False
+        self._snapshot_signature: tuple[object, ...] = ()
+        self.unsaved_changes_handler: Callable[[], str] | None = None
+        self.search_dialog: AssetSearchDialog | None = None
+        self.preferences_dialog: PreferencesDialog | None = None
+        self.project_properties_dialog: ProjectPropertiesDialog | None = None
+        self.ai_model_manager_dialog: AIModelManagerDialog | None = None
+        self.calc_dialog: ElectricalCalcDialog | None = None
+        self.diagnostics_dialog: DiagnosticsDialog | None = None
+        self.shortcuts_dialog: KeyboardShortcutsGlossaryDialog | None = None
+        self._recent_actions: list[QAction] = []
+        self._recent_display_paths: list[str] = []
         self._owns_engine = engine is None
         self.engine = (
             engine
@@ -132,8 +177,9 @@ class GridMindMainWindow(QMainWindow):
         configure_pyqtgraph()
         self.setStyleSheet(build_stylesheet())
         self.setWindowTitle(
-            "GRIDMIND Power System Workstation v5.1.0 — "
-            "[IEEE 13-Bus Distribution Feeder - Study: Load Flow & Thermal]"
+            "GRIDMIND Power System Workstation v6.0.0 — "
+            "[Project: GRIDMIND Project | IEEE 13-Bus Distribution Feeder "
+            "- Study: Load Flow]"
         )
         self.setMinimumSize(1280, 760)
         self.resize(1680, 980)
@@ -145,6 +191,8 @@ class GridMindMainWindow(QMainWindow):
         self._build_status_bar()
         self._build_playback_timer()
         self._connect_engine()
+        self._connect_workspace_signals()
+        self.study_results.apply_preferences(self.preferences)
         self.reset_layout()
 
         # Pre-stepped live startup on the white CAD One-Line Diagram.
@@ -152,6 +200,10 @@ class GridMindMainWindow(QMainWindow):
         self.engine.step_simulation(1)
         self.engine.pause_playback()
         self.switch_study_mode("load_flow")
+        self._initializing = False
+        self._dirty = False
+        self._snapshot_signature = self._current_snapshot_signature()
+        self._apply_window_title()
 
     # ----------------------------- icons ----------------------------------- #
     @staticmethod
@@ -162,6 +214,39 @@ class GridMindMainWindow(QMainWindow):
     def _build_menus(self) -> None:
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu("&File")
+
+        self.action_new_project = QAction("New Project", self)
+        self.action_new_project.setShortcut(QKeySequence("Ctrl+N"))
+        self.action_new_project.triggered.connect(
+            lambda _checked=False: self.new_project()
+        )
+        file_menu.addAction(self.action_new_project)
+
+        self.action_open_project = QAction("Open Project…", self)
+        self.action_open_project.setShortcut(QKeySequence("Ctrl+O"))
+        self.action_open_project.triggered.connect(
+            lambda _checked=False: self.open_project_dialog()
+        )
+        file_menu.addAction(self.action_open_project)
+
+        self.recent_menu = file_menu.addMenu("Open Recent")
+        self._rebuild_recent_menu()
+
+        self.action_save_project = QAction("Save Project", self)
+        self.action_save_project.setShortcut(QKeySequence("Ctrl+S"))
+        self.action_save_project.triggered.connect(
+            lambda _checked=False: self.save_project()
+        )
+        file_menu.addAction(self.action_save_project)
+
+        self.action_save_project_as = QAction("Save Project As…", self)
+        self.action_save_project_as.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        self.action_save_project_as.triggered.connect(
+            lambda _checked=False: self.save_project_as_dialog()
+        )
+        file_menu.addAction(self.action_save_project_as)
+        file_menu.addSeparator()
+
         self.action_ieee13 = QAction("IEEE 13 Feeder", self)
         self.action_ieee13.triggered.connect(
             lambda _checked=False: self.switch_feeder("ieee13")
@@ -173,17 +258,37 @@ class GridMindMainWindow(QMainWindow):
         )
         file_menu.addAction(self.action_ieee123)
         file_menu.addSeparator()
+
+        self.action_project_properties = QAction("Project Properties…", self)
+        self.action_project_properties.triggered.connect(
+            lambda _checked=False: self.show_project_properties_dialog()
+        )
+        file_menu.addAction(self.action_project_properties)
         self.action_export_report = QAction("Export Report…", self)
         self.action_export_report.triggered.connect(
             lambda _checked=False: self.switch_study_mode("reports")
         )
         file_menu.addAction(self.action_export_report)
         file_menu.addSeparator()
-        self.action_quit = QAction("Quit", self)
+        self.action_quit = QAction("Exit", self)
+        self.action_quit.setShortcut(QKeySequence("Ctrl+Q"))
         self.action_quit.triggered.connect(lambda _checked=False: self.close())
         file_menu.addAction(self.action_quit)
 
         edit_menu = menu_bar.addMenu("&Edit")
+        self.action_find_equipment = QAction("Find Equipment…", self)
+        self.action_find_equipment.setShortcut(QKeySequence("Ctrl+F"))
+        self.action_find_equipment.triggered.connect(
+            lambda _checked=False: self.show_find_dialog()
+        )
+        edit_menu.addAction(self.action_find_equipment)
+        self.action_preferences = QAction("Preferences…", self)
+        self.action_preferences.setShortcut(QKeySequence("Ctrl+,"))
+        self.action_preferences.triggered.connect(
+            lambda _checked=False: self.show_preferences_dialog()
+        )
+        edit_menu.addAction(self.action_preferences)
+        edit_menu.addSeparator()
         self.action_reset_layout = QAction("Reset Layout", self)
         self.action_reset_layout.triggered.connect(
             lambda _checked=False: self.reset_layout()
@@ -210,7 +315,8 @@ class GridMindMainWindow(QMainWindow):
             self.study_menu_actions[key] = action
 
         sim_menu = menu_bar.addMenu("&Simulation")
-        self.action_run = QAction("Run", self)
+        self.action_run = QAction("Run / Resume", self)
+        self.action_run.setShortcut(QKeySequence("F5"))
         self.action_run.triggered.connect(
             lambda _checked=False: self.start_playback()
         )
@@ -268,8 +374,47 @@ class GridMindMainWindow(QMainWindow):
         self.action_telemetry_labels.setChecked(True)
         self.action_telemetry_labels.toggled.connect(self._set_labels)
         view_menu.addAction(self.action_telemetry_labels)
+        view_menu.addSeparator()
+        self.action_zoom_in = QAction("Zoom In", self)
+        self.action_zoom_in.setShortcuts(
+            [QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")]
+        )
+        self.action_zoom_in.triggered.connect(
+            lambda _checked=False: self.sld_view.zoom_in()
+        )
+        view_menu.addAction(self.action_zoom_in)
+        self.action_zoom_out = QAction("Zoom Out", self)
+        self.action_zoom_out.setShortcut(QKeySequence("Ctrl+-"))
+        self.action_zoom_out.triggered.connect(
+            lambda _checked=False: self.sld_view.zoom_out()
+        )
+        view_menu.addAction(self.action_zoom_out)
+        self.action_zoom_fit = QAction("Fit to Screen", self)
+        self.action_zoom_fit.setShortcut(QKeySequence("Ctrl+0"))
+        self.action_zoom_fit.triggered.connect(
+            lambda _checked=False: self.sld_view.fit_to_view()
+        )
+        view_menu.addAction(self.action_zoom_fit)
 
         tools_menu = menu_bar.addMenu("&Tools")
+        self.action_ai_model_manager = QAction("AI Model Manager…", self)
+        self.action_ai_model_manager.triggered.connect(
+            lambda _checked=False: self.show_ai_model_manager()
+        )
+        tools_menu.addAction(self.action_ai_model_manager)
+        self.action_engineering_calc = QAction(
+            "Electrical Calculation & Unit Toolkit…", self
+        )
+        self.action_engineering_calc.triggered.connect(
+            lambda _checked=False: self.show_engineering_calc()
+        )
+        tools_menu.addAction(self.action_engineering_calc)
+        self.action_diagnostics = QAction("Validation & System Diagnostics…", self)
+        self.action_diagnostics.triggered.connect(
+            lambda _checked=False: self.show_diagnostics()
+        )
+        tools_menu.addAction(self.action_diagnostics)
+        tools_menu.addSeparator()
         self.gateway_action = QAction(
             "Start/Stop Optional Local Ecrio API Gateway", self
         )
@@ -278,11 +423,45 @@ class GridMindMainWindow(QMainWindow):
         tools_menu.addAction(self.gateway_action)
 
         help_menu = menu_bar.addMenu("&Help")
+        self.action_shortcuts_glossary = QAction(
+            "Keyboard Shortcuts & Engineering Glossary…", self
+        )
+        self.action_shortcuts_glossary.triggered.connect(
+            lambda _checked=False: self.show_shortcuts_glossary()
+        )
+        help_menu.addAction(self.action_shortcuts_glossary)
+        help_menu.addSeparator()
         self.action_about = QAction("About GRIDMIND", self)
         self.action_about.triggered.connect(
             lambda _checked=False: self.show_about_dialog()
         )
         help_menu.addAction(self.action_about)
+
+    def _rebuild_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        self._recent_actions = []
+        self._recent_display_paths = self.project_store.recent_projects()
+        if not self._recent_display_paths:
+            empty = self.recent_menu.addAction("No recent projects")
+            empty.setEnabled(False)
+        else:
+            for path_text in self._recent_display_paths:
+                path = Path(path_text)
+                action = QAction(f"{path.name} — {path.parent}", self)
+                action.setToolTip(path_text)
+                action.setStatusTip(f"Open {path_text}")
+                action.triggered.connect(
+                    lambda _checked=False, candidate=path_text: self.open_project_path(
+                        candidate
+                    )
+                )
+                self.recent_menu.addAction(action)
+                self._recent_actions.append(action)
+        self.recent_menu.addSeparator()
+        self.recent_clear_action = self.recent_menu.addAction("Clear Recent")
+        self.recent_clear_action.triggered.connect(
+            lambda _checked=False: self.clear_recent_projects()
+        )
 
     # ------------------------------ ribbon --------------------------------- #
     def _ribbon_button(
@@ -557,6 +736,473 @@ class GridMindMainWindow(QMainWindow):
         self.engine.action_completed.connect(self._on_action_completed)
         self.engine.error_occurred.connect(self._on_error)
 
+    def _connect_workspace_signals(self) -> None:
+        self.study_results.locate_asset_requested.connect(self.locate_asset)
+        self.study_results.alarms_changed.connect(self._on_alarms_changed)
+        self.study_results.status_message.connect(
+            lambda message: self.statusBar().showMessage(message, 6000)
+        )
+        self.sld_view.asset_inspect_requested.connect(self._on_inspect_requested)
+        self.sld_view.asset_zoom_requested.connect(self.locate_asset)
+        self.sld_view.inject_overload_requested.connect(self._inject_asset_overload)
+        self.sld_view.inject_fault_requested.connect(self._inject_bus_fault)
+        self.sld_view.find_equipment_requested.connect(self.show_find_dialog)
+        self.sld_view.view_option_changed.connect(self._on_view_option_changed)
+
+    # ----------------------- project / dirty lifecycle ---------------------- #
+    def _current_snapshot_signature(self) -> tuple[object, ...]:
+        bundle = self.last_bundle
+        if bundle is None:
+            return ()
+        return (
+            bundle.feeder_id,
+            bundle.scenario_id,
+            bundle.simulation.current_step,
+            bundle.simulation.status,
+            bundle.simulation.speed_multiplier,
+            len(bundle.simulation.active_injections),
+            len(bundle.history),
+            bundle.replay_index,
+            len(bundle.alerts),
+        )
+
+    def mark_dirty(self) -> None:
+        """Mark the current project modified and star the window title."""
+        if self._initializing or self._loading_project:
+            return
+        if not self._dirty:
+            self._dirty = True
+            self._apply_window_title()
+
+    @property
+    def is_dirty(self) -> bool:
+        return bool(self._dirty)
+
+    @property
+    def current_project_path(self) -> Path | None:
+        return self._current_project_path
+
+    @property
+    def current_project(self) -> GridMindProjectFile:
+        return self._current_project
+
+    def _apply_window_title(self) -> None:
+        bundle = self.last_bundle
+        feeder_id = (
+            bundle.feeder_id
+            if bundle is not None
+            else self._current_project.feeder_id
+        )
+        feeder_title = self._feeder_title(feeder_id)
+        label = self.STUDY_LABELS.get(self.current_study_mode, "Load Flow")
+        star = "* " if self._dirty else ""
+        project_name = self._current_project.project_name
+        self.setWindowTitle(
+            f"{star}GRIDMIND Power System Workstation v6.0.0 — "
+            f"[Project: {project_name} | {feeder_title} - Study: {label}]"
+        )
+
+    def _sync_project_from_workspace(self) -> GridMindProjectFile:
+        bundle = self.last_bundle
+        if bundle is not None:
+            feeder_id = bundle.feeder_id
+            scenario_id = bundle.scenario_id
+            playback_speed = float(bundle.simulation.speed_multiplier)
+            current_step = int(bundle.simulation.current_step)
+        else:
+            feeder_id = self._current_feeder_id()
+            scenario_id = self._current_scenario_id()
+            playback_speed = float(self._playback_speed)
+            current_step = 0
+        options = DisplayOptions(
+            show_grid_dots=bool(self.sld_view.options.show_grid_dots),
+            voltage_contour=bool(self.sld_view.options.voltage_contour),
+            show_telemetry_labels=bool(self.sld_view.options.show_labels),
+        )
+        return self._current_project.model_copy(
+            update={
+                "feeder_id": feeder_id,
+                "scenario_id": scenario_id,
+                "playback_speed": playback_speed,
+                "current_step": current_step,
+                "study_mode": self.current_study_mode,
+                "display_options": options,
+                "preferences": self.preferences,
+                "acknowledged_alarm_ids": sorted(
+                    self.study_results.acknowledged_alarm_ids
+                ),
+                "resolved_alarm_ids": sorted(self.study_results.resolved_alarm_ids),
+            }
+        )
+
+    def _apply_project(
+        self, project: GridMindProjectFile, path: Path | None
+    ) -> None:
+        self._loading_project = True
+        try:
+            self._current_project = project.model_copy(deep=True)
+            self._current_project_path = path
+            self.preferences = project.preferences
+            self.project_store.save_preferences(project.preferences)
+            self.study_results.apply_preferences(project.preferences)
+            self.study_results.set_alarm_state(
+                project.acknowledged_alarm_ids, project.resolved_alarm_ids
+            )
+            self._set_grid_dots(project.display_options.show_grid_dots)
+            self._set_contour(project.display_options.voltage_contour)
+            self._set_labels(project.display_options.show_telemetry_labels)
+            self._updating_toolbar = True
+            try:
+                feeder_index = self.feeder_combo.findData(project.feeder_id)
+                if feeder_index >= 0:
+                    self.feeder_combo.setCurrentIndex(feeder_index)
+                scenario_index = self.scenario_combo.findData(project.scenario_id)
+                if scenario_index >= 0:
+                    self.scenario_combo.setCurrentIndex(scenario_index)
+                speed_index = self.speed_combo.findData(float(project.playback_speed))
+                if speed_index >= 0:
+                    self.speed_combo.setCurrentIndex(speed_index)
+            finally:
+                self._updating_toolbar = False
+            self._playback_speed = float(project.playback_speed)
+            self.engine.reset_simulation(project.feeder_id, project.scenario_id)
+            self.engine.set_speed(float(project.playback_speed))
+            if project.current_step > 0:
+                self.engine.step_simulation(project.current_step)
+            if not self.switch_study_mode(project.study_mode):
+                self.switch_study_mode("load_flow")
+            self.sld_view.fit_to_view()
+        finally:
+            self._loading_project = False
+        self._snapshot_signature = self._current_snapshot_signature()
+        self._dirty = False
+        self._apply_window_title()
+
+    def _confirm_unsaved_changes(self) -> bool:
+        """Return True when safe to proceed; hookable for headless tests."""
+        if not self._dirty:
+            return True
+        if self.unsaved_changes_handler is not None:
+            choice = self.unsaved_changes_handler().strip().lower()
+        elif QGuiApplication.platformName() in ("offscreen", "minimal"):
+            return True
+        else:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setWindowTitle("Unsaved Changes")
+            box.setText(
+                f"Project '{self._current_project.project_name}' has unsaved changes."
+            )
+            box.setInformativeText("Save before continuing?")
+            save_button = box.addButton(
+                "Save", QMessageBox.ButtonRole.AcceptRole
+            )
+            discard_button = box.addButton(
+                "Discard", QMessageBox.ButtonRole.DestructiveRole
+            )
+            cancel_button = box.addButton(
+                "Cancel", QMessageBox.ButtonRole.RejectRole
+            )
+            box.setDefaultButton(save_button)
+            box.setEscapeButton(cancel_button)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked is save_button:
+                choice = "save"
+            elif clicked is discard_button:
+                choice = "discard"
+            else:
+                choice = "cancel"
+        if choice == "save":
+            return self.save_project()
+        return choice != "cancel"
+
+    def new_project(self) -> bool:
+        """Reset to default IEEE 13 Scenario A state and clear project path."""
+        if not self._confirm_unsaved_changes():
+            return False
+        project = default_project(self.preferences)
+        self._apply_project(project, None)
+        self.statusBar().showMessage(
+            "New project created — IEEE 13 Scenario A default state", 5000
+        )
+        return True
+
+    def open_project_path(self, path: str | Path) -> bool:
+        """Validate and load a ``.gmd`` project file into the workspace."""
+        if not self._confirm_unsaved_changes():
+            return False
+        candidate = Path(path).expanduser()
+        try:
+            project = self.project_store.load_project(candidate)
+        except ProjectStoreError as exc:
+            self.last_error = str(exc)
+            self.statusBar().showMessage(f"OPEN PROJECT FAILED: {exc}", 8000)
+            return False
+        self._apply_project(project, candidate)
+        self.project_store.add_recent_project(candidate)
+        self._rebuild_recent_menu()
+        self.statusBar().showMessage(f"Opened project {candidate}", 5000)
+        return True
+
+    def open_project_dialog(self) -> None:
+        filename, _selected = QFileDialog.getOpenFileName(
+            self,
+            "Open GRIDMIND Project",
+            str(Path.home()),
+            "GRIDMIND Project (*.gmd);;All Files (*)",
+        )
+        if filename:
+            self.open_project_path(filename)
+
+    def save_project_path(self, path: str | Path) -> bool:
+        """Save the current workspace to a ``.gmd`` file and mark clean."""
+        dest = Path(path).expanduser()
+        if dest.suffix.lower() != ".gmd":
+            dest = dest.with_suffix(".gmd")
+        project = self._sync_project_from_workspace()
+        try:
+            saved = self.project_store.save_project(project, dest)
+        except ProjectStoreError as exc:
+            self.last_error = str(exc)
+            self.statusBar().showMessage(f"SAVE PROJECT FAILED: {exc}", 8000)
+            return False
+        self._current_project = saved
+        self._current_project_path = dest.resolve()
+        self._dirty = False
+        self.project_store.add_recent_project(dest)
+        self._rebuild_recent_menu()
+        self._apply_window_title()
+        self.statusBar().showMessage(f"Project saved → {dest}", 5000)
+        return True
+
+    def save_project(self) -> bool:
+        """Save to the current path or prompt Save As when unsaved."""
+        if self._current_project_path is None:
+            return self.save_project_as_dialog()
+        return self.save_project_path(self._current_project_path)
+
+    def save_project_as_dialog(self) -> bool:
+        suggested = self._current_project_path or (
+            Path.home() / f"{self._current_project.project_name}.gmd"
+        )
+        filename, _selected = QFileDialog.getSaveFileName(
+            self,
+            "Save GRIDMIND Project As",
+            str(suggested),
+            "GRIDMIND Project (*.gmd)",
+        )
+        if not filename:
+            return False
+        return self.save_project_path(filename)
+
+    def clear_recent_projects(self) -> None:
+        self.project_store.clear_recent_projects()
+        self._rebuild_recent_menu()
+
+    # ------------------------ dialogs / integrations ----------------------- #
+    def show_project_properties_dialog(self) -> ProjectPropertiesDialog:
+        bundle = self.last_bundle
+        onnx_loaded = bundle.plugin_count if bundle is not None else 8
+        dialog = ProjectPropertiesDialog(
+            self._current_project,
+            project_path=self._current_project_path,
+            solver_label="OpenDSS (three-phase unbalanced)",
+            onnx_summary=f"{onnx_loaded}/8 SHA-256 VERIFIED",
+            parent=self,
+        )
+        dialog.accepted.connect(
+            lambda: self._on_project_properties_accepted(dialog)
+        )
+        self.project_properties_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def _on_project_properties_accepted(
+        self, dialog: ProjectPropertiesDialog
+    ) -> None:
+        self._current_project = dialog.updated_project()
+        self._apply_window_title()
+        self.mark_dirty()
+        self.statusBar().showMessage("Project properties updated", 4000)
+
+    def show_preferences_dialog(self) -> PreferencesDialog:
+        dialog = PreferencesDialog(self.preferences, self)
+        dialog.preferences_changed.connect(self._apply_live_preferences)
+        dialog.accepted.connect(lambda: self._on_preferences_accepted(dialog))
+        self.preferences_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def _apply_live_preferences(self, value: object) -> None:
+        if not isinstance(value, ProjectPreferences):
+            return
+        self.preferences = value
+        self.study_results.apply_preferences(value)
+
+    def _on_preferences_accepted(self, dialog: PreferencesDialog) -> None:
+        prefs = dialog.preferences()
+        self._apply_live_preferences(prefs)
+        self.project_store.save_preferences(prefs)
+        self._current_project = self._current_project.model_copy(
+            update={"preferences": prefs}
+        )
+        speed_index = self.speed_combo.findData(prefs.speed_multiplier)
+        if speed_index >= 0:
+            self.speed_combo.setCurrentIndex(speed_index)
+        self.mark_dirty()
+        self.statusBar().showMessage(
+            f"Preferences applied — voltage={prefs.voltage_unit}, "
+            f"temp={prefs.temp_unit}, precision={prefs.decimal_precision}",
+            5000,
+        )
+
+    def create_search_dialog(self) -> AssetSearchDialog:
+        bundle = self.last_bundle
+        return AssetSearchDialog(
+            self,
+            topology=bundle.topology if bundle is not None else None,
+            alerts=bundle.alerts if bundle is not None else (),
+            on_select=self.locate_asset,
+        )
+
+    def show_find_dialog(self) -> AssetSearchDialog:
+        if self.search_dialog is not None:
+            self.search_dialog.close()
+        dialog = self.create_search_dialog()
+        self.search_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        dialog.query_edit.setFocus()
+        return dialog
+
+    def show_ai_model_manager(self) -> AIModelManagerDialog:
+        dialog = AIModelManagerDialog(self.project_root, self)
+        self.ai_model_manager_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def show_engineering_calc(self) -> ElectricalCalcDialog:
+        dialog = ElectricalCalcDialog(self)
+        self.calc_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def show_diagnostics(self) -> DiagnosticsDialog:
+        dialog = DiagnosticsDialog(
+            self.project_root, self.last_bundle, self.engine, self
+        )
+        self.diagnostics_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def show_shortcuts_glossary(self) -> KeyboardShortcutsGlossaryDialog:
+        dialog = KeyboardShortcutsGlossaryDialog(self)
+        self.shortcuts_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def _on_alarms_changed(self) -> None:
+        self.mark_dirty()
+        self.statusBar().showMessage("Alarm acknowledgement state updated", 4000)
+
+    def _on_view_option_changed(self, name: str, enabled: bool) -> None:
+        if name == "show_grid_dots":
+            self._set_grid_dots(enabled)
+        elif name == "show_labels":
+            self._set_labels(enabled)
+
+    def _inspect_asset_by_id(self, asset_id: str) -> bool:
+        resolved = self._resolve_asset_id(asset_id)
+        if resolved is None:
+            return False
+        if not self.sld_view.select_asset(resolved):
+            return False
+        self._selected_asset_id = resolved
+        payload = self.sld_view.asset_payload(resolved)
+        if payload is not None:
+            self.study_results.set_asset_payload(payload)
+        self.study_results.show_inspector()
+        return True
+
+    def _on_inspect_requested(self, asset_id: str) -> None:
+        self._inspect_asset_by_id(asset_id)
+
+    def _resolve_asset_id(self, asset_id: str) -> str | None:
+        raw = asset_id.strip()
+        if not raw:
+            return None
+        if (
+            raw in self.sld_view.node_items
+            or raw in self.sld_view.edge_items
+            or raw in self.sld_view.switch_items
+        ):
+            return raw
+        lower = raw.lower()
+        for candidate in (raw, f"bus:{raw}", f"transformer:{raw}"):
+            if candidate in self.sld_view.node_items:
+                return candidate
+            if candidate in self.sld_view.edge_items:
+                return candidate
+        for node_id, item in self.sld_view.node_items.items():
+            if node_id.lower() == lower:
+                return node_id
+            payload = item.payload
+            label = str(payload.get("label", "")).lower()
+            details = payload.get("inspector_details")
+            bus_id = ""
+            if isinstance(details, dict):
+                bus_id = str(details.get("bus_id", "")).lower()
+            if label == lower or (bus_id and bus_id == lower):
+                return node_id
+        for edge_id, item in self.sld_view.edge_items.items():
+            if edge_id.lower() == lower:
+                return edge_id
+            label = str(item.payload.get("label", "")).split(".")[-1].lower()
+            if label == lower:
+                return edge_id
+        return None
+
+    def locate_asset(self, asset_id: str) -> bool:
+        """Select, center/zoom with #1565C0 halo and populate inspector."""
+        resolved = self._resolve_asset_id(asset_id)
+        if resolved is None:
+            return False
+        if not self.sld_view.focus_asset(resolved):
+            return False
+        self._selected_asset_id = resolved
+        payload = self.sld_view.asset_payload(resolved)
+        if payload is not None:
+            self.study_results.set_asset_payload(payload)
+        self.study_results.show_inspector()
+        self.project_explorer.select_asset(resolved)
+        return True
+
+    def _inject_asset_overload(self, asset_id: str) -> None:
+        self.engine.inject_scenario(
+            ScenarioInjectionRequest(
+                injection_type="TRANSFORMER_OVERLOAD",
+                target_asset=asset_id,
+                severity=1.25,
+                notes=f"SLD context menu: inject overload (+25%) on {asset_id}",
+            )
+        )
+
+    def _inject_bus_fault(self, bus_id: str) -> None:
+        clean = bus_id.strip()
+        if not clean:
+            return
+        self.engine.inject_scenario(
+            ScenarioInjectionRequest(
+                injection_type="FEEDER_FAULT",
+                target_asset=clean,
+                fault_type="SLG",
+                severity=1.0,
+                notes=f"SLD context menu: inject SLG fault at bus {clean}",
+            )
+        )
+
     # ----------------------------- actions --------------------------------- #
     def switch_feeder(self, feeder_id: str) -> None:
         index = self.feeder_combo.findData(feeder_id)
@@ -641,6 +1287,7 @@ class GridMindMainWindow(QMainWindow):
                     break
         if key not in self.study_panes:
             return False
+        changed = key != self.current_study_mode
         self.current_study_mode = key
         self.study_stack.setCurrentWidget(self.study_panes[key])
         self.mdi_mode_label.setText(self.STUDY_LABELS[key])
@@ -653,6 +1300,9 @@ class GridMindMainWindow(QMainWindow):
             action.setChecked(candidate == key)
             action.blockSignals(False)
         self._update_sheet_title()
+        if changed:
+            self.mark_dirty()
+        self._apply_window_title()
         return True
 
     def _update_sheet_title(self) -> None:
@@ -674,15 +1324,21 @@ class GridMindMainWindow(QMainWindow):
         )
 
     def _set_grid_dots(self, checked: bool) -> None:
+        changed = False
         if hasattr(self, "sld_view"):
+            changed = bool(self.sld_view.options.show_grid_dots) != checked
             self.sld_view.set_overlay_option("show_grid_dots", checked)
         if self.grid_dots_button.isChecked() != checked:
             self.grid_dots_button.blockSignals(True)
             self.grid_dots_button.setChecked(checked)
             self.grid_dots_button.blockSignals(False)
+        if changed:
+            self.mark_dirty()
 
     def _set_contour(self, checked: bool) -> None:
+        changed = False
         if hasattr(self, "sld_view"):
+            changed = bool(self.sld_view.options.voltage_contour) != checked
             self.sld_view.set_overlay_option("voltage_contour", checked)
         if self.contour_button.isChecked() != checked:
             self.contour_button.blockSignals(True)
@@ -692,9 +1348,13 @@ class GridMindMainWindow(QMainWindow):
             self.action_voltage_contour.blockSignals(True)
             self.action_voltage_contour.setChecked(checked)
             self.action_voltage_contour.blockSignals(False)
+        if changed:
+            self.mark_dirty()
 
     def _set_labels(self, checked: bool) -> None:
+        changed = False
         if hasattr(self, "sld_view"):
+            changed = bool(self.sld_view.options.show_labels) != checked
             self.sld_view.set_overlay_option("show_labels", checked)
         if self.labels_button.isChecked() != checked:
             self.labels_button.blockSignals(True)
@@ -704,6 +1364,8 @@ class GridMindMainWindow(QMainWindow):
             self.action_telemetry_labels.blockSignals(True)
             self.action_telemetry_labels.setChecked(checked)
             self.action_telemetry_labels.blockSignals(False)
+        if changed:
+            self.mark_dirty()
 
     def reset_layout(self) -> None:
         self.left_dock.setVisible(True)
@@ -825,11 +1487,16 @@ class GridMindMainWindow(QMainWindow):
 
         if simulation.status == "COMPLETED":
             self.playback_timer.stop()
-        self.setWindowTitle(
-            f"GRIDMIND Power System Workstation v5.1.0 — "
-            f"[{self._feeder_title(bundle.feeder_id)} - Study: "
-            f"{self.STUDY_LABELS.get(self.current_study_mode, 'Load Flow')}]"
-        )
+        snapshot_signature = self._current_snapshot_signature()
+        if (
+            not self._initializing
+            and not self._loading_project
+            and self._snapshot_signature
+            and snapshot_signature != self._snapshot_signature
+        ):
+            self.mark_dirty()
+        self._snapshot_signature = snapshot_signature
+        self._apply_window_title()
 
     @staticmethod
     def _feeder_title(feeder_id: str) -> str:
@@ -914,7 +1581,7 @@ class GridMindMainWindow(QMainWindow):
             self.study_results.show_inspector()
 
     def inspect_asset(self, asset_id: str) -> bool:
-        return self.sld_view.select_asset(asset_id)
+        return self._inspect_asset_by_id(asset_id)
 
     # ----------------------------- tools / help ---------------------------- #
     def _toggle_gateway(self, checked: bool) -> None:
@@ -959,7 +1626,7 @@ class GridMindMainWindow(QMainWindow):
 
     def about_text(self) -> str:
         return (
-            f"GRIDMIND Power System Workstation v5.1.0 — Classic ETAP Light CAD "
+            f"GRIDMIND Power System Workstation v6.0.0 — Classic ETAP Light CAD "
             f"Engineering Workstation (Qt {PySide6.__version__}, PySide6 + PyQtGraph)\n\n"
             "REAL-TIME SIMULATED TELEMETRY — SOFTWARE-ONLY DIGITAL TWIN\n"
             "Decision support only. Zero physical hardware control; no browser, "
@@ -972,7 +1639,10 @@ class GridMindMainWindow(QMainWindow):
             "no proprietary Ecrio SDK binaries are executed.\n"
             "• Module 1: IEEE C57.91-2011 thermal monitoring; no multi-year RUL claims.\n"
             "• Physics & AI: OpenDSS three-phase unbalanced power flow, 8 SHA-256 "
-            "verified ONNX Runtime plugins, HiGHS MILP and WLS state estimation."
+            "verified ONNX Runtime plugins, HiGHS MILP and WLS state estimation.\n"
+            "• v6.0.0 Engineering Suite: .gmd projects, Ctrl+F search, SLD path "
+            "highlight/context injectors, AI Model Manager, calculation toolkit, "
+            "diagnostics, preferences and alarm lifecycle."
         )
 
     def show_about_dialog(self) -> None:
@@ -984,6 +1654,9 @@ class GridMindMainWindow(QMainWindow):
 
     # ----------------------------- lifecycle ------------------------------- #
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+        if not self._confirm_unsaved_changes():
+            event.ignore()
+            return
         self.playback_timer.stop()
         if self.gateway_process is not None:
             self.gateway_process.terminate()

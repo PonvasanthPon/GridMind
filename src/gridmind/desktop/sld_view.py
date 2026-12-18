@@ -12,10 +12,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
+    QContextMenuEvent,
     QFontMetricsF,
     QImage,
     QMouseEvent,
@@ -28,11 +29,14 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QGraphicsItem,
+    QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsView,
     QLabel,
+    QMenu,
     QStyleOptionGraphicsItem,
     QWidget,
 )
@@ -570,6 +574,12 @@ class BreakerSwitchItem(ElectricalAssetItem):
             z_value=18.0,
         )
         self.setPos(midpoint)
+        self.path_highlighted = False
+
+    def set_path_highlighted(self, highlighted: bool) -> None:
+        if self.path_highlighted != highlighted:
+            self.path_highlighted = highlighted
+            self.update()
 
     def paint(
         self,
@@ -598,6 +608,10 @@ class BreakerSwitchItem(ElectricalAssetItem):
             painter.setPen(QPen(QColor(OPEN_BREAKER_GREEN), 2.0))
             painter.setBrush(QBrush(QColor("#FFFFFF")))
         painter.drawRect(rect)
+        if self.path_highlighted:
+            painter.setPen(QPen(QColor(ACCENT), 2.4))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(rect.adjusted(-4.5, -4.5, 4.5, 4.5))
         if self._is_selected():
             painter.setPen(QPen(QColor(ACCENT), 1.5))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -820,6 +834,12 @@ class FeederEdgeItem(ElectricalAssetItem):
             self._path.lineTo(point)
         rect = self._path.boundingRect().adjusted(-4.0, -4.0, 4.0, 4.0)
         super().__init__(payload, rect, options, z_value=4.0)
+        self.path_highlighted = False
+
+    def set_path_highlighted(self, highlighted: bool) -> None:
+        if self.path_highlighted != highlighted:
+            self.path_highlighted = highlighted
+            self.update()
 
     def shape(self) -> QPainterPath:
         stroker = QPainterPathStroker()
@@ -859,6 +879,8 @@ class FeederEdgeItem(ElectricalAssetItem):
         return QPointF(self.end), 0.0
 
     def _edge_color(self) -> QColor:
+        if self.path_highlighted:
+            return QColor(ACCENT)
         faulted = bool(self.payload.get("is_faulted_segment", False))
         closed = bool(self.payload.get("is_closed", True))
         edge_type = str(self.payload.get("edge_type", "FEEDER_LINE"))
@@ -913,17 +935,22 @@ class FeederEdgeItem(ElectricalAssetItem):
             pen_style = Qt.PenStyle.DashLine
         if edge_type == "TIE_SWITCH" and self.options.fault_flisr_path:
             pen_style = Qt.PenStyle.DashLine
-        if faulted and self.options.fault_flisr_path:
-            glow = QPen(qcolor(FAULT_CRITICAL, 70), 8.0)
+        if (faulted and self.options.fault_flisr_path) or self.path_highlighted:
+            glow_color = (
+                qcolor(ACCENT, 70)
+                if self.path_highlighted
+                else qcolor(FAULT_CRITICAL, 70)
+            )
+            glow = QPen(glow_color, 8.0)
             glow.setCapStyle(Qt.PenCapStyle.RoundCap)
             glow.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             painter.setPen(glow)
             painter.drawPath(self._path)
-        pen = QPen(color, 2.0)
+        pen = QPen(color, 3.2 if self.path_highlighted else 2.0)
         pen.setStyle(pen_style)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        if self._is_selected():
+        if self._is_selected() and not self.path_highlighted:
             pen = QPen(QColor(ACCENT), 3.0)
         painter.setPen(pen)
         painter.drawPath(self._path)
@@ -1037,6 +1064,12 @@ class SingleLineDiagramView(QGraphicsView):
     """Interactive white CAD single-line diagram over QGraphicsScene."""
 
     asset_selected: Signal = Signal(object)
+    asset_inspect_requested: Signal = Signal(str)
+    asset_zoom_requested: Signal = Signal(str)
+    inject_overload_requested: Signal = Signal(str)
+    inject_fault_requested: Signal = Signal(str)
+    find_equipment_requested: Signal = Signal()
+    view_option_changed: Signal = Signal(str, bool)
 
     def __init__(
         self,
@@ -1074,6 +1107,11 @@ class SingleLineDiagramView(QGraphicsView):
         self.caution_callouts: list[str] = []
         self.label_items: list[DiagramLabelItem] = []
         self.contour_item: VoltageContourItem | None = None
+        self.selection_halo: QGraphicsRectItem | None = None
+        self.highlighted_edge_ids: set[str] = set()
+        self._path_highlight_asset: str | None = None
+        self.last_focused_asset_id: str | None = None
+        self._last_context_menu: QMenu | None = None
         self.sheet_title_label = QLabel(self.viewport())
         self.sheet_title_label.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-family: 'DejaVu Sans'; "
@@ -1227,6 +1265,8 @@ class SingleLineDiagramView(QGraphicsView):
         self.caution_callouts.clear()
         self.label_items.clear()
         self.contour_item = None
+        self.selection_halo = None
+        self.highlighted_edge_ids = set()
         self._last_selected_id = None
         if sheet_title:
             self.set_sheet_title(sheet_title)
@@ -1359,6 +1399,8 @@ class SingleLineDiagramView(QGraphicsView):
 
         self._resolve_label_collisions()
         self._update_label_visibility()
+        if self._path_highlight_asset is not None:
+            self.highlight_connected_path(self._path_highlight_asset)
         bounds = self._scene.itemsBoundingRect().adjusted(-18.0, -18.0, 18.0, 18.0)
         self._scene.setSceneRect(bounds)
         if self._active_filter is not None:
@@ -1523,8 +1565,37 @@ class SingleLineDiagramView(QGraphicsView):
         return BusNodeItem(payload, self._options)
 
     # ------------------------------ selection ------------------------------ #
+    def _clear_selection_halo(self) -> None:
+        if self.selection_halo is not None:
+            if self.selection_halo.scene() is self._scene:
+                self._scene.removeItem(self.selection_halo)
+            self.selection_halo = None
+
+    def _show_selection_halo(self, asset_id: str, item: ElectricalAssetItem) -> None:
+        self._clear_selection_halo()
+        if isinstance(item, FeederEdgeItem):
+            rect = item._path.boundingRect().adjusted(-5.0, -5.0, 5.0, 5.0)
+        else:
+            center = item.pos()
+            width = 58.0 if isinstance(item, TransformerItem) else 42.0
+            height = 44.0 if isinstance(item, TransformerItem) else 42.0
+            rect = QRectF(
+                center.x() - width / 2.0,
+                center.y() - height / 2.0,
+                width,
+                height,
+            )
+        halo = QGraphicsRectItem(rect)
+        halo.setPen(QPen(QColor(ACCENT), 2.2))
+        halo.setBrush(Qt.BrushStyle.NoBrush)
+        halo.setZValue(58.0)
+        halo.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        halo.setData(0, {"kind": "selection_halo", "asset_id": asset_id})
+        self._scene.addItem(halo)
+        self.selection_halo = halo
+
     def select_asset(self, asset_id: str) -> bool:
-        """Select an asset by id, update highlight and emit asset_selected."""
+        """Select an asset by id, draw #1565C0 halo and emit asset_selected."""
         item: ElectricalAssetItem | None = self.node_items.get(asset_id)
         if item is None:
             item = self.edge_items.get(asset_id)
@@ -1535,9 +1606,270 @@ class SingleLineDiagramView(QGraphicsView):
         self._scene.clearSelection()
         item.setSelected(True)
         self._last_selected_id = asset_id
+        self._show_selection_halo(asset_id, item)
         self._scene.update()
         self.asset_selected.emit(dict(item.payload))
         return True
+
+    def focus_asset(self, asset_id: str, *, zoom: float = 1.45) -> bool:
+        """Select an asset, center on it, zoom and attach the #1565C0 halo."""
+        if not self.select_asset(asset_id):
+            return False
+        target: QPointF | None = None
+        node = self.node_items.get(asset_id)
+        if node is not None:
+            target = node.pos()
+        else:
+            edge = self.edge_items.get(asset_id)
+            if edge is not None:
+                target = edge.midpoint()
+            else:
+                switch = self.switch_items.get(asset_id)
+                if switch is not None:
+                    target = switch.pos()
+        if target is None:
+            return False
+        self.resetTransform()
+        self.scale(float(zoom), float(zoom))
+        self._zoom = float(zoom)
+        self.centerOn(target)
+        self.last_focused_asset_id = asset_id
+        self.viewport().update()
+        return True
+
+    # -------------------------- path highlighting -------------------------- #
+    def _compute_connected_path_edges(self, asset_id: str) -> set[str]:
+        if self._topology is None:
+            return set()
+        node_ids = {node.node_id for node in self._topology.nodes}
+        roots = {
+            node.node_id
+            for node in self._topology.nodes
+            if node.asset_type == "SUBSTATION"
+        }
+        adjacency: dict[str, list[tuple[str, str]]] = {
+            node_id: [] for node_id in node_ids
+        }
+        for edge in self._topology.edges:
+            adjacency.setdefault(edge.from_node, []).append(
+                (edge.edge_id, edge.to_node)
+            )
+            adjacency.setdefault(edge.to_node, []).append(
+                (edge.edge_id, edge.from_node)
+            )
+        incident: set[str] = set()
+        start_nodes: set[str] = set()
+        if asset_id in node_ids:
+            start_nodes.add(asset_id)
+            for edge in self._topology.edges:
+                if edge.from_node == asset_id or edge.to_node == asset_id:
+                    incident.add(edge.edge_id)
+        else:
+            edge_match = next(
+                (edge for edge in self._topology.edges if edge.edge_id == asset_id),
+                None,
+            )
+            if edge_match is not None:
+                incident.add(edge_match.edge_id)
+                start_nodes.add(edge_match.from_node)
+                start_nodes.add(edge_match.to_node)
+        path_edges: set[str] = set(incident)
+        for start in start_nodes:
+            if not roots or start in roots:
+                continue
+            queue: list[str] = [start]
+            parent: dict[str, tuple[str, str] | None] = {start: None}
+            found: str | None = None
+            while queue:
+                current = queue.pop(0)
+                if current in roots:
+                    found = current
+                    break
+                for edge_id, neighbor in adjacency.get(current, []):
+                    if neighbor not in parent:
+                        parent[neighbor] = (current, edge_id)
+                        queue.append(neighbor)
+            if found is None:
+                continue
+            cursor = found
+            while True:
+                parent_entry = parent.get(cursor)
+                if parent_entry is None:
+                    break
+                previous, edge_id = parent_entry
+                path_edges.add(edge_id)
+                cursor = previous
+        return path_edges
+
+    def highlight_connected_path(self, asset_id: str) -> set[str]:
+        """Highlight incident edges and upstream path toward substation."""
+        self._path_highlight_asset = asset_id
+        edge_ids = self._compute_connected_path_edges(asset_id)
+        self.highlighted_edge_ids = set(edge_ids)
+        for edge_id, edge_item in self.edge_items.items():
+            edge_item.set_path_highlighted(edge_id in edge_ids)
+        for switch_id, switch_item in self.switch_items.items():
+            switch_item.set_path_highlighted(switch_id in edge_ids)
+        self._scene.update()
+        return set(edge_ids)
+
+    def clear_path_highlight(self) -> None:
+        """Remove all connected-path highlights until next request."""
+        self._path_highlight_asset = None
+        self.highlighted_edge_ids = set()
+        for edge_item in self.edge_items.values():
+            edge_item.set_path_highlighted(False)
+        for switch_item in self.switch_items.values():
+            switch_item.set_path_highlighted(False)
+        self._scene.update()
+
+    # --------------------------- context menu ------------------------------ #
+    def asset_id_at_view_pos(self, pos: QPoint) -> str | None:
+        """Resolve the topmost electrical asset at a viewport position."""
+        point = self.mapToScene(pos)
+        for item in self._scene.items(point):
+            if isinstance(item, ElectricalAssetItem):
+                return item.asset_id
+        return None
+
+    def telemetry_summary_text(self, asset_id: str) -> str:
+        """Structured text summary suitable for clipboard export."""
+        payload = self.asset_payload(asset_id)
+        if payload is None:
+            return ""
+        lines = [
+            "GRIDMIND Asset ID & Simulated Telemetry",
+            f"asset_id: {payload.get('asset_id', asset_id)}",
+            f"kind: {payload.get('kind', 'node')}",
+            f"asset_type: {payload.get('asset_type', '')}",
+            f"label: {payload.get('label', '')}",
+            f"status: {payload.get('status', '')}",
+        ]
+        if str(payload.get("kind", "node")) == "node":
+            lines.append(f"voltage_pu: {_as_float(payload.get('voltage_pu'), 0.0):.5f}")
+            lines.append(f"loading_pct: {_as_float(payload.get('loading_pct'), 0.0):.3f}")
+        else:
+            lines.append(f"edge_type: {payload.get('edge_type', '')}")
+            lines.append(f"from_node: {payload.get('from_node', '')}")
+            lines.append(f"to_node: {payload.get('to_node', '')}")
+            lines.append(f"is_closed: {payload.get('is_closed', True)}")
+            lines.append(f"loading_pct: {_as_float(payload.get('loading_pct'), 0.0):.3f}")
+        details = payload.get("inspector_details")
+        if isinstance(details, dict):
+            for key in sorted(str(key) for key in details):
+                lines.append(f"{key}: {details.get(key)}")
+        lines.append("telemetry_source: REAL-TIME SIMULATED TELEMETRY")
+        return "\n".join(lines)
+
+    def copy_asset_telemetry(self, asset_id: str) -> bool:
+        """Copy structured asset ID & telemetry summary to QClipboard."""
+        text = self.telemetry_summary_text(asset_id)
+        if not text:
+            return False
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(text)
+        return True
+
+    def _fault_bus_id(self, asset_id: str) -> str | None:
+        item = self.node_items.get(asset_id)
+        if item is None:
+            return None
+        asset_type = str(item.payload.get("asset_type", ""))
+        if asset_type not in ("BUS", "SUBSTATION"):
+            return None
+        details = item.payload.get("inspector_details")
+        if isinstance(details, dict):
+            bus_id = details.get("bus_id")
+            if isinstance(bus_id, str) and bus_id.strip():
+                return bus_id.strip()
+        return asset_id.split(":")[-1]
+
+    def create_asset_context_menu(self, asset_id: str) -> QMenu:
+        """Build the Classic ETAP Light CAD right-click context menu."""
+        menu = QMenu(self)
+        menu.setTitle(f"Asset {asset_id}")
+        inspect_action = menu.addAction("Inspect in Asset Inspector")
+        zoom_action = menu.addAction("Zoom to Asset")
+        highlight_action = menu.addAction("Highlight Connected Path")
+        clear_action = menu.addAction("Clear Path Highlight")
+        menu.addSeparator()
+        overload_action = menu.addAction("Inject Overload (+25%)")
+        fault_action = menu.addAction("Inject Fault at Bus")
+        bus_id = self._fault_bus_id(asset_id)
+        fault_action.setEnabled(bus_id is not None)
+        menu.addSeparator()
+        copy_action = menu.addAction("Copy Asset ID & Telemetry")
+
+        inspect_action.triggered.connect(
+            lambda _checked=False, aid=asset_id: self.asset_inspect_requested.emit(aid)
+        )
+        zoom_action.triggered.connect(
+            lambda _checked=False, aid=asset_id: self.asset_zoom_requested.emit(aid)
+        )
+        highlight_action.triggered.connect(
+            lambda _checked=False, aid=asset_id: self.highlight_connected_path(aid)
+        )
+        clear_action.triggered.connect(
+            lambda _checked=False: self.clear_path_highlight()
+        )
+        overload_action.triggered.connect(
+            lambda _checked=False, aid=asset_id: self.inject_overload_requested.emit(aid)
+        )
+        fault_action.triggered.connect(
+            lambda _checked=False, bid=bus_id: self.inject_fault_requested.emit(bid or "")
+        )
+        copy_action.triggered.connect(
+            lambda _checked=False, aid=asset_id: self.copy_asset_telemetry(aid)
+        )
+        return menu
+
+    def create_canvas_context_menu(self) -> QMenu:
+        """Build the empty-canvas right-click menu."""
+        menu = QMenu(self)
+        fit_action = menu.addAction("Fit to Screen")
+        clear_action = menu.addAction("Clear Path Highlight")
+        menu.addSeparator()
+        grid_action = menu.addAction("Toggle Grid Dots")
+        grid_action.setCheckable(True)
+        grid_action.setChecked(self._options.show_grid_dots)
+        labels_action = menu.addAction("Toggle Telemetry Labels")
+        labels_action.setCheckable(True)
+        labels_action.setChecked(self._options.show_labels)
+        menu.addSeparator()
+        find_action = menu.addAction("Find Equipment... (Ctrl+F)")
+
+        fit_action.triggered.connect(
+            lambda _checked=False: self.fit_to_view()
+        )
+        clear_action.triggered.connect(
+            lambda _checked=False: self.clear_path_highlight()
+        )
+
+        def _toggle_grid(checked: bool) -> None:
+            self.set_overlay_option("show_grid_dots", checked)
+            self.view_option_changed.emit("show_grid_dots", checked)
+
+        def _toggle_labels(checked: bool) -> None:
+            self.set_overlay_option("show_labels", checked)
+            self.view_option_changed.emit("show_labels", checked)
+
+        grid_action.toggled.connect(_toggle_grid)
+        labels_action.toggled.connect(_toggle_labels)
+        find_action.triggered.connect(
+            lambda _checked=False: self.find_equipment_requested.emit()
+        )
+        return menu
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
+        asset_id = self.asset_id_at_view_pos(event.pos())
+        menu = (
+            self.create_asset_context_menu(asset_id)
+            if asset_id is not None
+            else self.create_canvas_context_menu()
+        )
+        self._last_context_menu = menu
+        menu.exec(event.globalPos())
 
     def asset_payload(self, asset_id: str) -> dict[str, object] | None:
         item: ElectricalAssetItem | None = self.node_items.get(asset_id)

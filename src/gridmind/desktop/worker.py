@@ -188,6 +188,21 @@ class _EngineWorker(QObject):
                     pass
             self._auto_db_path = None
 
+    def edge_store_health(self) -> dict[str, object]:
+        """Return live SQLite WAL store statistics (sync diagnostics path)."""
+        adapter = self._ensure_adapter()
+        stats = adapter.store.get_store_stats()
+        return {
+            "db_path": str(adapter.store.db_path),
+            "journal_mode": stats.journal_mode,
+            "telemetry_rows": stats.telemetry_rows,
+            "decision_rows": stats.decision_rows,
+            "total_alerts": stats.total_alerts,
+            "pending_outbox": stats.pending_outbox,
+            "ntl_inspection_cases": stats.ntl_inspection_cases,
+            "cross_module_directives": stats.cross_module_directives,
+        }
+
     # ---------------------------- bundle builder --------------------------- #
     def _build_bundle(self) -> DesktopStateBundle:
         adapter = self._ensure_adapter()
@@ -738,6 +753,36 @@ class SimulationEngineBridge(QObject):
             self._worker.export_report(scope, fmt, dest_path)
         else:
             self._cmd_export.emit(scope, fmt, dest_path)
+
+    def edge_store_health(self) -> dict[str, object]:
+        """Return SQLite WAL diagnostics for sync or initialized async workers."""
+        if self.sync_mode:
+            return self._worker.edge_store_health()
+        adapter = self._worker._adapter
+        if adapter is not None:
+            try:
+                stats = adapter.store.get_store_stats()
+                return {
+                    "db_path": str(adapter.store.db_path),
+                    "journal_mode": stats.journal_mode,
+                    "telemetry_rows": stats.telemetry_rows,
+                    "decision_rows": stats.decision_rows,
+                    "total_alerts": stats.total_alerts,
+                    "pending_outbox": stats.pending_outbox,
+                    "ntl_inspection_cases": stats.ntl_inspection_cases,
+                    "cross_module_directives": stats.cross_module_directives,
+                    "async_mode": True,
+                }
+            except Exception as exc:  # pragma: no cover - defensive read-only guard
+                return {"journal_mode": "unknown", "error": str(exc), "async_mode": True}
+        return {
+            "journal_mode": "unknown",
+            "db_path": "(async worker initializing)",
+            "telemetry_rows": 0,
+            "total_alerts": 0,
+            "pending_outbox": 0,
+            "async_mode": True,
+        }
 
     def shutdown(self) -> None:
         """Stop the worker thread and close the engine cleanly (idempotent)."""
