@@ -363,10 +363,7 @@ def set_table_rows(
         for col_index, value in enumerate(row):
             item = QTableWidgetItem(str(value))
             item.setTextAlignment(
-                int(
-                    Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignVCenter
-                )
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
             )
             if colors and col_index in colors:
                 item.setForeground(QColor(colors[col_index]))

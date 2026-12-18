@@ -1,6 +1,8 @@
 # GRIDMIND — Edge AI-Powered Digital Twin for Intelligent Power Distribution & Renewable Energy Management
 
-**Author:** Ponvasanth · **Release:** `v3.0.0-ecrio-handover` · **Review audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering
+**Author:** Ponvasanth · **Release:** `v4.0.0-desktop-workstation` · **Review audience:** Rajesh Kumar (Director of Operations, Ecrio Inc.) and Ecrio senior engineering
+
+GRIDMIND v4.0.0 adds **GRIDMIND Desktop**, a 100% native Qt 6 (`PySide6` + `PyQtGraph`) industrial ADMS/ETAP-style engineering workstation with a `QGraphicsScene` electrical single-line diagram, 9 engineering screens, dockable Asset Inspector and Events panels, an interactive timeline scrubber, a background `QThread` engine bridge and a turnkey Windows `GRIDMIND_Setup.exe` installer pipeline — zero browser, zero Electron, zero mandatory localhost server.
 
 GRIDMIND is a 100% software-only industrial digital twin that unites authoritative three-phase unbalanced OpenDSS distribution physics and IEEE Std C57.91-2011 transformer thermal ODEs with five coupled edge-intelligence modules. It runs eight SHA-256 verified ONNX Runtime plug-ins, multi-source three-phase WLS state estimation with posterior uncertainty and topology auditing, radiality-verified FLISR restoration, HiGHS MILP renewable/BESS optimization, and physics-informed non-technical-loss detection behind a SQLite WAL offline-resilience store. The platform exposes an Ecrio `iota-e` / `iota-dm` / `iota-dg` / MCPTT-compatible FastAPI gateway with OpenAPI 3.1 docs (38 paths / 39 operations) and an upgraded standalone Streamlit + Plotly product console with 8 tabs. The Unified Pillar cross-module fusion layer closes five feedback loops between M1–M5, persists deterministic UUIDv5 `CrossModuleDirective` traces in SQLite WAL, computes a composite `platform_health_score`, and exposes unified executive overview and decision-log APIs. Level 3 adds an interactive visual Digital Twin, Asset Inspector, playback controls with replay scrubber, eight bounded scenario disturbance injectors, CSV/JSON/PDF/PNG engineering report downloads, cross-platform launchers and a four-volume industrial engineering handbook.
 
@@ -175,6 +177,20 @@ All eight plug-ins execute through the SHA-256 verifying `OnnxPluginHost` with `
 
 ---
 
+## Native Qt 6 Desktop Workstation (`v4.0.0-desktop-workstation`)
+
+| Desktop capability | Verified implementation |
+| --- | --- |
+| **100% Native Qt 6 Shell** | PySide6 `6.12.1` + PyQtGraph `0.14.0` `QMainWindow` with 9 screens, dark ADMS/ETAP QSS theme, menu bar (`File`, `Simulation`, `View`, `Tools`, `Help`), top control toolbar, live alarm ticker and status bar. No browser, no `QWebEngineView`, no Electron, no Streamlit dependency inside `src/gridmind/desktop/`. |
+| **QGraphicsScene Electrical SLD** | Pure vector `QPainter` symbols: substation busbar, IEEE dual-winding transformer with live loading/hot-spot callout, SCADA square breaker/tie switches, PV/wind/BESS DER units, ANSI-colored bus nodes, consumer load arrows, energization-colored feeder edges, reverse-power-flow chevrons, fault lightning overlays and a floating energization legend. IEEE 13 renders `39` nodes / `22` edges / `5` transformers; IEEE 123 renders `237` nodes / `146` edges / `8` transformers. |
+| **9 Engineering Screens** | `Overview`, `Digital Twin`, `Transformer Analytics` (M1), `Fault Management` (M2), `Renewable Management` (M3), `Grid State Estimation` (M4), `Energy Intelligence` (M5), `Scenario Laboratory` and `Reports`. |
+| **Background QThread Bridge** | `SimulationEngineBridge` wraps `EcrioAdapterService` + `InteractiveSimulationController`; OpenDSS, 8 ONNX Runtime plugins, HiGHS MILP and WLS state estimation run off the GUI thread via Qt Signals/Slots, with deterministic `sync_mode=True` for headless tests. |
+| **Interactive Workflows** | Playback controls (`Start`, `Pause`, `Step +1`, `Step +4`, `Reset`, `1x/2x/5x/10x`), bottom replay scrubber, all 8 bounded scenario injectors, FLISR `Approve`/`Reject`/`Resolve` with MCPTT transcripts (`requires_operator_approval=True`), NTL field-crew `Dispatch`/`Close` (`auto_disconnect=False`), M3 offline autonomy (`LOCAL_EDGE_AUTONOMOUS`), M4 read-only sensor-bias/switch-mismatch audits and native OS CSV/JSON/PDF 1.4/PNG exports. |
+| **Desktop Launchers & Installer** | `launcher/start_desktop.sh` (Linux/macOS, supports `--dry-run`), `launcher/start_desktop.bat` (Windows), `packaging/windows/build_windows.ps1` (PyInstaller + Inno Setup 6), `packaging/windows/gridmind.iss` and `.github/workflows/build-windows-installer.yml` (GitHub Actions `windows-latest` producing `GRIDMIND_Setup.exe`). |
+| **Honest Boundaries** | Top bar always shows `REAL-TIME SIMULATED TELEMETRY — SOFTWARE-ONLY DIGITAL TWIN`; FLISR displays `OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE`; NTL displays `AUTO-DISCONNECT: DISABLED (AUDIT ONLY)`; `GENERIC_OPEN_API_EMULATION` and `proprietary_sdk_used: false` everywhere; no multi-year RUL claims. |
+
+---
+
 ## Level 3 Interactive Product Experience (`v3.0.0-ecrio-handover`)
 
 | Product capability | Verified implementation |
@@ -193,6 +209,25 @@ All eight plug-ins execute through the SHA-256 verifying `OnnxPluginHost` with `
 
 ### Quick Launch (`launcher/`)
 
+#### Flagship — Native Qt 6 Desktop Workstation (`v4.0.0`)
+
+Linux / macOS:
+
+```bash
+./launcher/start_desktop.sh            # launch the native Qt 6 workstation
+./launcher/start_desktop.sh --dry-run  # print resolved command without launching
+```
+
+Windows:
+
+```bat
+launcher\start_desktop.bat
+```
+
+Windows installer (`GRIDMIND_Setup.exe`): run the **Build Windows Installer** GitHub Actions workflow (`.github/workflows/build-windows-installer.yml`) or on a Windows build host run `powershell -ExecutionPolicy Bypass -File packaging\windows\build_windows.ps1`. The installer places GRIDMIND in `{autopf}\GRIDMIND`, creates Desktop and Start Menu shortcuts, registers an uninstaller and bundles `LICENSE`.
+
+#### Optional Ecrio Open-API Gateway + Streamlit Console / Docker Stack
+
 Linux / macOS:
 
 ```bash
@@ -208,7 +243,7 @@ launcher\start.bat
 launcher\stop.bat
 ```
 
-Both launchers print the browser URLs: Streamlit product console at <http://localhost:8501> and FastAPI Swagger UI at <http://localhost:8000/docs>.
+Both optional web-stack launchers print the browser URLs: Streamlit product console at <http://localhost:8501> and FastAPI Swagger UI at <http://localhost:8000/docs>.
 
 ### Option A — Native Local Launch (No Docker Required)
 
@@ -236,12 +271,12 @@ The compose stack starts Eclipse Mosquitto on `1883`, the FastAPI edge gateway o
 ```bash
 .venv/bin/python -m gridmind.benchmarks.evaluate --output-dir reports
 .venv/bin/python scripts/export_handoff_assets.py --output-dir docs/handoff
-.venv/bin/pytest -v
+QT_QPA_PLATFORM=offscreen .venv/bin/pytest -v
 .venv/bin/ruff check .
 .venv/bin/mypy src
 ```
 
-The benchmark command re-executes every OpenDSS simulation, ONNX inference, HiGHS MILP, FLISR plan and WAL outage live and rewrites the JSON, Markdown and five Plotly HTML figures. The full test suite covers units, multi-stage integrations, headless Streamlit AppTest, Docker/launcher validation and `tests/benchmarks/test_benchmark_invariants.py` beats-baseline assertions. The live MQTT broker test auto-skips only when no broker is listening on `127.0.0.1:1883`. Strict mypy covers every source file with zero `# type: ignore`; official IEEE `.dss` feeders under `data/feeders/` are immutable.
+The benchmark command re-executes every OpenDSS simulation, ONNX inference, HiGHS MILP, FLISR plan and WAL outage live and rewrites the JSON, Markdown and five Plotly HTML figures. The full test suite covers units, multi-stage integrations, headless Streamlit AppTest, headless native Qt 6 desktop tests (`tests/desktop/test_qt_desktop_workstation.py`), Docker/desktop launcher validation and `tests/benchmarks/test_benchmark_invariants.py` beats-baseline assertions. The live MQTT broker test auto-skips only when no broker is listening on `127.0.0.1:1883`. Strict mypy covers every source file with zero `# type: ignore`; official IEEE `.dss` feeders under `data/feeders/` are immutable.
 
 ---
 
@@ -268,9 +303,11 @@ The thirteen exported contracts under `docs/handoff/schemas/` are the seven modu
 | `src/gridmind/simulation/` | OpenDSS engine, C57.91-2011 thermal model, virtual sensors, scenario runner, interactive controller, digital twin topology builder |
 | `src/gridmind/modules/` | M1 `transformer_intel`, M2 `fault_flisr`, M3 `renewable_ems`, M4 `state_estimation`, M5 `energy_loss` |
 | `src/gridmind/edge_runtime/` | ONNX host, unified 5-module pipeline, decision fusion, SQLite WAL offline store, Ecrio adapter, FastAPI gateway |
-| `src/gridmind/dashboard/` | Typed dual-mode client, pure Plotly chart builders, Streamlit product console (8 tabs) |
+| `src/gridmind/desktop/` | Native Qt 6 (PySide6 + PyQtGraph) desktop workstation: dark ADMS theme, `QThread` engine bridge, `QGraphicsScene` SLD, 9 screens, docks, timeline scrubber and native report exports |
+| `src/gridmind/dashboard/` | Typed dual-mode client, pure Plotly chart builders, optional Streamlit product console (8 tabs) |
 | `src/gridmind/reporting/` | CSV/JSON exporter, zero-dependency PDF 1.4 writer and Pillow PNG chart renderer |
-| `launcher/` | Cross-platform `start.sh` / `stop.sh` and `start.bat` / `stop.bat` launchers |
+| `launcher/` | Native Qt 6 desktop launchers (`start_desktop.sh`, `start_desktop.bat`) plus optional web-stack launchers (`start.sh` / `stop.sh`, `start.bat` / `stop.bat`) |
+| `packaging/windows/` | Turnkey Windows PyInstaller + Inno Setup 6 pipeline (`build_windows.ps1`, `gridmind.iss`) producing `GRIDMIND_Setup.exe` |
 | `docs/handbook/` | Four-volume industrial engineering handbook suite |
 | `src/gridmind/benchmarks/` | Conventional baseline controller, live evaluator, benchmark schemas |
 | `scripts/` | `run_local_stack.py` native launcher, `export_handoff_assets.py` contract exporter, `verify_env.py` environment check |

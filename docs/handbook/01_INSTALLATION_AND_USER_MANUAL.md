@@ -1,7 +1,7 @@
-# GRIDMIND v3.0.0 — Installation and User Manual
+# GRIDMIND v4.0.0 — Installation and User Manual
 
 **Product:** GRIDMIND — Distribution Grid Intelligence Platform  
-**Release:** `v3.0.0-ecrio-handover`  
+**Release:** `v4.0.0-desktop-workstation`  
 **Telemetry provenance:** `REAL_TIME_SIMULATED_TELEMETRY` — 100% software-only OpenDSS digital twin (zero physical hardware)  
 **Decision scope:** operational decision support and simulation only; not a certified protection relay or breaker controller
 
@@ -13,8 +13,9 @@
 | --- | --- |
 | Operating system | Ubuntu 26.04.1 LTS (verified), Linux/macOS/Windows supported via launchers |
 | Python (native mode) | CPython `3.12.16` in project `.venv` (`pyproject.toml` requires `>=3.11,<3.13`) |
-| Core libraries | OpenDSSDirect.py `0.9.4`, dss-python `0.15.7`, ONNX Runtime `1.32.0`, HiGHS via SciPy `1.18.1`, FastAPI `0.168.1`, Streamlit `1.68.0`, Plotly `7.2.0` |
-| Browser | Any modern browser for Streamlit console and Swagger UI |
+| Core libraries | OpenDSSDirect.py `0.9.4`, dss-python `0.15.7`, ONNX Runtime `1.32.0`, HiGHS via SciPy `1.18.1`, FastAPI `0.168.1`, PySide6 `6.12.1`, PyQtGraph `0.14.0` |
+| Optional web stack | Streamlit `1.68.0` and Plotly `7.2.0` (only for the optional Streamlit console; never imported by the native desktop workstation) |
+| Browser | Not required for the native Qt 6 desktop workstation; any modern browser only for the optional Streamlit console and Swagger UI |
 | Docker (optional) | Docker Engine with Compose v2 for containerized launch (`mosquitto` + `edge-api` + `dashboard`) |
 | External services | None required for core operation; MCPTT/IMS/RCS and cloud sync are simulated generic open-API records (`proprietary_sdk_used: false`) |
 
@@ -24,7 +25,35 @@ No proprietary SDK binaries, no external database server, no browser-based chart
 
 ## 2. Installation and Launch
 
-### 2.1 Native local launch (no Docker required)
+### 2.1 Flagship — Native Qt 6 Desktop Workstation (`./launcher/start_desktop.sh` / `GRIDMIND_Setup.exe`)
+
+GRIDMIND Desktop is a **100% native Qt 6 (`PySide6` + `PyQtGraph`) desktop engineering workstation** modeled on dark-mode industrial ADMS and ETAP Digital Twin workstations. It runs the decoupled OpenDSS + 8 ONNX Runtime plugins + HiGHS MILP + WLS engine directly in-process through a `QThread` engine bridge and Qt Signals/Slots. It requires **no browser, no Electron, no web view and no mandatory localhost server**.
+
+Linux / macOS:
+
+```bash
+./launcher/start_desktop.sh            # launches .venv/bin/python -m gridmind.desktop
+./launcher/start_desktop.sh --dry-run  # CI-safe command validation
+```
+
+Windows source launch:
+
+```bat
+launcher\start_desktop.bat
+```
+
+Windows installer pipeline (`GRIDMIND_Setup.exe`):
+
+```powershell
+# on a Windows build host with Python 3.12 and Inno Setup 6 installed
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_windows.ps1
+```
+
+The turnkey GitHub Actions workflow `.github/workflows/build-windows-installer.yml` runs on `windows-latest` (`workflow_dispatch` and `v*` tag triggers), installs `requirements.txt` + `pyinstaller`, runs a headless `QT_QPA_PLATFORM=offscreen` Qt 6 smoke test, builds the standalone `dist\GRIDMIND\` bundle (including `data/feeders/`, `data/models/`, `configs/`, `docs/handbook/` and `LICENSE`), compiles `GRIDMIND_Setup.exe` with Inno Setup 6 (`packaging/windows/gridmind.iss`), and uploads the installer as a build artifact / release asset. The installer places GRIDMIND in `{autopf}\GRIDMIND`, creates Desktop and Start Menu shortcuts, registers an uninstaller and bundles `LICENSE`.
+
+The desktop workstation exposes **9 screens**: `Overview`, `Digital Twin`, `Transformer Analytics` (M1), `Fault Management` (M2), `Renewable Management` (M3), `Grid State Estimation` (M4), `Energy Intelligence` (M5), `Scenario Laboratory` and `Reports`, plus dockable **Asset Inspector** and **Live Events & Decisions** panels and a bottom **Interactive Timeline Scrubber**. The top control bar always displays `REAL-TIME SIMULATED TELEMETRY — SOFTWARE-ONLY DIGITAL TWIN`; FLISR plans always display `OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE` (`requires_operator_approval=True`); NTL views always display `AUTO-DISCONNECT: DISABLED (AUDIT ONLY)` (`auto_disconnect=False`).
+
+### 2.2 Native local web/API stack launch (optional, no Docker required)
 
 ```bash
 # from the repository root
@@ -39,7 +68,7 @@ Or directly:
 
 The native launcher starts the FastAPI gateway on `127.0.0.1:8000`, waits for `GET /health`, then starts the Streamlit console on `127.0.0.1:8501` pointed at `GRIDMIND_API_URL=http://127.0.0.1:8000`. Use `--dry-run` to print the resolved commands and URLs without spawning processes.
 
-### 2.2 Docker Compose launch
+### 2.3 Docker Compose launch (optional)
 
 ```bash
 ./launcher/start.sh
@@ -55,7 +84,7 @@ docker compose up -d --build
 
 Stop cleanly with `./launcher/stop.sh` (Linux/macOS) or `launcher\stop.bat` (Windows).
 
-### 2.3 Windows launch
+### 2.4 Windows web/API stack launch (optional)
 
 ```bat
 launcher\start.bat
@@ -64,7 +93,7 @@ launcher\stop.bat
 
 `start.bat` prefers Docker Compose when present, otherwise runs `.venv\Scripts\python.exe scripts\run_local_stack.py` and opens `http://localhost:8501`.
 
-### 2.4 URLs
+### 2.5 URLs
 
 | Surface | URL |
 | --- | --- |
@@ -75,13 +104,31 @@ launcher\stop.bat
 
 ---
 
-## 3. Product Console Walkthrough
+## 3. Native Qt 6 Desktop Workstation Walkthrough
 
-The console exposes **8 tabs**: **Home — Digital Twin Command Center**, **Executive Overview — Unified Platform**, **Grid Monitoring & State Estimation (M4)**, **Transformer Health (M1)**, **Fault & FLISR (M2)**, **Renewable EMS / Microgrid (M3)**, **Energy Loss & NTL (M5)** and **Ecrio Field Console (iota-e/dm/dg)**. The top banner always reads:
+| Screen | Key native Qt 6 features |
+| --- | --- |
+| **1. Overview** | 8 executive KPI cards, 5-module live status grid, PyQtGraph cross-module feedback-loop bar chart, recent events table and safety guardrails footer. |
+| **2. Digital Twin** | Full-bleed `QGraphicsScene` Electrical Single-Line Diagram rendered with pure vector `QPainter` symbols (substation busbar, IEEE dual-winding transformer + live callout, SCADA square breaker/tie switch, PV/wind/BESS DER icons, ANSI-colored buses, consumer load arrows, energization-colored conductors, reverse-power-flow chevrons, fault lightning overlays, floating energization legend). Mouse-wheel zoom under cursor, drag pan, Fit / Zoom + / Zoom - / Toggle Telemetry Labels and overlay toggles (`Voltage Coloring`, `Loading %`, `Fault & FLISR Path`, `NTL Residual Zones`). Clicking any node or edge updates the Asset Inspector dock. |
+| **3. Transformer Analytics (M1)** | Transformer fleet table (health, loading, hot-spot, top-oil, cumulative `%LoL`, ONNX fault mode, minutes to 120 °C), IEEE C57.91 hot-spot + 2-hour forecast PyQtGraph plot with `110 °C` warning and `120 °C` critical dashed lines, and maintenance recommendation card. |
+| **4. Fault Management (M2)** | Incident browser and FLISR workbench: quick fault injector (bus / `SLG`/`LL`/`THREE_PHASE` / modeled 0.01 Ω resistance), probable segment ranking, customer census + modeled SAIDI saved, candidate tie audit (OpenDSS rejected vs. selected ties), `Approve Switching`, `Reject`, `Resolve` buttons and live Ecrio `MCPTT_PTT` transcript viewer, paired with a synchronized mini-SLD highlighting the faulted section and restoration tie path. |
+| **5. Renewable Management (M3)** | 4-hour Solar + Wind + Load ONNX forecast and BESS dispatch multi-curve PyQtGraph plot, BESS SoC trajectory with min / max / offline-reserve bounds, modeled **Without GRIDMIND vs. With GRIDMIND** comparison table (peak import, transformer kVA, ToU cost/savings, flexible load shifted, cumulative EFC, curtailment) and offline edge autonomy toggle (`cloud_connected` + reserve SoC slider → `LOCAL_EDGE_AUTONOMOUS`). |
+| **6. Grid State Estimation (M4)** | 3-phase `Va/Vb/Vc` WLS bus voltage profile with ANSI `0.95 / 1.05 p.u.` reference lines, color-coded bus voltage heatmap (`ImageItem` + `ColorBarItem`), observability & posterior-uncertainty table (`DIRECT_SENSOR` vs. `PSEUDO_ESTIMATED`, `sigma_pu`, NEMA VUF %, reverse flow) and on-demand read-only `Live Check`, `Sensor Bias` and `Switch Mismatch` audits. |
+| **7. Energy Intelligence (M5)** | AT&C loss % vs. suspected NTL % KPI strip, prominent `AUTO-DISCONNECT: DISABLED (AUDIT ONLY)` lock banner, RDSS energy-accounting waterfall bar chart, clickable DT / lateral-zone energy balance table, prioritized investigation queue with `Dispatch Field Crew` / `Close Case` controls and Ecrio `MCPTT_PTT` transcript log. |
+| **8. Scenario Laboratory** | Control cards for all 8 bounded disturbance injectors with severity, optional target, fault-type/renewable-mode selectors, `Inject Disturbance` buttons, active injections table and live Before/After responding-module summary. |
+| **9. Reports** | Scope selector (`Unified`, `M1`–`M5`), native OS `QFileDialog` export buttons for `CSV`, `JSON`, pure-Python `PDF 1.4` and Pillow `1200x700 PNG`, live inline preview summary and quick-export status log. |
+
+The desktop menus provide `File` (`Switch to IEEE 13`, `Switch to IEEE 123`, `Export Report…`, `Quit`), `Simulation` (`Start`, `Pause`, `Step +1`, `Step +4`, `Reset`), `View` (dock toggles and `Reset Dock Layout`), `Tools` (optional local Ecrio Open-API gateway on `localhost:8000`, `Open Handbook Folder`) and `Help` (`About GRIDMIND — Software-Only & Safety Boundaries`). Headless verification runs under `QT_QPA_PLATFORM=offscreen` via `tests/desktop/test_qt_desktop_workstation.py`.
+
+---
+
+## 4. Optional Product Console Walkthrough (Streamlit + Plotly)
+
+The optional web console exposes **8 tabs**: **Home — Digital Twin Command Center**, **Executive Overview — Unified Platform**, **Grid Monitoring & State Estimation (M4)**, **Transformer Health (M1)**, **Fault & FLISR (M2)**, **Renewable EMS / Microgrid (M3)**, **Energy Loss & NTL (M5)** and **Ecrio Field Console (iota-e/dm/dg)**. The top banner always reads:
 
 > **Real-Time Simulated Telemetry — 100% Software-Only Digital Twin | Decision Support Only**
 
-### 3.1 Home — Distribution Grid Digital Twin Command Center
+### 4.1 Home — Distribution Grid Digital Twin Command Center
 
 - **8 Executive Home KPIs:** Overall Grid Health (`0–100`), Monitored Transformers, Active Anomalies, Current Network Loading (`%`), Renewable Generation (`kW`), Battery SoC & Status, Active Faults, and Estimated Distribution Losses (`AT&C % / NTL %`).
 - **Interactive Visual Distribution Grid Digital Twin Map:** live Plotly graph of `SUBSTATION`, `TRANSFORMER`, `BUS`, `PV_DER`, `WIND_DER`, `BESS` and `CONSUMER_LOAD` nodes plus `FEEDER_LINE`, `TRANSFORMER_LINK`, `SECTIONALIZING_SWITCH` and `TIE_SWITCH` edges. Node colors follow live status: green `NORMAL`, amber `WARNING`, red `CRITICAL`, dark red `FAULTED`, gray `OFFLINE`.
@@ -102,7 +149,7 @@ The console exposes **8 tabs**: **Home — Digital Twin Command Center**, **Exec
 
 - **Analytical Report Download Center:** one-click downloads of `CSV`, `JSON`, PDF 1.4 and PNG (`1200x700`) reports for `Unified Executive` and each module `M1–M5`.
 
-### 3.2 Module Tabs and Per-Module Downloads
+### 4.2 Module Tabs and Per-Module Downloads
 
 1. **Executive Overview — Unified Platform:** platform health score, 5-module status grid, cross-module loop directive chart, filterable decision trace table and unified report downloads.
 2. **Grid Monitoring & State Estimation (M4):** WLS observability, voltage limits, phase unbalance hotspots, reverse flow, topology audit tool and M4 report downloads.
@@ -116,11 +163,11 @@ All reports include metadata `generated_at`, `gridmind_version: "3.0.0"`, `telem
 
 ---
 
-## 4. 15-Minute Live Executive Demonstration Script
+## 5. 15-Minute Live Executive Demonstration Script
 
 | Time | Presenter action | Key message / verified evidence |
 | --- | --- | --- |
-| `0:00–1:30` | Launch with `./launcher/start.sh`; open `http://localhost:8501` | State honestly: 100% software-only OpenDSS IEEE 13/123 digital twin; generic open-API Ecrio adapter (`proprietary_sdk_used: false`); decision support only. |
+| `0:00–1:30` | Launch with `./launcher/start_desktop.sh` (flagship native Qt 6 workstation) or `./launcher/start.sh`; open `http://localhost:8501` for the optional web console | State honestly: 100% software-only OpenDSS IEEE 13/123 digital twin; generic open-API Ecrio adapter (`proprietary_sdk_used: false`); decision support only. |
 | `1:30–3:00` | Home tab: point to banner, 8 KPIs, Digital Twin map and Asset Inspector | Show live topology colors, node counts, voltage/loading details and 8 verified ONNX plugins; all telemetry labeled simulated. |
 | `3:00–4:30` | Use playback controls: `Reset` (IEEE 13 / Scenario A), `Step +4`, `Start`, `Pause`, drag replay scrubber | Demonstrate deterministic playback, speed selection (`1x/2x/5x/10x`), timeline telemetry and `REAL_TIME_SIMULATED_TELEMETRY`. |
 | `4:30–6:30` | Inject `TRANSFORMER_OVERLOAD` then `TRANSFORMER_DEGRADATION` | Show immediate M1 response, `M1_TO_M3_THERMAL_RELIEF` directive, elevated loading/risk and `COOLING_DEGRADATION` detection; contrast with honest early-warning lead (`+4 steps / +60 min` in benchmark, peak hot-spot `158.34 °C`). |
@@ -133,7 +180,7 @@ All reports include metadata `generated_at`, `gridmind_version: "3.0.0"`, `telem
 
 ---
 
-## 5. Troubleshooting
+## 6. Troubleshooting
 
 | Symptom | Resolution |
 | --- | --- |
@@ -141,3 +188,5 @@ All reports include metadata `generated_at`, `gridmind_version: "3.0.0"`, `telem
 | Streamlit cannot reach gateway | Check `GRIDMIND_API_URL` (default `http://127.0.0.1:8000`); containerized dashboard uses `http://edge-api:8000`. |
 | MQTT test skipped | Expected when no broker listens on `127.0.0.1:1883`; the live-broker integration test skips only in that case. |
 | Native launcher refuses to start | Create `.venv` with Python 3.12 and install `pip install -e '.[dev]'`, or use Docker Compose if available. |
+| Native Qt 6 desktop refuses to start | Verify `.venv/bin/python` and `PySide6==6.12.1` + `pyqtgraph==0.14.0` are installed; run `./launcher/start_desktop.sh --dry-run` and `QT_QPA_PLATFORM=offscreen .venv/bin/pytest tests/desktop/test_qt_desktop_workstation.py`. |
+| Windows installer build cannot find `ISCC.exe` | Install Inno Setup 6 on the Windows build host (or use the GitHub Actions workflow) and re-run `packaging\windows\build_windows.ps1`; use `-SkipInstaller` to build only `dist\GRIDMIND\`. |
