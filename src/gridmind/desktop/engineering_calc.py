@@ -158,6 +158,79 @@ def radial_voltage_drop(
     )
 
 
+@dataclass(frozen=True)
+class SinglePhasePowerResult:
+    """Single-phase power, current/voltage equivalent impedance."""
+
+    s_va: float
+    p_w: float
+    q_var: float
+    z_ohm: float
+
+
+def single_phase_power(
+    v_volts: float, i_a: float, pf: float
+) -> SinglePhasePowerResult:
+    """Compute single-phase S/P/Q and load impedance."""
+    if v_volts <= 0.0 or i_a <= 0.0 or not 0.0 < pf <= 1.0:
+        raise ValueError("v_volts, i_a must be positive and pf in (0, 1]")
+    s_va = float(v_volts) * float(i_a)
+    return SinglePhasePowerResult(
+        s_va=s_va,
+        p_w=s_va * float(pf),
+        q_var=s_va * math.sqrt(max(0.0, 1.0 - float(pf) ** 2)),
+        z_ohm=float(v_volts) / float(i_a),
+    )
+
+
+def energy_consumption_kwh(power_kw: float, hours: float) -> float:
+    """Return electrical energy in kWh for a constant power interval."""
+    if power_kw < 0.0 or hours < 0.0:
+        raise ValueError("power and hours must be non-negative")
+    return float(power_kw) * float(hours)
+
+
+def efficiency_pct(output_kw: float, input_kw: float) -> float:
+    """Return conversion efficiency percentage input -> output."""
+    if input_kw <= 0.0 or output_kw < 0.0:
+        raise ValueError("input power must be positive and output non-negative")
+    return float(output_kw) / float(input_kw) * 100.0
+
+
+def percentage_voltage_deviation(voltage_pu: float) -> float:
+    """Return signed percent voltage deviation from 1.0 p.u."""
+    if voltage_pu <= 0.0:
+        raise ValueError("voltage_pu must be positive")
+    return (float(voltage_pu) - 1.0) * 100.0
+
+
+def loading_percentage(actual: float, rated: float) -> float:
+    """Return loading percentage (actual / rated * 100)."""
+    if rated <= 0.0 or actual < 0.0:
+        raise ValueError("rated must be positive and actual non-negative")
+    return float(actual) / float(rated) * 100.0
+
+
+def balanced_three_phase_fault_current_a(v_ll_kv: float, z_ohm: float) -> float:
+    """Return bolted three-phase fault current (A) from Thevenin |Z|."""
+    if v_ll_kv <= 0.0 or z_ohm <= 0.0:
+        raise ValueError("voltage and impedance must be positive")
+    return float(v_ll_kv) * 1000.0 / (SQRT3 * float(z_ohm))
+
+
+def reactive_compensation_kvar(
+    p_kw: float, pf_initial: float, pf_target: float
+) -> float:
+    """Return shunt capacitor kvar needed to improve lagging power factor."""
+    if p_kw < 0.0 or not 0.0 < pf_initial <= 1.0 or not 0.0 < pf_target <= 1.0:
+        raise ValueError("power must be non-negative and power factors in (0, 1]")
+    if pf_target < pf_initial:
+        raise ValueError("pf_target must be >= pf_initial")
+    tan_initial = math.tan(math.acos(pf_initial))
+    tan_target = math.tan(math.acos(pf_target))
+    return float(p_kw) * (tan_initial - tan_target)
+
+
 # ----------------------------- unit conversions ---------------------------- #
 def kw_to_mw(value: float) -> float:
     return float(value) / 1000.0

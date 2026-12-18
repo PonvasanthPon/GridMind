@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 
@@ -19,17 +20,21 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QGuiApplication, QIcon, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDockWidget,
     QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QSlider,
     QSplitter,
     QStackedWidget,
+    QTableWidget,
     QTabWidget,
     QToolBar,
     QToolButton,
@@ -37,7 +42,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gridmind.desktop.icons import make_cad_icon
+from gridmind.desktop.icons import make_brand_logo_pixmap, make_cad_icon
+from gridmind.desktop.navigation import NavigationSidebar
 from gridmind.desktop.project_store import (
     DisplayOptions,
     GridMindProjectFile,
@@ -50,6 +56,7 @@ from gridmind.desktop.screens import (
     EnergyLossScreen,
     FaultScreen,
     LoadFlowScreen,
+    OverviewScreen,
     RenewableScreen,
     ReportsScreen,
     ScenarioLabScreen,
@@ -80,6 +87,17 @@ from gridmind.desktop.tools_dialogs import (
     ProjectPropertiesDialog,
 )
 from gridmind.desktop.worker import DesktopStateBundle, SimulationEngineBridge
+from gridmind.desktop.workspace_dialogs import (
+    APIInspectorDialog,
+    DataExplorerDialog,
+    DatasetManagerDialog,
+    DocumentationDialog,
+    EventLogDialog,
+    LogViewerDialog,
+    ReportCatalogDialog,
+    SimulationConfigDialog,
+    SimulationHistoryDialog,
+)
 from gridmind.schemas import ScenarioInjectionRequest
 
 
@@ -97,6 +115,7 @@ class GridMindMainWindow(QMainWindow):
         "reports",
     )
     STUDY_LABELS: ClassVar[dict[str, str]] = {
+        "overview": "Overview",
         "load_flow": "Load Flow",
         "thermal": "Thermal",
         "flisr": "FLISR",
@@ -107,6 +126,7 @@ class GridMindMainWindow(QMainWindow):
         "reports": "Reports",
     }
     STUDY_MENU_LABELS: ClassVar[dict[str, str]] = {
+        "overview": "Overview Dashboard",
         "load_flow": "Load Flow / One-Line",
         "thermal": "Thermal (M1)",
         "flisr": "FLISR / Short Circuit (M2)",
@@ -149,6 +169,17 @@ class GridMindMainWindow(QMainWindow):
         self.calc_dialog: ElectricalCalcDialog | None = None
         self.diagnostics_dialog: DiagnosticsDialog | None = None
         self.shortcuts_dialog: KeyboardShortcutsGlossaryDialog | None = None
+        self.dataset_dialog: DatasetManagerDialog | None = None
+        self.data_explorer_dialog: DataExplorerDialog | None = None
+        self.event_log_dialog: EventLogDialog | None = None
+        self.api_inspector_dialog: APIInspectorDialog | None = None
+        self.log_viewer_dialog: LogViewerDialog | None = None
+        self.simulation_history_dialog: SimulationHistoryDialog | None = None
+        self.simulation_config_dialog: SimulationConfigDialog | None = None
+        self.documentation_dialog: DocumentationDialog | None = None
+        self.report_catalog_dialog: ReportCatalogDialog | None = None
+        self.activity_log: list[str] = []
+        self._secondary_windows: list[GridMindMainWindow] = []
         self._recent_actions: list[QAction] = []
         self._recent_display_paths: list[str] = []
         self._owns_engine = engine is None
@@ -176,6 +207,8 @@ class GridMindMainWindow(QMainWindow):
 
         configure_pyqtgraph()
         self.setStyleSheet(build_stylesheet())
+        self.setWindowIcon(QIcon(make_brand_logo_pixmap(48)))
+        self._record_activity("GRIDMIND Desktop startup — Classic ETAP Light CAD")
         self.setWindowTitle(
             "GRIDMIND Power System Workstation v6.0.0 — "
             "[Project: GRIDMIND Project | IEEE 13-Bus Distribution Feeder "
@@ -204,6 +237,9 @@ class GridMindMainWindow(QMainWindow):
         self._dirty = False
         self._snapshot_signature = self._current_snapshot_signature()
         self._apply_window_title()
+        self._record_activity(
+            "Startup complete — IEEE 13 Scenario A pre-stepped to step 1"
+        )
 
     # ----------------------------- icons ----------------------------------- #
     @staticmethod
@@ -245,6 +281,21 @@ class GridMindMainWindow(QMainWindow):
             lambda _checked=False: self.save_project_as_dialog()
         )
         file_menu.addAction(self.action_save_project_as)
+        self.action_import_project = QAction("Import Project…", self)
+        self.action_import_project.triggered.connect(
+            lambda _checked=False: self.open_project_dialog()
+        )
+        file_menu.addAction(self.action_import_project)
+        self.action_export_project = QAction("Export Project…", self)
+        self.action_export_project.triggered.connect(
+            lambda _checked=False: self.save_project_as_dialog()
+        )
+        file_menu.addAction(self.action_export_project)
+        self.action_new_window = QAction("New Window", self)
+        self.action_new_window.triggered.connect(
+            lambda _checked=False: self.open_new_window()
+        )
+        file_menu.addAction(self.action_new_window)
         file_menu.addSeparator()
 
         self.action_ieee13 = QAction("IEEE 13 Feeder", self)
@@ -259,6 +310,38 @@ class GridMindMainWindow(QMainWindow):
         file_menu.addAction(self.action_ieee123)
         file_menu.addSeparator()
 
+        self.action_import_grid_model = QAction("Import Grid Model…", self)
+        self.action_import_grid_model.triggered.connect(
+            lambda _checked=False: self.import_grid_model_dialog()
+        )
+        file_menu.addAction(self.action_import_grid_model)
+        self.action_export_grid_model = QAction("Export Grid Model…", self)
+        self.action_export_grid_model.triggered.connect(
+            lambda _checked=False: self.export_grid_model_dialog()
+        )
+        file_menu.addAction(self.action_export_grid_model)
+        self.action_import_dataset = QAction("Import Dataset…", self)
+        self.action_import_dataset.triggered.connect(
+            lambda _checked=False: self.import_dataset_dialog()
+        )
+        file_menu.addAction(self.action_import_dataset)
+        self.action_export_dataset = QAction("Export Dataset…", self)
+        self.action_export_dataset.triggered.connect(
+            lambda _checked=False: self.show_dataset_manager()
+        )
+        file_menu.addAction(self.action_export_dataset)
+        file_menu.addSeparator()
+        self.action_generate_report = QAction("Generate Report…", self)
+        self.action_generate_report.triggered.connect(
+            lambda _checked=False: self.switch_study_mode("reports")
+        )
+        file_menu.addAction(self.action_generate_report)
+        self.action_print = QAction("Print Report Preview…", self)
+        self.action_print.triggered.connect(
+            lambda _checked=False: self.print_report_preview()
+        )
+        file_menu.addAction(self.action_print)
+        file_menu.addSeparator()
         self.action_project_properties = QAction("Project Properties…", self)
         self.action_project_properties.triggered.connect(
             lambda _checked=False: self.show_project_properties_dialog()
@@ -276,12 +359,55 @@ class GridMindMainWindow(QMainWindow):
         file_menu.addAction(self.action_quit)
 
         edit_menu = menu_bar.addMenu("&Edit")
+        self.action_undo = QAction("Undo", self)
+        self.action_undo.setShortcut(QKeySequence("Ctrl+Z"))
+        self.action_undo.triggered.connect(lambda _checked=False: self._edit_action("undo"))
+        edit_menu.addAction(self.action_undo)
+        self.action_redo = QAction("Redo", self)
+        self.action_redo.setShortcut(QKeySequence("Ctrl+Y"))
+        self.action_redo.triggered.connect(lambda _checked=False: self._edit_action("redo"))
+        edit_menu.addAction(self.action_redo)
+        edit_menu.addSeparator()
+        self.action_cut = QAction("Cut", self)
+        self.action_cut.setShortcut(QKeySequence("Ctrl+X"))
+        self.action_cut.triggered.connect(lambda _checked=False: self._edit_action("cut"))
+        edit_menu.addAction(self.action_cut)
+        self.action_copy = QAction("Copy", self)
+        self.action_copy.setShortcut(QKeySequence("Ctrl+C"))
+        self.action_copy.triggered.connect(lambda _checked=False: self._edit_action("copy"))
+        edit_menu.addAction(self.action_copy)
+        self.action_paste = QAction("Paste", self)
+        self.action_paste.setShortcut(QKeySequence("Ctrl+V"))
+        self.action_paste.triggered.connect(lambda _checked=False: self._edit_action("paste"))
+        edit_menu.addAction(self.action_paste)
+        self.action_delete = QAction("Delete", self)
+        self.action_delete.setShortcut(QKeySequence("Delete"))
+        self.action_delete.triggered.connect(lambda _checked=False: self._edit_action("delete"))
+        edit_menu.addAction(self.action_delete)
+        self.action_select_all = QAction("Select All", self)
+        self.action_select_all.setShortcut(QKeySequence("Ctrl+A"))
+        self.action_select_all.triggered.connect(
+            lambda _checked=False: self._edit_action("select_all")
+        )
+        edit_menu.addAction(self.action_select_all)
+        edit_menu.addSeparator()
+        self.action_search = QAction("Search…", self)
+        self.action_search.triggered.connect(
+            lambda _checked=False: self.show_find_dialog()
+        )
+        edit_menu.addAction(self.action_search)
         self.action_find_equipment = QAction("Find Equipment…", self)
         self.action_find_equipment.setShortcut(QKeySequence("Ctrl+F"))
         self.action_find_equipment.triggered.connect(
             lambda _checked=False: self.show_find_dialog()
         )
         edit_menu.addAction(self.action_find_equipment)
+        self.action_find_network_element = QAction("Find Network Element…", self)
+        self.action_find_network_element.triggered.connect(
+            lambda _checked=False: self.show_find_dialog("Buses")
+        )
+        edit_menu.addAction(self.action_find_network_element)
+        edit_menu.addSeparator()
         self.action_preferences = QAction("Preferences…", self)
         self.action_preferences.setShortcut(QKeySequence("Ctrl+,"))
         self.action_preferences.triggered.connect(
@@ -341,8 +467,77 @@ class GridMindMainWindow(QMainWindow):
             lambda _checked=False: self.reset_simulation()
         )
         sim_menu.addAction(self.action_reset)
+        sim_menu.addSeparator()
+        self.action_stop = QAction("Stop", self)
+        self.action_stop.triggered.connect(
+            lambda _checked=False: self.stop_playback()
+        )
+        sim_menu.addAction(self.action_stop)
+        self.action_restart = QAction("Restart", self)
+        self.action_restart.triggered.connect(
+            lambda _checked=False: self.restart_simulation()
+        )
+        sim_menu.addAction(self.action_restart)
+        self.action_accelerate = QAction("Accelerate", self)
+        self.action_accelerate.triggered.connect(
+            lambda _checked=False: self.accelerate_simulation()
+        )
+        sim_menu.addAction(self.action_accelerate)
+        sim_menu.addSeparator()
+        self.action_scenario_parameters = QAction("Scenario Parameters…", self)
+        self.action_scenario_parameters.triggered.connect(
+            lambda _checked=False: self.show_simulation_config()
+        )
+        sim_menu.addAction(self.action_scenario_parameters)
+        self.action_simulation_config = QAction("Simulation Configuration…", self)
+        self.action_simulation_config.triggered.connect(
+            lambda _checked=False: self.show_simulation_config()
+        )
+        sim_menu.addAction(self.action_simulation_config)
+        self.action_simulation_history = QAction("Simulation History…", self)
+        self.action_simulation_history.triggered.connect(
+            lambda _checked=False: self.show_simulation_history()
+        )
+        sim_menu.addAction(self.action_simulation_history)
 
         view_menu = menu_bar.addMenu("&View")
+        self.view_navigation_actions: dict[str, QAction] = {}
+        for key, title in (
+            ("overview", "Dashboard / Overview"),
+            ("load_flow", "Digital Twin (One-Line)"),
+            ("thermal", "Transformer Analytics"),
+            ("energy_loss", "Energy Loss Intelligence"),
+            ("scenario_lab", "Scenario Laboratory"),
+            ("reports", "Reports"),
+        ):
+            nav_action = QAction(title, self)
+            nav_action.triggered.connect(
+                lambda _checked=False, mode_key=key: self.switch_study_mode(mode_key)
+            )
+            view_menu.addAction(nav_action)
+            self.view_navigation_actions[key] = nav_action
+        for key, title in (
+            ("flisr", "Fault Management"),
+            ("microgrid", "Renewable Management"),
+            ("state_est", "Grid State Estimation"),
+        ):
+            nav_action = QAction(title, self)
+            nav_action.triggered.connect(
+                lambda _checked=False, mode_key=key: self.switch_study_mode(mode_key)
+            )
+            view_menu.addAction(nav_action)
+            self.view_navigation_actions[key] = nav_action
+        self.action_view_event_log = QAction("Event Log / Alert Centre", self)
+        self.action_view_event_log.triggered.connect(
+            lambda _checked=False: self.show_event_log()
+        )
+        view_menu.addAction(self.action_view_event_log)
+        self.action_view_model_explorer = QAction("Model Explorer / Data Inspector", self)
+        self.action_view_model_explorer.triggered.connect(
+            lambda _checked=False: self.show_data_explorer()
+        )
+        view_menu.addAction(self.action_view_model_explorer)
+        view_menu.addSeparator()
         self.action_toggle_palette = QAction("Toggle Symbol Palette", self)
         self.action_toggle_palette.setCheckable(True)
         self.action_toggle_palette.setChecked(True)
@@ -395,8 +590,54 @@ class GridMindMainWindow(QMainWindow):
             lambda _checked=False: self.sld_view.fit_to_view()
         )
         view_menu.addAction(self.action_zoom_fit)
+        self.action_fullscreen = QAction("Full-Screen Workspace", self)
+        self.action_fullscreen.setCheckable(True)
+        self.action_fullscreen.setShortcut(QKeySequence("F11"))
+        self.action_fullscreen.toggled.connect(self._toggle_fullscreen)
+        view_menu.addAction(self.action_fullscreen)
 
         tools_menu = menu_bar.addMenu("&Tools")
+        self.action_dataset_manager = QAction("Dataset Manager…", self)
+        self.action_dataset_manager.triggered.connect(
+            lambda _checked=False: self.show_dataset_manager()
+        )
+        tools_menu.addAction(self.action_dataset_manager)
+        self.action_model_inspector = QAction("AI Model Inspector…", self)
+        self.action_model_inspector.triggered.connect(
+            lambda _checked=False: self.show_ai_model_manager()
+        )
+        tools_menu.addAction(self.action_model_inspector)
+        self.action_data_inspector = QAction("Data Inspector / Explorer…", self)
+        self.action_data_inspector.triggered.connect(
+            lambda _checked=False: self.show_data_explorer()
+        )
+        tools_menu.addAction(self.action_data_inspector)
+        self.action_network_model_editor = QAction("Network Model Editor…", self)
+        self.action_network_model_editor.triggered.connect(
+            lambda _checked=False: self.show_network_model_editor()
+        )
+        tools_menu.addAction(self.action_network_model_editor)
+        self.action_parameter_editor = QAction("Parameter Editor…", self)
+        self.action_parameter_editor.triggered.connect(
+            lambda _checked=False: self.show_simulation_config()
+        )
+        tools_menu.addAction(self.action_parameter_editor)
+        self.action_equation_calculator = QAction("Equation Calculator…", self)
+        self.action_equation_calculator.triggered.connect(
+            lambda _checked=False: self.show_engineering_calc()
+        )
+        tools_menu.addAction(self.action_equation_calculator)
+        self.action_log_viewer = QAction("Log Viewer…", self)
+        self.action_log_viewer.triggered.connect(
+            lambda _checked=False: self.show_log_viewer()
+        )
+        tools_menu.addAction(self.action_log_viewer)
+        self.action_api_inspector = QAction("API Inspector…", self)
+        self.action_api_inspector.triggered.connect(
+            lambda _checked=False: self.show_api_inspector()
+        )
+        tools_menu.addAction(self.action_api_inspector)
+        tools_menu.addSeparator()
         self.action_ai_model_manager = QAction("AI Model Manager…", self)
         self.action_ai_model_manager.triggered.connect(
             lambda _checked=False: self.show_ai_model_manager()
@@ -422,7 +663,44 @@ class GridMindMainWindow(QMainWindow):
         self.gateway_action.toggled.connect(self._toggle_gateway)
         tools_menu.addAction(self.gateway_action)
 
+        reports_menu = menu_bar.addMenu("&Reports")
+        self.report_menu_actions: dict[str, QAction] = {}
+        for key, label, scope in (
+            ("operational", "Operational Summary Report", "unified"),
+            ("transformer", "Transformer Report", "m1_transformer"),
+            ("fault", "Fault Report", "m2_fault_flisr"),
+            ("renewable", "Renewable Report", "m3_microgrid"),
+            ("state_est", "State Estimation Report", "m4_state_estimation"),
+            ("energy_loss", "Energy Loss Report", "m5_ntl_accounting"),
+            ("simulation", "Simulation Report", "unified"),
+            ("comparative", "Comparative Analysis", "unified"),
+        ):
+            action = QAction(label, self)
+            action.triggered.connect(
+                lambda _checked=False, selected_scope=scope: self.open_report_scope(
+                    selected_scope
+                )
+            )
+            reports_menu.addAction(action)
+            self.report_menu_actions[key] = action
+        reports_menu.addSeparator()
+        self.action_report_catalog = QAction("Report Catalogue / Custom Builder…", self)
+        self.action_report_catalog.triggered.connect(
+            lambda _checked=False: self.show_report_catalog()
+        )
+        reports_menu.addAction(self.action_report_catalog)
+
         help_menu = menu_bar.addMenu("&Help")
+        self.action_user_manual = QAction("User Manual", self)
+        self.action_user_manual.triggered.connect(
+            lambda _checked=False: self.show_documentation("User Manual")
+        )
+        help_menu.addAction(self.action_user_manual)
+        self.action_technical_docs = QAction("Technical Documentation", self)
+        self.action_technical_docs.triggered.connect(
+            lambda _checked=False: self.show_documentation("Technical Documentation")
+        )
+        help_menu.addAction(self.action_technical_docs)
         self.action_shortcuts_glossary = QAction(
             "Keyboard Shortcuts & Engineering Glossary…", self
         )
@@ -430,6 +708,16 @@ class GridMindMainWindow(QMainWindow):
             lambda _checked=False: self.show_shortcuts_glossary()
         )
         help_menu.addAction(self.action_shortcuts_glossary)
+        self.action_version_info = QAction("Version Information", self)
+        self.action_version_info.triggered.connect(
+            lambda _checked=False: self.show_documentation("Version History")
+        )
+        help_menu.addAction(self.action_version_info)
+        self.action_help_diagnostics = QAction("System Diagnostics…", self)
+        self.action_help_diagnostics.triggered.connect(
+            lambda _checked=False: self.show_diagnostics()
+        )
+        help_menu.addAction(self.action_help_diagnostics)
         help_menu.addSeparator()
         self.action_about = QAction("About GRIDMIND", self)
         self.action_about.triggered.connect(
@@ -617,8 +905,14 @@ class GridMindMainWindow(QMainWindow):
         self.left_tabs = QTabWidget()
         self.symbol_palette = SymbolPaletteWidget()
         self.project_explorer = ProjectExplorerWidget()
-        self.left_tabs.addTab(self.symbol_palette, "Symbol Palette")
-        self.left_tabs.addTab(self.project_explorer, "Project Explorer")
+        self.navigation_sidebar = NavigationSidebar()
+        self.left_tabs.addTab(self.symbol_palette, "Symbols")
+        self.left_tabs.addTab(self.project_explorer, "Explorer")
+        self.left_tabs.addTab(self.navigation_sidebar, "Navigator")
+        self.left_tabs.setTabToolTip(0, "IEEE Electrical Symbol Palette")
+        self.left_tabs.setTabToolTip(1, "Feeder / Substation / Asset Explorer")
+        self.left_tabs.setTabToolTip(2, "GRIDMIND Workspace Navigator")
+        self.left_dock.setWindowTitle("Workspace Sidebar")
         self.left_dock.setWidget(self.left_tabs)
         self.left_dock.setMinimumWidth(205)
         self.left_dock.setMaximumWidth(235)
@@ -626,6 +920,9 @@ class GridMindMainWindow(QMainWindow):
         self.symbol_palette.symbol_selected.connect(self._on_symbol_selected)
         self.project_explorer.asset_selected.connect(
             self._on_tree_asset_selected
+        )
+        self.navigation_sidebar.destination_selected.connect(
+            self._on_navigation_destination
         )
 
     # ------------------------ central 4-zone workspace --------------------- #
@@ -668,6 +965,7 @@ class GridMindMainWindow(QMainWindow):
         analysis_layout.addWidget(header)
 
         self.study_stack = QStackedWidget()
+        self.overview_screen = OverviewScreen(self.engine)
         self.load_flow_screen = LoadFlowScreen(self.engine)
         self.transformer_screen = TransformerScreen(self.engine)
         self.fault_screen = FaultScreen(self.engine)
@@ -677,6 +975,7 @@ class GridMindMainWindow(QMainWindow):
         self.scenario_lab_screen = ScenarioLabScreen(self.engine)
         self.reports_screen = ReportsScreen(self.engine)
         self.study_panes: dict[str, BaseScreen] = {
+            "overview": self.overview_screen,
             "load_flow": self.load_flow_screen,
             "thermal": self.transformer_screen,
             "flisr": self.fault_screen,
@@ -688,6 +987,8 @@ class GridMindMainWindow(QMainWindow):
         }
         for key in self.STUDY_KEYS:
             self.study_stack.addWidget(self.study_panes[key])
+        self.study_stack.addWidget(self.study_panes["overview"])
+        self.navigation_sidebar.select_destination("digital_twin")
         analysis_layout.addWidget(self.study_stack, 1)
         self.top_splitter.addWidget(self.analysis_pane)
         self.top_splitter.setStretchFactor(0, 65)
@@ -715,6 +1016,15 @@ class GridMindMainWindow(QMainWindow):
         )
         self.status_text_label.setFont(mono_font(8))
         status.addWidget(self.status_text_label, 1)
+        self.connection_label = QLabel("Internal Services: —")
+        self.connection_label.setFont(mono_font(8))
+        status.addPermanentWidget(self.connection_label)
+        self.notification_label = QLabel("Notifications: 0 alerts")
+        self.notification_label.setFont(mono_font(8))
+        status.addPermanentWidget(self.notification_label)
+        self.system_time_label = QLabel("System: --:--:--")
+        self.system_time_label.setFont(mono_font(8))
+        status.addPermanentWidget(self.system_time_label)
         replay_label = QLabel("Replay:")
         replay_label.setFont(mono_font(8))
         status.addPermanentWidget(replay_label)
@@ -725,6 +1035,16 @@ class GridMindMainWindow(QMainWindow):
         self.replay_slider.setToolTip("Scrub recorded simulated timeline steps")
         self.replay_slider.valueChanged.connect(self._on_replay_slider_changed)
         status.addPermanentWidget(self.replay_slider)
+        self.clock_timer = QTimer(self)
+        self.clock_timer.setInterval(1000)
+        self.clock_timer.timeout.connect(self._update_system_clock)
+        self.clock_timer.start()
+        self._update_system_clock()
+
+    def _update_system_clock(self) -> None:
+        self.system_time_label.setText(
+            f"System: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+        )
 
     def _build_playback_timer(self) -> None:
         self.playback_timer = QTimer(self)
@@ -926,6 +1246,7 @@ class GridMindMainWindow(QMainWindow):
         self.statusBar().showMessage(
             "New project created — IEEE 13 Scenario A default state", 5000
         )
+        self._record_activity("Created new .gmd project (IEEE 13 Scenario A)")
         return True
 
     def open_project_path(self, path: str | Path) -> bool:
@@ -943,6 +1264,7 @@ class GridMindMainWindow(QMainWindow):
         self.project_store.add_recent_project(candidate)
         self._rebuild_recent_menu()
         self.statusBar().showMessage(f"Opened project {candidate}", 5000)
+        self._record_activity(f"Opened project {candidate}")
         return True
 
     def open_project_dialog(self) -> None:
@@ -974,6 +1296,7 @@ class GridMindMainWindow(QMainWindow):
         self._rebuild_recent_menu()
         self._apply_window_title()
         self.statusBar().showMessage(f"Project saved → {dest}", 5000)
+        self._record_activity(f"Saved project {dest}")
         return True
 
     def save_project(self) -> bool:
@@ -1027,11 +1350,16 @@ class GridMindMainWindow(QMainWindow):
         self.statusBar().showMessage("Project properties updated", 4000)
 
     def show_preferences_dialog(self) -> PreferencesDialog:
-        dialog = PreferencesDialog(self.preferences, self)
+        dialog = PreferencesDialog(
+            self.preferences,
+            self,
+            extended=self.project_store.load_extended_settings(),
+        )
         dialog.preferences_changed.connect(self._apply_live_preferences)
         dialog.accepted.connect(lambda: self._on_preferences_accepted(dialog))
         self.preferences_dialog = dialog
         dialog.open()
+        self._record_activity("Opened Preferences & System Configuration")
         return dialog
 
     def _apply_live_preferences(self, value: object) -> None:
@@ -1044,37 +1372,54 @@ class GridMindMainWindow(QMainWindow):
         prefs = dialog.preferences()
         self._apply_live_preferences(prefs)
         self.project_store.save_preferences(prefs)
+        extended = dialog.extended_settings()
+        self.project_store.save_extended_settings(extended)
         self._current_project = self._current_project.model_copy(
             update={"preferences": prefs}
         )
         speed_index = self.speed_combo.findData(prefs.speed_multiplier)
         if speed_index >= 0:
             self.speed_combo.setCurrentIndex(speed_index)
+        if isinstance(extended.get("show_grid_dots"), bool):
+            self._set_grid_dots(bool(extended["show_grid_dots"]))
+        if isinstance(extended.get("voltage_contour"), bool):
+            self._set_contour(bool(extended["voltage_contour"]))
+        if isinstance(extended.get("show_telemetry_labels"), bool):
+            self._set_labels(bool(extended["show_telemetry_labels"]))
         self.mark_dirty()
+        self._record_activity(
+            f"Preferences applied — voltage={prefs.voltage_unit}, "
+            f"temp={prefs.temp_unit}, precision={prefs.decimal_precision}, "
+            f"default_speed={prefs.default_speed}"
+        )
         self.statusBar().showMessage(
             f"Preferences applied — voltage={prefs.voltage_unit}, "
             f"temp={prefs.temp_unit}, precision={prefs.decimal_precision}",
             5000,
         )
 
-    def create_search_dialog(self) -> AssetSearchDialog:
+    def create_search_dialog(
+        self, initial_category: str = "All"
+    ) -> AssetSearchDialog:
         bundle = self.last_bundle
         return AssetSearchDialog(
             self,
             topology=bundle.topology if bundle is not None else None,
             alerts=bundle.alerts if bundle is not None else (),
             on_select=self.locate_asset,
+            initial_category=initial_category,
         )
 
-    def show_find_dialog(self) -> AssetSearchDialog:
+    def show_find_dialog(self, category: str = "All") -> AssetSearchDialog:
         if self.search_dialog is not None:
             self.search_dialog.close()
-        dialog = self.create_search_dialog()
+        dialog = self.create_search_dialog(category)
         self.search_dialog = dialog
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
         dialog.query_edit.setFocus()
+        self._record_activity(f"Opened find equipment dialog (category={category})")
         return dialog
 
     def show_ai_model_manager(self) -> AIModelManagerDialog:
@@ -1103,9 +1448,300 @@ class GridMindMainWindow(QMainWindow):
         dialog.open()
         return dialog
 
+    # -------------------- v6.1 workspace tools & navigation ------------- #
+    def _record_activity(self, message: str) -> None:
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.activity_log.append(f"[{timestamp}] {message}")
+        if len(self.activity_log) > 2000:
+            del self.activity_log[:-2000]
+
+    def _on_navigation_destination(self, key: str) -> None:
+        if key == "overview":
+            self.switch_study_mode("overview")
+        elif key == "digital_twin":
+            self.switch_study_mode("load_flow")
+            self.sld_view.fit_to_view()
+            self.sld_view.setFocus()
+        elif key == "asset_explorer":
+            self.left_tabs.setCurrentWidget(self.project_explorer)
+            if self._selected_asset_id is not None:
+                self.project_explorer.select_asset(self._selected_asset_id)
+        elif key == "transformer":
+            self.switch_study_mode("thermal")
+        elif key == "fault":
+            self.switch_study_mode("flisr")
+        elif key == "renewable":
+            self.switch_study_mode("microgrid")
+        elif key == "visibility":
+            self.switch_study_mode("state_est")
+        elif key == "energy_loss":
+            self.switch_study_mode("energy_loss")
+        elif key == "scenario_lab":
+            self.switch_study_mode("scenario_lab")
+        elif key == "simulation_results":
+            self.study_results.setVisible(True)
+            self.action_toggle_results.setChecked(True)
+            self.study_results.select_tab("Bus Results")
+        elif key == "alarms":
+            self.study_results.setVisible(True)
+            self.action_toggle_results.setChecked(True)
+            self.study_results.select_tab("Alarms & Warnings")
+        elif key == "reports":
+            self.switch_study_mode("reports")
+        elif key == "datasets":
+            self.show_dataset_manager()
+        elif key == "ai_models":
+            self.show_ai_model_manager()
+        elif key == "settings":
+            self.show_preferences_dialog()
+        self._record_activity(f"Navigator destination: {key}")
+
+    def show_dataset_manager(self) -> DatasetManagerDialog:
+        dialog = DatasetManagerDialog(
+            self.project_root, self.last_bundle, self
+        )
+        self.dataset_dialog = dialog
+        dialog.open()
+        self._record_activity("Opened Dataset Manager")
+        return dialog
+
+    def show_data_explorer(self, table_name: str | None = None) -> DataExplorerDialog:
+        dialog = DataExplorerDialog(
+            self.project_root, lambda: self.last_bundle, self
+        )
+        if table_name is not None:
+            dialog.select_table(table_name)
+        self.data_explorer_dialog = dialog
+        dialog.open()
+        self._record_activity(
+            f"Opened Data Inspector ({table_name or 'default table'})"
+        )
+        return dialog
+
+    def show_network_model_editor(self) -> DataExplorerDialog:
+        dialog = self.show_data_explorer("Distribution Lines")
+        dialog.setWindowTitle(
+            "Network Model Editor — Read-Only Topology & Branch Parameters"
+        )
+        return dialog
+
+    def show_event_log(self) -> EventLogDialog:
+        dialog = EventLogDialog(lambda: self.last_bundle, self)
+        self.event_log_dialog = dialog
+        dialog.open()
+        self._record_activity("Opened Event Log and Alert Centre history")
+        return dialog
+
+    def show_log_viewer(self) -> LogViewerDialog:
+        dialog = LogViewerDialog(lambda: self.activity_log, self)
+        self.log_viewer_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def show_api_inspector(self) -> APIInspectorDialog:
+        connectivity = (
+            self.last_bundle.connectivity_mode
+            if self.last_bundle is not None
+            else "ONLINE"
+        )
+        dialog = APIInspectorDialog(self.project_root, connectivity, self)
+        self.api_inspector_dialog = dialog
+        dialog.open()
+        self._record_activity("Opened API Inspector")
+        return dialog
+
+    def show_simulation_history(self) -> SimulationHistoryDialog:
+        dialog = SimulationHistoryDialog(lambda: self.last_bundle, self)
+        dialog.seek_requested.connect(self.engine.seek_history_step)
+        self.simulation_history_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def show_simulation_config(self) -> SimulationConfigDialog:
+        dialog = SimulationConfigDialog(self.last_bundle, self)
+        self.simulation_config_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def show_documentation(self, tab_title: str | None = None) -> DocumentationDialog:
+        dialog = DocumentationDialog(self)
+        if tab_title is not None:
+            dialog.select_tab(tab_title)
+        self.documentation_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def show_report_catalog(self) -> ReportCatalogDialog:
+        dialog = ReportCatalogDialog(self)
+        dialog.scope_selected.connect(self.open_report_scope)
+        self.report_catalog_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def open_report_scope(self, scope: str) -> bool:
+        self.switch_study_mode("reports")
+        index = self.reports_screen.scope_combo.findData(scope)
+        if index >= 0:
+            self.reports_screen.scope_combo.setCurrentIndex(index)
+        self._record_activity(f"Selected report scope {scope}")
+        return index >= 0
+
+    def print_report_preview(self) -> None:
+        self.switch_study_mode("reports")
+        self.statusBar().showMessage(
+            "Print preview ready in Reports pane — use Export PDF or PNG for "
+            "printer-ready output",
+            8000,
+        )
+        self._record_activity("Opened print preview via Reports pane")
+
+    def import_grid_model_dialog(self) -> None:
+        filename, _selected = QFileDialog.getOpenFileName(
+            self,
+            "Import OpenDSS Grid Model (read-only preview)",
+            str(self.project_root / "data" / "feeders"),
+            "OpenDSS files (*.dss *.DSS);;All Files (*)",
+        )
+        if not filename:
+            return
+        dialog = self.show_dataset_manager()
+        try:
+            dataset = dialog.import_dataset(filename)
+            self.statusBar().showMessage(
+                f"Imported grid model preview {dataset.name} — {len(dataset.rows)} lines",
+                6000,
+            )
+            self._record_activity(f"Imported grid model preview {filename}")
+        except Exception as exc:
+            self.statusBar().showMessage(f"GRID MODEL IMPORT FAILED: {exc}", 8000)
+
+    def export_grid_model_dialog(self) -> None:
+        filename, _selected = QFileDialog.getSaveFileName(
+            self,
+            "Export Grid Model Topology JSON",
+            str(Path.home() / "gridmind_grid_model.json"),
+            "JSON files (*.json)",
+        )
+        if not filename:
+            return
+        dialog = DatasetManagerDialog(self.project_root, self.last_bundle, self)
+        path = dialog.export_topology_json(filename, self.last_bundle)
+        self.statusBar().showMessage(f"Grid model exported → {path}", 6000)
+        self._record_activity(f"Exported grid model topology → {path}")
+
+    def import_dataset_dialog(self) -> None:
+        filename, _selected = QFileDialog.getOpenFileName(
+            self,
+            "Import Dataset",
+            str(Path.home()),
+            "Datasets (*.csv *.json *.txt *.xlsx *.sqlite *.sqlite3 *.db);;All Files (*)",
+        )
+        if not filename:
+            return
+        dialog = self.show_dataset_manager()
+        try:
+            dialog.import_dataset(filename)
+        except Exception as exc:
+            self.statusBar().showMessage(f"DATASET IMPORT FAILED: {exc}", 8000)
+
+    def open_new_window(self) -> GridMindMainWindow:
+        window = GridMindMainWindow(
+            project_root=self.project_root,
+            sync_mode=True,
+        )
+        self._secondary_windows.append(window)
+        window.show()
+        self._record_activity("Opened a new GRIDMIND workstation window")
+        return window
+
+    def _edit_action(self, action_name: str) -> None:
+        widget = QApplication.focusWidget()
+        if isinstance(widget, QLineEdit):
+            if action_name == "undo":
+                widget.undo()
+            elif action_name == "redo":
+                widget.redo()
+            elif action_name == "cut":
+                widget.cut()
+            elif action_name == "copy":
+                widget.copy()
+            elif action_name == "paste":
+                widget.paste()
+            elif action_name == "select_all":
+                widget.selectAll()
+            elif action_name == "delete" and widget.selectionLength() > 0:
+                text = widget.text()
+                start = widget.selectionStart()
+                widget.setText(text[:start] + text[start + widget.selectionLength() :])
+            return
+        if isinstance(widget, QPlainTextEdit):
+            if action_name == "undo":
+                widget.undo()
+            elif action_name == "redo":
+                widget.redo()
+            elif action_name == "cut":
+                widget.cut()
+            elif action_name == "copy":
+                widget.copy()
+            elif action_name == "paste":
+                widget.paste()
+            elif action_name == "select_all":
+                widget.selectAll()
+            elif action_name == "delete":
+                cursor = widget.textCursor()
+                cursor.deleteChar()
+                widget.setTextCursor(cursor)
+            return
+        if action_name == "copy":
+            current = self.study_results.tabs.currentWidget()
+            if isinstance(current, QTableWidget):
+                row = max(0, current.currentRow())
+                self.study_results.copy_row_tsv(current, row)
+            else:
+                self.study_results.copy_row_tsv(self.study_results.bus_table, 0)
+
+    def _toggle_fullscreen(self, checked: bool) -> None:
+        if checked:
+            self.showFullScreen()
+        else:
+            self.showNormal()
+
+    def stop_playback(self) -> None:
+        self.playback_timer.stop()
+        self.engine.pause_playback()
+        self.statusBar().showMessage(
+            "Simulation stopped — state preserved for inspection", 5000
+        )
+        self._record_activity("Simulation stopped")
+
+    def restart_simulation(self) -> None:
+        self.playback_timer.stop()
+        feeder = self._current_feeder_id()
+        scenario = self._current_scenario_id()
+        self.engine.reset_simulation(feeder, scenario)
+        self.engine.step_simulation(1)
+        self.engine.pause_playback()
+        self.statusBar().showMessage(
+            f"Simulation restarted — {feeder}/{scenario} at step 1", 5000
+        )
+        self._record_activity(f"Simulation restarted {feeder}/{scenario}")
+
+    def accelerate_simulation(self) -> None:
+        if self.speed_combo.count() <= 0:
+            return
+        next_index = (self.speed_combo.currentIndex() + 1) % self.speed_combo.count()
+        self.speed_combo.setCurrentIndex(next_index)
+        self.statusBar().showMessage(
+            f"Simulation speed set to {self.speed_combo.currentText()}", 4000
+        )
+        self._record_activity(
+            f"Simulation speed accelerated to {self.speed_combo.currentText()}"
+        )
+
     def _on_alarms_changed(self) -> None:
         self.mark_dirty()
         self.statusBar().showMessage("Alarm acknowledgement state updated", 4000)
+        self._record_activity("Alarm acknowledgement state updated")
 
     def _on_view_option_changed(self, name: str, enabled: bool) -> None:
         if name == "show_grid_dots":
@@ -1288,8 +1924,15 @@ class GridMindMainWindow(QMainWindow):
         if key not in self.study_panes:
             return False
         changed = key != self.current_study_mode
+        was_overview = self.current_study_mode == "overview"
         self.current_study_mode = key
         self.study_stack.setCurrentWidget(self.study_panes[key])
+        if key == "overview":
+            self.sld_view.setVisible(False)
+            self.top_splitter.setSizes([1, 1200])
+        elif was_overview and key != "overview":
+            self.sld_view.setVisible(True)
+            self.top_splitter.setSizes([980, 540])
         self.mdi_mode_label.setText(self.STUDY_LABELS[key])
         for candidate, button in self.study_buttons.items():
             button.blockSignals(True)
@@ -1300,8 +1943,24 @@ class GridMindMainWindow(QMainWindow):
             action.setChecked(candidate == key)
             action.blockSignals(False)
         self._update_sheet_title()
+        nav_key = {
+            "overview": "overview",
+            "load_flow": "digital_twin",
+            "thermal": "transformer",
+            "flisr": "fault",
+            "microgrid": "renewable",
+            "state_est": "visibility",
+            "energy_loss": "energy_loss",
+            "scenario_lab": "scenario_lab",
+            "reports": "reports",
+        }.get(key)
+        if nav_key is not None:
+            self.navigation_sidebar.select_destination(nav_key)
         if changed:
             self.mark_dirty()
+            self._record_activity(
+                f"Switched workspace to {self.STUDY_LABELS.get(key, key)}"
+            )
         self._apply_window_title()
         return True
 
@@ -1315,7 +1974,9 @@ class GridMindMainWindow(QMainWindow):
                 else "IEEE 13-Bus"
             )
         label = self.STUDY_LABELS.get(self.current_study_mode, "Load Flow")
-        if self.current_study_mode == "load_flow":
+        if self.current_study_mode == "overview":
+            suffix = "Operations Overview & Digital Twin Command Center"
+        elif self.current_study_mode == "load_flow":
             suffix = "Load Flow & Thermal Analysis"
         else:
             suffix = f"{label} Study"
@@ -1376,7 +2037,7 @@ class GridMindMainWindow(QMainWindow):
         self.action_toggle_results.setChecked(True)
         self.left_dock.setMinimumWidth(205)
         self.left_dock.setMaximumWidth(235)
-        self.resizeDocks([self.left_dock], [220], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.left_dock], [228], Qt.Orientation.Horizontal)
         self.top_splitter.setSizes([980, 540])
         self.main_vertical_splitter.setSizes([690, 210])
 
@@ -1521,6 +2182,16 @@ class GridMindMainWindow(QMainWindow):
             f"ONNX: {bundle.plugin_count}/8  |  FLISR: Approval Required  |  "
             "NTL: Audit-Only  |  REAL-TIME SIMULATED TELEMETRY"
         )
+        self.connection_label.setText(
+            f"Internal Services: {bundle.connectivity_mode} · API 127.0.0.1:8000"
+        )
+        alert_count = len(bundle.alerts)
+        self.notification_label.setText(
+            f"Notifications: {alert_count} alerts · scenario {bundle.scenario_id}"
+        )
+        self.notification_label.setStyleSheet(
+            f"color: {'#B91C1C' if alert_count else '#2E7D32'};"
+        )
 
     def _update_replay_slider(self, bundle: DesktopStateBundle) -> None:
         self._updating_replay = True
@@ -1543,10 +2214,12 @@ class GridMindMainWindow(QMainWindow):
 
     def _on_action_completed(self, title: str, message: str) -> None:
         self.statusBar().showMessage(f"{title}: {message}", 10000)
+        self._record_activity(f"{title}: {message}")
 
     def _on_error(self, message: str) -> None:
         self.last_error = message
         self.statusBar().showMessage(f"ENGINE ERROR: {message}", 12000)
+        self._record_activity(f"ERROR: {message}")
 
     # ----------------------------- selection ------------------------------- #
     def _on_symbol_selected(self, key: str) -> None:
@@ -1658,6 +2331,12 @@ class GridMindMainWindow(QMainWindow):
             event.ignore()
             return
         self.playback_timer.stop()
+        if hasattr(self, "clock_timer"):
+            self.clock_timer.stop()
+        for window in list(self._secondary_windows):
+            if window is not self:
+                window.close()
+        self._secondary_windows.clear()
         if self.gateway_process is not None:
             self.gateway_process.terminate()
             if not self.gateway_process.waitForFinished(1500):

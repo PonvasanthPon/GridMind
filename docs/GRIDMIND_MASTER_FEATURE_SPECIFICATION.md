@@ -37,8 +37,8 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 
 | Item | Priority | Status | Implementation (`src/gridmind/...`) | Desktop widget / dialog | REST endpoint | Automated tests |
 |---|---|---|---|---|---|---|
-| Native Qt 6 shell, title/version/project/star-dirty state | CORE | IMPLEMENTED | `desktop/main_window.py`, `desktop/app.py`, `desktop/theme.py` | `GridMindMainWindow`, ribbon, status bar | — | `tests/desktop/test_qt_desktop_workstation.py`, `tests/desktop/test_v6_engineering_suite.py` |
-| Complete menu bar (File/Edit/View/Study/Simulation/Tools/Help) | CORE | IMPLEMENTED | `desktop/main_window.py` | `_build_menus`, `QAction` shortcuts | — | both desktop test files |
+| Native Qt 6 shell, brand logo/window icon, title/version/project/star-dirty state, system clock, internal-service connection & notification indicators, 15-item Workspace Navigator sidebar, full-screen/new-window support | CORE | IMPLEMENTED | `desktop/main_window.py`, `desktop/app.py`, `desktop/theme.py`, `desktop/icons.py`, `desktop/navigation.py` | `GridMindMainWindow`, ribbon, 3-tab Workspace Sidebar (`NavigationSidebar`), status bar | — | `tests/desktop/test_qt_desktop_workstation.py`, `tests/desktop/test_v6_engineering_suite.py` |
+| Complete menu bar (File/Edit/View/Simulation/Tools/Reports/Help) with full action inventory | CORE | IMPLEMENTED | `desktop/main_window.py` | `_build_menus`, `QAction` shortcuts | — | both desktop test files |
 | Four-zone CAD workspace + resizable splitters/docks | CORE | IMPLEMENTED | `desktop/main_window.py`, `desktop/theme.py`, `desktop/symbol_palette.py` | splitters, `left_dock`, `StudyResultsPanel` | — | both desktop test files |
 | Saved workspace layouts, extra designer workspaces | ADVANCED | ROADMAP | — | — | — | — |
 | Splash screen, loading indicator, user profile/session | FUTURE | ROADMAP | — | — | — | — |
@@ -47,7 +47,7 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 
 | Item | Priority | Status | Implementation | Desktop widget / dialog | REST endpoint | Tests |
 |---|---|---|---|---|---|---|
-| KPI cards, 5-module status, loops, event summary, safety strip | CORE | PARTIAL | `desktop/screens/overview_screen.py`, `edge_runtime/pipeline.py` | `OverviewScreen` (exists; main ribbon focuses 8 studies, overview not default tab) | `GET /api/v1/unified/overview` | `tests/desktop/test_qt_desktop_workstation.py` (unified backend) |
+| 16 network KPI cards, 5-module status, loops, generation/consumption trend, severity distribution, top critical assets, events, safety strip | CORE | IMPLEMENTED | `desktop/screens/overview_screen.py`, `edge_runtime/pipeline.py`, `desktop/navigation.py` | `OverviewScreen` wired via Workspace Navigator View > Dashboard; full-width overview layout | `GET /api/v1/unified/overview` | `tests/desktop/test_v6_engineering_suite.py`, `tests/desktop/test_qt_desktop_workstation.py` |
 | Alert/event tables and trends | CORE | PARTIAL | `desktop/study_results.py`, `desktop/screens/overview_screen.py` | `StudyResultsPanel` Alarm tab, `OverviewScreen.events_table` | `GET /api/v1/alerts` | `tests/desktop/test_v6_engineering_suite.py` |
 | Geographic network map, rich health heatmaps, 15 dashboard trend charts | CORE | PARTIAL | `desktop/plotting.py`, `simulation/topology_view.py` | Load Flow/Thermal plots, SLD voltage contour | — | desktop tests |
 | Custom KPI layout/comparison with previous interval | ADVANCED | ROADMAP | — | — | — | — |
@@ -57,7 +57,7 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 | Item | Priority | Status | Implementation | Desktop widget / dialog | REST endpoint | Tests |
 |---|---|---|---|---|---|---|
 | IEEE 13/123 electrical assets: substations, transformers, buses, lines, switches, PV, wind, BESS, loads | CORE | IMPLEMENTED | `simulation/opendss_engine.py`, `simulation/topology_view.py`, `schemas/product.py` | `sld_view.py` (`BusNodeItem`, `TransformerItem`, `BreakerSwitchItem`, `DerUnitItem`, `LoadNodeItem`, `SubstationItem`), Project Explorer | `GET /api/v1/twin/topology` | `tests/desktop/test_qt_desktop_workstation.py`, `tests/unit/test_opendss_engine.py` |
-| Interactive SLD selection, search, zoom/pan, highlight, context injectors, caution callouts, zero-overlap labels | CORE | IMPLEMENTED | `desktop/sld_view.py`, `desktop/search_dialog.py`, `desktop/main_window.py` | `SingleLineDiagramView`, `AssetSearchDialog`, context menus | `POST /api/v1/simulation/inject` | `tests/desktop/test_v6_engineering_suite.py`, `tests/desktop/test_qt_desktop_workstation.py` |
+| Interactive SLD selection, double-click inspector, status-filtered search, zoom/pan, highlight, isolation/layer toggles, context injectors, caution callouts, zero-overlap labels | CORE | IMPLEMENTED | `desktop/sld_view.py`, `desktop/search_dialog.py`, `desktop/main_window.py` | `SingleLineDiagramView`, `AssetSearchDialog` condition filter, context menus | `POST /api/v1/simulation/inject` | `tests/desktop/test_v6_engineering_suite.py`, `tests/desktop/test_qt_desktop_workstation.py` |
 | Virtual current/voltage/temperature/meter sensors and quality flags | CORE | IMPLEMENTED | `simulation/virtual_sensors.py`, `schemas/telemetry.py`, `telemetry/mqtt_publisher.py` | Asset Inspector observability fields, State Est observability table | `GET /api/v1/grid/observability` | `tests/unit/test_virtual_sensors.py` |
 | Advanced visualization modes (current/loading/health heatmaps, NTL zones, phase imbalance overlays) | ADVANCED | PARTIAL | `desktop/sld_view.py` (voltage contour, fault overlays, tie highlighting) | contour/labels/fault overlays; other heatmaps not built | — | `tests/desktop/test_qt_desktop_workstation.py` |
 | Dedicated multi-window topology editor | FUTURE | ROADMAP | — | — | — | — |
@@ -150,7 +150,7 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 |---|---|---|---|---|---|---|
 | Bus Results, Branch/Transformer, Generation & Storage, Cross-Module Decisions, Alarms, Asset Inspector | CORE | IMPLEMENTED | `desktop/study_results.py`, `desktop/widgets.py` | `StudyResultsPanel` 6 tabs | — | desktop tests |
 | Sorting, selection, copy cell/row TSV, CSV export, locate asset context menus | CORE | IMPLEMENTED | `desktop/study_results.py` | table context menus + alarms CSV | — | `tests/desktop/test_v6_engineering_suite.py` |
-| Full 57-table inventory (every asset/measurement/AI table with per-table column chooser/pagination) | CORE | PARTIAL | key tables implemented; some screens use compact tables | Thermal, FLISR, M3, M4, M5, Alarms, Inspector | REST list endpoints | desktop tests |
+| Live table inventory: 30 asset/measurement/AI/event tables in Data Inspector plus 6 bottom study grids | CORE | PARTIAL | `desktop/workspace_dialogs.py` (`DATA_TABLES`, `build_data_table`), `desktop/study_results.py` | Tools > Data Inspector / Model Explorer, bottom Study Results | REST list endpoints | `tests/desktop/test_v6_engineering_suite.py`, desktop tests |
 | Excel/JSON per-grid export, column reorder/visibility, multi-column filter | CORE | PARTIAL | CSV/TSV + JSON report export; grid column chooser not built | CSV export implemented | report JSON endpoint | v6 tests; Excel/column chooser absent |
 
 ## MFS-13 — Data Management and Virtual Telemetry
@@ -159,7 +159,7 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 |---|---|---|---|---|---|---|
 | Deterministic virtual sensor engine (noise, missing, delay, bias, quality) | CORE | IMPLEMENTED | `simulation/virtual_sensors.py`, `configs/sensors.yaml`, `schemas/telemetry.py` | Asset Inspector quality fields | `GET /api/v1/grid/observability` | `tests/unit/test_virtual_sensors.py` |
 | Data ingestion, validation, normalization, aggregation and feature generation | CORE | IMPLEMENTED | `modules/*/feature_extractor.py`, `simulation/virtual_sensors.py`, `modules/state_estimation/grid_monitor.py` | live pipeline updates | pipeline / grid endpoints | unit and integration tests |
-| Dataset browser/import/export manager and preview UI | CORE | PARTIAL | scenario/format configs + telemetry CSV support; no dedicated desktop Dataset Manager dialog | — | — | `tests/unit/test_handoff_package.py` |
+| Dataset browser/import/export manager and preview UI (CSV/JSON/TXT/XLSX/SQLite/OpenDSS preview) | CORE | IMPLEMENTED | `desktop/workspace_dialogs.py` (`DatasetManagerDialog`, `read_dataset_file`) | Tools/File > Dataset Manager, import preview, topology/telemetry/dataset export | — | `tests/desktop/test_v6_engineering_suite.py` |
 | MQTT transport (broker or in-memory fallback) | CORE | IMPLEMENTED | `telemetry/mqtt_publisher.py`, `telemetry/mqtt_subscriber.py`, `telemetry/transport.py` | background telemetry bus | — | `tests/unit/test_telemetry_bus.py` (skips without live broker) |
 | Parquet/HDF5 import and external smart-meter dataset adapters | ADVANCED | ROADMAP | — | — | — | — |
 
@@ -169,7 +169,7 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 |---|---|---|---|---|---|---|
 | Alert generation for M1–M5, safety flags, simulated MCPTT escalation | CORE | IMPLEMENTED | `edge_runtime/decision_engine.py`, `edge_runtime/ecrio_adapter.py`, `schemas/alerts.py` | alarm tab, `AlarmTickerBar` component, SLD callouts | `GET /api/v1/alerts`, `/api/v1/alerts/{id}` | unit/integration tests, `tests/integration/test_stage1_fusion_offline.py` |
 | Alert list filters (severity/state/search), acknowledge/resolve/ack-all, locate on SLD, CSV export | CORE | IMPLEMENTED | `desktop/study_results.py`, `desktop/search_dialog.py` | `StudyResultsPanel` Alarms & Warnings tab | `POST /api/v1/alerts/{id}/acknowledge, /resolve` | `tests/desktop/test_v6_engineering_suite.py` |
-| Alert comments/assignment/reopen and full mobile/HUD preview dialogs | CORE | PARTIAL | backend mobile-card/glass-overlay endpoints exist; desktop editing limited to ack/resolve | alarms tab | `GET /api/v1/alerts/{id}/mobile-card`, `/glass-overlay` | backend tests |
+| Alert comments/assignment/reopen and full mobile/HUD preview dialogs | CORE | PARTIAL | backend mobile-card/glass-overlay endpoints exist; Event Log history viewer added; desktop editing limited to ack/resolve | Alarms tab + Event Log dialog | `GET /api/v1/alerts/{id}/mobile-card`, `/glass-overlay` | `tests/desktop/test_v6_engineering_suite.py`, backend tests |
 | Escalation policy editor and notification preferences UI | ADVANCED | ROADMAP | — | — | — | — |
 
 ## MFS-15 — Simulation Engine and Power-System Analysis
@@ -210,9 +210,9 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 
 | Item | Priority | Status | Implementation | Desktop widget / dialog | REST endpoint | Tests |
 |---|---|---|---|---|---|---|
-| Voltage unit (`pu`/`kV`), temperature (`C`/`F`), decimal precision, default speed | CORE | IMPLEMENTED | `desktop/project_store.py`, `desktop/tools_dialogs.py`, `desktop/study_results.py` | `PreferencesDialog`, Edit menu | — | `tests/desktop/test_v6_engineering_suite.py` |
+| 5-tab Preferences: engineering units, general/date/autosave, simulation, visualization, AI & database settings | CORE | IMPLEMENTED | `desktop/project_store.py`, `desktop/tools_dialogs.py`, `desktop/study_results.py` | `PreferencesDialog`, Edit/System Configuration | — | `tests/desktop/test_v6_engineering_suite.py` |
 | Simulation/sensor/solver YAML configuration | CORE | IMPLEMENTED | `configs/*.yaml`, `simulation/*`, `modules/*/config.py` | ribbon scenario/speed, Scenario Lab | `GET /api/v1/plugins` etc. | unit/integration tests |
-| Theme/language/number-format pickers, AI threshold/retention/backup settings UI | CORE | PARTIAL | light CAD theme fixed; config files exist; no comprehensive settings dialog | Preferences subset only | — | v6 preference tests |
+| Theme/language/number-format pickers, AI threshold/retention/backup settings UI | CORE | PARTIAL | light CAD theme fixed (single authentic Classic ETAP Light CAD theme); language stored in QSettings without full localization | 5-tab Preferences dialog persists all controls | — | v6 preference tests |
 | Multi-theme/dark theme and localization infrastructure | ADVANCED | ROADMAP | — | — | — | — |
 
 ## MFS-20 — Communication and Ecrio Integration
@@ -231,7 +231,7 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 |---|---|---|---|---|---|---|
 | Live environment/dependency/ONNX/feeder/OpenDSS/SQLite WAL/safety checks + JSON export | CORE | IMPLEMENTED | `desktop/tools_dialogs.py`, `desktop/worker.py` | `DiagnosticsDialog` (Tools menu) | `GET /health` | `tests/desktop/test_v6_engineering_suite.py` |
 | Structured backend diagnostics, heartbeat, latency metrics, store stats | CORE | IMPLEMENTED | `edge_runtime/ecrio_adapter.py`, `offline_store.py`, `onnx_plugin_host.py` | status bar, AI Model Manager summary | `GET /health`, `/api/v1/plugins` | unit/integration tests |
-| Full log viewer, CPU/memory/disk live charts, log export UI | CORE | PARTIAL | Python logging + diagnostics JSON; no live perf chart UI | Diagnostics dialog | — | v6 diagnostics tests |
+| Log viewer, activity buffer filter/export, API inspector, diagnostics JSON | CORE | PARTIAL | `desktop/workspace_dialogs.py` (`LogViewerDialog`, `APIInspectorDialog`), `desktop/tools_dialogs.py` | Tools > Log Viewer / API Inspector, Validation & System Diagnostics | `GET /health`, OpenAPI catalogue | `tests/desktop/test_v6_engineering_suite.py` |
 | Crash reporter / remote telemetry | FUTURE | ROADMAP | — | — | — | — |
 
 ## MFS-22 — User Experience and Productivity
@@ -273,7 +273,7 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 
 | Item | Priority | Status | Implementation | Desktop widget / dialog | REST endpoint | Tests |
 |---|---|---|---|---|---|---|
-| Built-in Help > shortcuts + engineering glossary, About & safety boundaries | CORE | IMPLEMENTED | `desktop/tools_dialogs.py`, `desktop/main_window.py` | `KeyboardShortcutsGlossaryDialog`, About | — | v6 desktop tests |
+| Built-in Help: User Manual, Technical Docs, Formula Reference, Supported Formats, FAQ/Troubleshooting, Version History, shortcuts/glossary, About | CORE | IMPLEMENTED | `desktop/workspace_dialogs.py` (`DocumentationDialog`), `desktop/tools_dialogs.py`, `desktop/main_window.py` | Help menu documentation centre, `KeyboardShortcutsGlossaryDialog`, About | — | `tests/desktop/test_v6_engineering_suite.py` |
 | Installation/user manual, architecture and technical docs, MFS | CORE | IMPLEMENTED | `README.md`, `docs/GRIDMIND_MASTER_FEATURE_SPECIFICATION.md`, `docs/handbook/*`, `docs/ARCHITECTURE.md` | — | `/docs` Swagger/OpenAPI | documentation presence checks |
 | Offline searchable manual, FAQ browser, troubleshooting wizard | CORE | PARTIAL | shortcuts/glossary + markdown docs; no full HTML help viewer | Help dialog | `/docs` | v6 tests |
 | Context-sensitive help walkthrough | ADVANCED | ROADMAP | — | — | — | — |
@@ -282,7 +282,7 @@ Statuses are recorded row-by-row in the traceability matrices below; `IMPLEMENTE
 
 | Item | Priority | Status | Implementation | Desktop widget / dialog | REST endpoint | Tests |
 |---|---|---|---|---|---|---|
-| Deterministic balanced 3-phase power, Ohm's law, per-unit impedance, NEMA VUF, ANSI C84.1, radial drop, bidirectional unit conversion | CORE | IMPLEMENTED | `desktop/engineering_calc.py` | `ElectricalCalcDialog` 4 tabs | — | `tests/desktop/test_v6_engineering_suite.py` |
+| Deterministic balanced 3-phase/single-phase power, energy/efficiency/loading/fault-current/reactive-compensation, per-unit impedance, NEMA VUF, ANSI C84.1, radial drop, bidirectional unit conversion | CORE | IMPLEMENTED | `desktop/engineering_calc.py` | `ElectricalCalcDialog` 4 tabs + Equation Calculator menu | — | `tests/desktop/test_v6_engineering_suite.py` |
 | Live engineering calculations in SLD tables/plots | CORE | IMPLEMENTED | `simulation/opendss_engine.py`, `reporting/exporter.py`, `desktop/plotting.py` | Load Flow/Thermal/State Est/Energy Loss | report endpoints | unit/integration/desktop tests |
 | Advanced short-circuit comparison, symmetrical components, reactive compensation, phasor/Sankey diagrams | ADVANCED | ROADMAP | — | — | — | — |
 

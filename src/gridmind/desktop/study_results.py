@@ -282,8 +282,10 @@ class StudyResultsPanel(QWidget):
         self.tabs.setCurrentIndex(self.inspector_tab_index)
 
     def select_tab(self, title: str) -> bool:
+        normalized = title.replace("&&", "&")
         for index in range(self.tabs.count()):
-            if self.tabs.tabText(index).startswith(title):
+            text = self.tabs.tabText(index).replace("&&", "&")
+            if text.startswith(normalized):
                 self.tabs.setCurrentIndex(index)
                 return True
         return False

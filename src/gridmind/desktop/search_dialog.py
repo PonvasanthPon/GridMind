@@ -176,10 +176,15 @@ def _edge_entry(edge: DigitalTwinEdge) -> SearchEntry:
 
 
 def filter_entries(
-    entries: Sequence[SearchEntry], *, query: str, category: str
+    entries: Sequence[SearchEntry],
+    *,
+    query: str,
+    category: str,
+    status_filter: str = "All",
 ) -> list[SearchEntry]:
     """Return deterministic filtered search results."""
     needle = query.strip().lower()
+    status_key = status_filter.strip().upper()
     filtered: list[SearchEntry] = []
     for entry in entries:
         if category != "All":
@@ -188,6 +193,8 @@ def filter_entries(
                     continue
             elif entry.category != category:
                 continue
+        if status_key != "ALL" and entry.status.upper() != status_key:
+            continue
         if needle and needle not in entry.search_text:
             continue
         filtered.append(entry)
@@ -206,6 +213,7 @@ class AssetSearchDialog(QDialog):
         on_select: Callable[[str], object] | None = None,
         initial_category: str = "All",
         initial_query: str = "",
+        initial_status: str = "All",
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Find Equipment / Bus / Alert")
@@ -234,6 +242,17 @@ class AssetSearchDialog(QDialog):
         if initial_category in SEARCH_CATEGORIES:
             self.category_combo.setCurrentText(initial_category)
         search_row.addWidget(self.category_combo)
+        search_row.addWidget(QLabel("Condition:"))
+        self.status_combo = QComboBox()
+        self.status_combo.addItems(
+            ["All", "NORMAL", "WARNING", "CRITICAL", "FAULTED", "OFFLINE", "ALARM"]
+        )
+        if initial_status in [
+            self.status_combo.itemText(index)
+            for index in range(self.status_combo.count())
+        ]:
+            self.status_combo.setCurrentText(initial_status)
+        search_row.addWidget(self.status_combo)
         layout.addLayout(search_row)
 
         self.results_table = QTableWidget()
@@ -285,6 +304,7 @@ class AssetSearchDialog(QDialog):
         self.query_edit.textChanged.connect(self.refresh_results)
         self.query_edit.returnPressed.connect(self.activate_current)
         self.category_combo.currentIndexChanged.connect(self.refresh_results)
+        self.status_combo.currentIndexChanged.connect(self.refresh_results)
         self.results_table.doubleClicked.connect(
             lambda _index: self.activate_current()
         )
@@ -322,6 +342,7 @@ class AssetSearchDialog(QDialog):
             self._entries,
             query=self.query_edit.text(),
             category=category,
+            status_filter=self.status_combo.currentText(),
         )
         self._visible_entries = filtered
         self.results_table.setRowCount(len(filtered))

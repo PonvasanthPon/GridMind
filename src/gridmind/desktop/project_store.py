@@ -276,6 +276,27 @@ class ProjectStore:
         )
         self._settings.sync()
 
+    def load_extended_settings(self) -> dict[str, object]:
+        """Load optional general/simulation/visualization/AI/DB settings."""
+        raw = self._settings.value(f"{self.PREF_PREFIX}/extended_json", "{}")
+        if not isinstance(raw, str):
+            return {}
+        try:
+            decoded: object = json.loads(raw)
+        except ValueError:
+            return {}
+        if not isinstance(decoded, dict):
+            return {}
+        return {str(key): value for key, value in decoded.items()}
+
+    def save_extended_settings(self, values: dict[str, object]) -> None:
+        """Persist extended workstation settings as validated JSON in QSettings."""
+        self._settings.setValue(
+            f"{self.PREF_PREFIX}/extended_json",
+            json.dumps(values, sort_keys=True),
+        )
+        self._settings.sync()
+
 
 def default_project(preferences: ProjectPreferences | None = None) -> GridMindProjectFile:
     """Return a fresh default IEEE 13 Scenario A project."""

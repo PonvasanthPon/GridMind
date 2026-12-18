@@ -363,3 +363,27 @@ def make_symbol_pixmap(key: str, width: int = 72, height: int = 40) -> QPixmap:
         painter.drawLine(QPointF(cx, cy - 7.0), QPointF(cx, cy + 7.0))
     painter.end()
     return pixmap
+
+
+def make_brand_logo_pixmap(size: int = 48) -> QPixmap:
+    """Return the 2x HiDPI GRIDMIND caduceus-busbar brand mark."""
+    pixmap = QPixmap(size * 2, size * 2)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    pixmap.setDevicePixelRatio(2.0)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    rect = QRectF(1.5, 1.5, float(size) - 3.0, float(size) - 3.0)
+    painter.setPen(QPen(QColor(CAD_STROKE), 1.8))
+    painter.setBrush(QBrush(QColor("#FFFFFF")))
+    painter.drawRoundedRect(rect, 4.0, 4.0)
+    painter.setPen(QPen(QColor(CAD_ACCENT), 2.6))
+    painter.drawLine(QPointF(7.0, size * 0.34), QPointF(size - 7.0, size * 0.34))
+    painter.drawLine(QPointF(7.0, size * 0.68), QPointF(size - 7.0, size * 0.68))
+    painter.setPen(QPen(QColor(CAD_STROKE), 1.5))
+    for x in (size * 0.28, size * 0.50, size * 0.72):
+        painter.drawLine(QPointF(x, size * 0.23), QPointF(x, size * 0.79))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QBrush(QColor(CAD_ACCENT)))
+    painter.drawEllipse(QPointF(size * 0.50, size * 0.51), 3.0, 3.0)
+    painter.end()
+    return pixmap

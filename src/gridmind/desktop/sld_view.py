@@ -1108,6 +1108,15 @@ class SingleLineDiagramView(QGraphicsView):
         self.label_items: list[DiagramLabelItem] = []
         self.contour_item: VoltageContourItem | None = None
         self.selection_halo: QGraphicsRectItem | None = None
+        self.isolated_asset_id: str | None = None
+        self.layer_visibility: dict[str, bool] = {
+            "buses": True,
+            "transformers": True,
+            "der": True,
+            "loads": True,
+            "switches": True,
+            "lines": True,
+        }
         self.highlighted_edge_ids: set[str] = set()
         self._path_highlight_asset: str | None = None
         self.last_focused_asset_id: str | None = None
@@ -1399,6 +1408,7 @@ class SingleLineDiagramView(QGraphicsView):
 
         self._resolve_label_collisions()
         self._update_label_visibility()
+        self._apply_layer_visibility()
         if self._path_highlight_asset is not None:
             self.highlight_connected_path(self._path_highlight_asset)
         bounds = self._scene.itemsBoundingRect().adjusted(-18.0, -18.0, 18.0, 18.0)
@@ -1723,6 +1733,91 @@ class SingleLineDiagramView(QGraphicsView):
             switch_item.set_path_highlighted(False)
         self._scene.update()
 
+    # --------------------------- layer / isolation ------------------------- #
+    def _node_layer(self, asset_type: str) -> str:
+        if asset_type == "SUBSTATION":
+            return "buses"
+        if asset_type == "TRANSFORMER":
+            return "transformers"
+        if asset_type in ("PV_DER", "WIND_DER", "BESS"):
+            return "der"
+        if asset_type == "CONSUMER_LOAD":
+            return "loads"
+        return "buses"
+
+    def _apply_layer_visibility(self) -> None:
+        for item in self.node_items.values():
+            layer = self._node_layer(str(item.payload.get("asset_type", "BUS")))
+            item.setVisible(bool(self.layer_visibility.get(layer, True)))
+        for edge_item in self.edge_items.values():
+            edge_type = str(edge_item.payload.get("edge_type", "FEEDER_LINE"))
+            layer = (
+                "switches"
+                if edge_type in ("SECTIONALIZING_SWITCH", "TIE_SWITCH")
+                else "lines"
+            )
+            edge_item.setVisible(bool(self.layer_visibility.get(layer, True)))
+        for switch_item in self.switch_items.values():
+            switch_item.setVisible(bool(self.layer_visibility.get("switches", True)))
+
+    def set_layer_visible(self, layer: str, visible: bool) -> bool:
+        key = layer.strip().lower()
+        if key not in self.layer_visibility:
+            return False
+        self.layer_visibility[key] = bool(visible)
+        self._apply_layer_visibility()
+        self._scene.update()
+        return True
+
+    def isolate_asset(self, asset_id: str) -> set[str]:
+        """Dim everything except the selected asset and connected neighbourhood."""
+        item: ElectricalAssetItem | None = self.node_items.get(asset_id)
+        if item is None:
+            item = self.edge_items.get(asset_id)
+        if item is None:
+            item = self.switch_items.get(asset_id)
+        if item is None or self._topology is None:
+            return set()
+        keep_nodes: set[str] = set()
+        keep_edges: set[str] = set()
+        if asset_id in self.node_items:
+            keep_nodes.add(asset_id)
+            for edge in self._topology.edges:
+                if edge.from_node == asset_id or edge.to_node == asset_id:
+                    keep_edges.add(edge.edge_id)
+                    keep_nodes.add(edge.from_node)
+                    keep_nodes.add(edge.to_node)
+        else:
+            keep_edges.add(asset_id)
+            edge_match = next(
+                (edge for edge in self._topology.edges if edge.edge_id == asset_id),
+                None,
+            )
+            if edge_match is not None:
+                keep_nodes.add(edge_match.from_node)
+                keep_nodes.add(edge_match.to_node)
+        self.isolated_asset_id = asset_id
+        for node_id, node_item in self.node_items.items():
+            node_item.setOpacity(1.0 if node_id in keep_nodes else 0.10)
+        for edge_id, edge_item in self.edge_items.items():
+            edge_item.setOpacity(1.0 if edge_id in keep_edges else 0.12)
+        for switch_id, switch_item in self.switch_items.items():
+            switch_item.setOpacity(1.0 if switch_id in keep_edges else 0.12)
+        self._scene.update()
+        return keep_nodes | keep_edges
+
+    def clear_isolation(self) -> None:
+        self.isolated_asset_id = None
+        for node_item in self.node_items.values():
+            node_item.setOpacity(1.0)
+        for edge_item in self.edge_items.values():
+            edge_item.setOpacity(1.0)
+        for switch_item in self.switch_items.values():
+            switch_item.setOpacity(1.0)
+        if self._active_filter is not None:
+            self.set_asset_filter(self._active_filter)
+        self._scene.update()
+
     # --------------------------- context menu ------------------------------ #
     def asset_id_at_view_pos(self, pos: QPoint) -> str | None:
         """Resolve the topmost electrical asset at a viewport position."""
@@ -1793,6 +1888,8 @@ class SingleLineDiagramView(QGraphicsView):
         zoom_action = menu.addAction("Zoom to Asset")
         highlight_action = menu.addAction("Highlight Connected Path")
         clear_action = menu.addAction("Clear Path Highlight")
+        isolate_action = menu.addAction("Isolate Asset / Feeder")
+        clear_isolation_action = menu.addAction("Clear Isolation")
         menu.addSeparator()
         overload_action = menu.addAction("Inject Overload (+25%)")
         fault_action = menu.addAction("Inject Fault at Bus")
@@ -1812,6 +1909,12 @@ class SingleLineDiagramView(QGraphicsView):
         )
         clear_action.triggered.connect(
             lambda _checked=False: self.clear_path_highlight()
+        )
+        isolate_action.triggered.connect(
+            lambda _checked=False, aid=asset_id: self.isolate_asset(aid)
+        )
+        clear_isolation_action.triggered.connect(
+            lambda _checked=False: self.clear_isolation()
         )
         overload_action.triggered.connect(
             lambda _checked=False, aid=asset_id: self.inject_overload_requested.emit(aid)
@@ -1837,6 +1940,25 @@ class SingleLineDiagramView(QGraphicsView):
         labels_action.setCheckable(True)
         labels_action.setChecked(self._options.show_labels)
         menu.addSeparator()
+        layers_menu = menu.addMenu("Asset Layers")
+        self._layer_menu_actions = {}
+        for layer_key, layer_title in (
+            ("buses", "Buses & Substations"),
+            ("transformers", "Transformers & Regulators"),
+            ("der", "DER & Battery Storage"),
+            ("loads", "Consumer Loads"),
+            ("switches", "Breakers & Switches"),
+            ("lines", "Lines & Cables"),
+        ):
+            layer_action = layers_menu.addAction(layer_title)
+            layer_action.setCheckable(True)
+            layer_action.setChecked(bool(self.layer_visibility.get(layer_key, True)))
+            layer_action.toggled.connect(
+                lambda checked, key=layer_key: self._toggle_layer_from_menu(
+                    key, checked
+                )
+            )
+            self._layer_menu_actions[layer_key] = layer_action
         find_action = menu.addAction("Find Equipment... (Ctrl+F)")
 
         fit_action.triggered.connect(
@@ -1860,6 +1982,19 @@ class SingleLineDiagramView(QGraphicsView):
             lambda _checked=False: self.find_equipment_requested.emit()
         )
         return menu
+
+    def _toggle_layer_from_menu(self, layer: str, checked: bool) -> None:
+        self.set_layer_visible(layer, checked)
+        self.view_option_changed.emit(f"layer:{layer}", checked)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            asset_id = self.asset_id_at_view_pos(event.position().toPoint())
+            if asset_id is not None:
+                self.asset_inspect_requested.emit(asset_id)
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802
         asset_id = self.asset_id_at_view_pos(event.pos())

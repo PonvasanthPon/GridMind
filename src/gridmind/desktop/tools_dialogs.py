@@ -25,6 +25,7 @@ import PySide6
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -214,7 +216,7 @@ class ProjectPropertiesDialog(QDialog):
 # Preferences
 # --------------------------------------------------------------------------- #
 class PreferencesDialog(QDialog):
-    """Engineering display preferences (units, precision, default speed)."""
+    """Engineering display, general, simulation, visualization, AI & DB settings."""
 
     preferences_changed: Signal = Signal(object)
 
@@ -222,17 +224,25 @@ class PreferencesDialog(QDialog):
         self,
         preferences: ProjectPreferences | None = None,
         parent: QWidget | None = None,
+        *,
+        extended: dict[str, object] | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Preferences — Engineering Display & Playback")
-        self.setMinimumWidth(440)
+        self.setWindowTitle("Preferences — Engineering & Workstation Settings")
+        self.setMinimumSize(660, 560)
         self._original = preferences or ProjectPreferences()
+        self._extended = dict(extended or {})
         self._emitting = False
         layout = QVBoxLayout(self)
         layout.setSpacing(8)
 
-        form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
+
+        # ---- tab 1: engineering units (live typed preferences) ---- #
+        units_tab = QWidget()
+        units_form = QFormLayout(units_tab)
+        units_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         self.voltage_combo = QComboBox()
         self.voltage_combo.addItem("p.u.", "pu")
         self.voltage_combo.addItem("kV", "kV")
@@ -245,20 +255,167 @@ class PreferencesDialog(QDialog):
         self.speed_combo = QComboBox()
         for speed in ("1x", "2x", "5x", "10x"):
             self.speed_combo.addItem(speed, speed)
-        form.addRow("Voltage display:", self.voltage_combo)
-        form.addRow("Temperature display:", self.temp_combo)
-        form.addRow("Decimal precision:", self.precision_combo)
-        form.addRow("Default playback speed:", self.speed_combo)
-        layout.addLayout(form)
-
-        info = QLabel(
-            "Preferences are persisted in QSettings and saved into .gmd project "
-            "files. Voltage/temperature/decimal changes apply immediately to Asset "
-            "Inspector and Study Results tables."
+        units_form.addRow("Voltage display:", self.voltage_combo)
+        units_form.addRow("Temperature display:", self.temp_combo)
+        units_form.addRow("Decimal precision:", self.precision_combo)
+        units_form.addRow("Default playback speed:", self.speed_combo)
+        units_info = QLabel(
+            "Unit and precision changes apply immediately to Asset Inspector and "
+            "Study Results tables, persist in QSettings and save into .gmd projects."
         )
-        info.setWordWrap(True)
-        info.setStyleSheet(f"color: {TEXT_SECONDARY};")
-        layout.addWidget(info)
+        units_info.setWordWrap(True)
+        units_info.setStyleSheet(f"color: {TEXT_SECONDARY};")
+        units_form.addRow(units_info)
+        self.tabs.addTab(units_tab, "Engineering Units")
+
+        # ---- tab 2: general ---- #
+        general_tab = QWidget()
+        general_form = QFormLayout(general_tab)
+        general_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItem("Classic ETAP Light CAD", "light_cad")
+        self.language_combo = QComboBox()
+        self.language_combo.addItems(["English", "English (US)"])
+        self.date_format_combo = QComboBox()
+        self.date_format_combo.addItems(["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY"])
+        self.time_format_combo = QComboBox()
+        self.time_format_combo.addItems(["24-hour", "12-hour"])
+        self.project_dir_edit = QLineEdit()
+        self.export_dir_edit = QLineEdit()
+        self.report_dir_edit = QLineEdit()
+        self.autosave_spin = QSpinBox()
+        self.autosave_spin.setRange(0, 120)
+        self.autosave_spin.setSuffix(" min (0 = off)")
+        self.startup_behavior_combo = QComboBox()
+        self.startup_behavior_combo.addItems(
+            ["Pre-step IEEE 13 Scenario A (step 1, PAUSED)", "Start IDLE at step 0"]
+        )
+        self.notification_check = QCheckBox("Enable in-app alert notifications")
+        self.notification_check.setChecked(True)
+        general_form.addRow("Application theme:", self.theme_combo)
+        general_form.addRow("Language:", self.language_combo)
+        general_form.addRow("Date format:", self.date_format_combo)
+        general_form.addRow("Time format:", self.time_format_combo)
+        general_form.addRow("Default project location:", self.project_dir_edit)
+        general_form.addRow("Default export location:", self.export_dir_edit)
+        general_form.addRow("Default report location:", self.report_dir_edit)
+        general_form.addRow("Autosave interval:", self.autosave_spin)
+        general_form.addRow("Startup simulation behaviour:", self.startup_behavior_combo)
+        general_form.addRow("Notifications:", self.notification_check)
+        self.tabs.addTab(general_tab, "General")
+
+        # ---- tab 3: simulation ---- #
+        sim_tab = QWidget()
+        sim_form = QFormLayout(sim_tab)
+        sim_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.duration_spin = QSpinBox()
+        self.duration_spin.setRange(1, 960)
+        self.duration_spin.setValue(96)
+        self.duration_spin.setSuffix(" steps")
+        self.resolution_combo = QComboBox()
+        self.resolution_combo.addItems(["15 minutes", "1 minute", "1 hour"])
+        self.missing_data_spin = QDoubleSpinBox()
+        self.missing_data_spin.setRange(0.0, 50.0)
+        self.missing_data_spin.setSuffix(" %")
+        self.noise_spin = QDoubleSpinBox()
+        self.noise_spin.setRange(0.0, 10.0)
+        self.noise_spin.setDecimals(2)
+        self.noise_spin.setValue(1.0)
+        self.noise_spin.setSuffix(" %")
+        self.solver_combo = QComboBox()
+        self.solver_combo.addItems(["OpenDSS three-phase unbalanced (authoritative)"])
+        self.logging_combo = QComboBox()
+        self.logging_combo.addItems(["INFO", "DEBUG", "WARNING", "ERROR"])
+        self.retention_spin = QSpinBox()
+        self.retention_spin.setRange(1, 3650)
+        self.retention_spin.setValue(30)
+        self.retention_spin.setSuffix(" days")
+        sim_form.addRow("Default simulation duration:", self.duration_spin)
+        sim_form.addRow("Time resolution:", self.resolution_combo)
+        sim_form.addRow("Default missing data:", self.missing_data_spin)
+        sim_form.addRow("Measurement noise:", self.noise_spin)
+        sim_form.addRow("Solver:", self.solver_combo)
+        sim_form.addRow("Logging level:", self.logging_combo)
+        sim_form.addRow("Output retention:", self.retention_spin)
+        self.tabs.addTab(sim_tab, "Simulation")
+
+        # ---- tab 4: visualization ---- #
+        vis_tab = QWidget()
+        vis_form = QFormLayout(vis_tab)
+        vis_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.grid_dots_check = QCheckBox("Show white-canvas CAD grid dots")
+        self.grid_dots_check.setChecked(True)
+        self.contour_check = QCheckBox("Enable voltage contour overlay by default")
+        self.contour_check.setChecked(False)
+        self.labels_check = QCheckBox("Show telemetry labels by default")
+        self.labels_check.setChecked(True)
+        self.chart_refresh_spin = QSpinBox()
+        self.chart_refresh_spin.setRange(1, 60)
+        self.chart_refresh_spin.setValue(1)
+        self.chart_refresh_spin.setSuffix(" s")
+        self.chart_animation_check = QCheckBox("Enable chart updates")
+        self.chart_animation_check.setChecked(True)
+        self.legend_visibility_check = QCheckBox("Show plot legends")
+        self.legend_visibility_check.setChecked(True)
+        self.axis_visibility_check = QCheckBox("Show plot axes")
+        self.axis_visibility_check.setChecked(True)
+        self.line_thickness_spin = QDoubleSpinBox()
+        self.line_thickness_spin.setRange(0.5, 5.0)
+        self.line_thickness_spin.setSingleStep(0.25)
+        self.line_thickness_spin.setValue(1.75)
+        self.line_thickness_spin.setSuffix(" px")
+        vis_form.addRow("Grid diagram:", self.grid_dots_check)
+        vis_form.addRow("Contour:", self.contour_check)
+        vis_form.addRow("Network labels:", self.labels_check)
+        vis_form.addRow("Chart refresh interval:", self.chart_refresh_spin)
+        vis_form.addRow("Chart updates:", self.chart_animation_check)
+        vis_form.addRow("Legends:", self.legend_visibility_check)
+        vis_form.addRow("Axes:", self.axis_visibility_check)
+        vis_form.addRow("Graph line thickness:", self.line_thickness_spin)
+        self.tabs.addTab(vis_tab, "Visualization")
+
+        # ---- tab 5: AI & database ---- #
+        ai_tab = QWidget()
+        ai_form = QFormLayout(ai_tab)
+        ai_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        self.confidence_spin = QDoubleSpinBox()
+        self.confidence_spin.setRange(0.05, 1.0)
+        self.confidence_spin.setSingleStep(0.05)
+        self.confidence_spin.setValue(0.50)
+        self.anomaly_spin = QDoubleSpinBox()
+        self.anomaly_spin.setRange(0.05, 1.0)
+        self.anomaly_spin.setSingleStep(0.05)
+        self.anomaly_spin.setValue(0.60)
+        self.inference_interval_spin = QSpinBox()
+        self.inference_interval_spin.setRange(1, 96)
+        self.inference_interval_spin.setValue(1)
+        self.inference_interval_spin.setSuffix(" step(s)")
+        self.prediction_horizon_spin = QSpinBox()
+        self.prediction_horizon_spin.setRange(1, 96)
+        self.prediction_horizon_spin.setValue(4)
+        self.prediction_horizon_spin.setSuffix(" steps")
+        self.model_dir_edit = QLineEdit("data/models")
+        self.model_dir_edit.setReadOnly(True)
+        self.db_path_edit = QLineEdit("Local SQLite WAL edge store (runtime)")
+        self.db_path_edit.setReadOnly(True)
+        self.db_retention_spin = QSpinBox()
+        self.db_retention_spin.setRange(1, 3650)
+        self.db_retention_spin.setValue(30)
+        self.db_retention_spin.setSuffix(" days")
+        self.backup_combo = QComboBox()
+        self.backup_combo.addItems(["Manual", "Daily", "Weekly", "On exit"])
+        self.auto_load_check = QCheckBox("Auto-load verified ONNX models on startup")
+        self.auto_load_check.setChecked(True)
+        ai_form.addRow("Confidence threshold:", self.confidence_spin)
+        ai_form.addRow("Anomaly threshold:", self.anomaly_spin)
+        ai_form.addRow("Inference interval:", self.inference_interval_spin)
+        ai_form.addRow("Prediction horizon:", self.prediction_horizon_spin)
+        ai_form.addRow("Model storage location:", self.model_dir_edit)
+        ai_form.addRow("Database connection:", self.db_path_edit)
+        ai_form.addRow("Database retention:", self.db_retention_spin)
+        ai_form.addRow("Backup frequency:", self.backup_combo)
+        ai_form.addRow("Model loading:", self.auto_load_check)
+        self.tabs.addTab(ai_tab, "AI & Database")
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
@@ -269,6 +426,7 @@ class PreferencesDialog(QDialog):
         layout.addWidget(buttons)
 
         self.set_preferences(self._original)
+        self.set_extended_settings(self._extended)
         for combo in (
             self.voltage_combo,
             self.temp_combo,
@@ -293,7 +451,7 @@ class PreferencesDialog(QDialog):
             self._emitting = False
 
     def preferences(self) -> ProjectPreferences:
-        """Return preferences represented by current controls."""
+        """Return typed engineering preferences represented by current controls."""
         voltage = self.voltage_combo.currentData()
         temp = self.temp_combo.currentData()
         precision = self.precision_combo.currentData()
@@ -314,6 +472,113 @@ class PreferencesDialog(QDialog):
                 str(speed) if isinstance(speed, str) else "1x",
             ),
         )
+
+    def set_extended_settings(self, values: dict[str, object]) -> None:
+        """Restore optional general/simulation/visualization/AI/DB controls."""
+        if isinstance(values.get("language"), str):
+            self.language_combo.setCurrentText(str(values["language"]))
+        if isinstance(values.get("date_format"), str):
+            self.date_format_combo.setCurrentText(str(values["date_format"]))
+        if isinstance(values.get("time_format"), str):
+            self.time_format_combo.setCurrentText(str(values["time_format"]))
+        for key, edit in (
+            ("project_dir", self.project_dir_edit),
+            ("export_dir", self.export_dir_edit),
+            ("report_dir", self.report_dir_edit),
+        ):
+            raw = values.get(key)
+            if isinstance(raw, str):
+                edit.setText(raw)
+        integer_controls: tuple[tuple[str, QSpinBox], ...] = (
+            ("autosave_minutes", self.autosave_spin),
+            ("default_duration", self.duration_spin),
+            ("chart_refresh_s", self.chart_refresh_spin),
+            ("inference_interval", self.inference_interval_spin),
+            ("prediction_horizon", self.prediction_horizon_spin),
+            ("db_retention_days", self.db_retention_spin),
+            ("output_retention_days", self.retention_spin),
+        )
+        for key, int_spin in integer_controls:
+            raw = values.get(key)
+            if isinstance(raw, int) and not isinstance(raw, bool):
+                int_spin.setValue(raw)
+        float_controls: tuple[tuple[str, QDoubleSpinBox], ...] = (
+            ("missing_data_pct", self.missing_data_spin),
+            ("noise_pct", self.noise_spin),
+            ("line_thickness_px", self.line_thickness_spin),
+            ("confidence_threshold", self.confidence_spin),
+            ("anomaly_threshold", self.anomaly_spin),
+        )
+        for key, float_spin in float_controls:
+            raw = values.get(key)
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                float_spin.setValue(float(raw))
+        bool_controls: tuple[tuple[str, QCheckBox], ...] = (
+            ("notifications", self.notification_check),
+            ("show_grid_dots", self.grid_dots_check),
+            ("voltage_contour", self.contour_check),
+            ("show_telemetry_labels", self.labels_check),
+            ("chart_updates", self.chart_animation_check),
+            ("show_legends", self.legend_visibility_check),
+            ("show_axes", self.axis_visibility_check),
+            ("auto_load_models", self.auto_load_check),
+        )
+        for key, checkbox in bool_controls:
+            raw = values.get(key)
+            if isinstance(raw, bool):
+                checkbox.setChecked(raw)
+        if isinstance(values.get("resolution"), str):
+            self.resolution_combo.setCurrentText(str(values["resolution"]))
+        if isinstance(values.get("logging_level"), str):
+            self.logging_combo.setCurrentText(str(values["logging_level"]))
+        if isinstance(values.get("backup_frequency"), str):
+            self.backup_combo.setCurrentText(str(values["backup_frequency"]))
+        startup_raw = values.get("startup_behavior")
+        if isinstance(startup_raw, int) and not isinstance(startup_raw, bool):
+            self.startup_behavior_combo.setCurrentIndex(
+                max(
+                    0,
+                    min(
+                        self.startup_behavior_combo.count() - 1,
+                        startup_raw,
+                    ),
+                )
+            )
+
+    def extended_settings(self) -> dict[str, object]:
+        """Return extended settings for QSettings persistence."""
+        return {
+            "language": self.language_combo.currentText(),
+            "date_format": self.date_format_combo.currentText(),
+            "time_format": self.time_format_combo.currentText(),
+            "project_dir": self.project_dir_edit.text().strip(),
+            "export_dir": self.export_dir_edit.text().strip(),
+            "report_dir": self.report_dir_edit.text().strip(),
+            "autosave_minutes": int(self.autosave_spin.value()),
+            "startup_behavior": int(self.startup_behavior_combo.currentIndex()),
+            "notifications": self.notification_check.isChecked(),
+            "default_duration": int(self.duration_spin.value()),
+            "resolution": self.resolution_combo.currentText(),
+            "missing_data_pct": float(self.missing_data_spin.value()),
+            "noise_pct": float(self.noise_spin.value()),
+            "logging_level": self.logging_combo.currentText(),
+            "output_retention_days": int(self.retention_spin.value()),
+            "show_grid_dots": self.grid_dots_check.isChecked(),
+            "voltage_contour": self.contour_check.isChecked(),
+            "show_telemetry_labels": self.labels_check.isChecked(),
+            "chart_refresh_s": int(self.chart_refresh_spin.value()),
+            "chart_updates": self.chart_animation_check.isChecked(),
+            "show_legends": self.legend_visibility_check.isChecked(),
+            "show_axes": self.axis_visibility_check.isChecked(),
+            "line_thickness_px": float(self.line_thickness_spin.value()),
+            "confidence_threshold": float(self.confidence_spin.value()),
+            "anomaly_threshold": float(self.anomaly_spin.value()),
+            "inference_interval": int(self.inference_interval_spin.value()),
+            "prediction_horizon": int(self.prediction_horizon_spin.value()),
+            "db_retention_days": int(self.db_retention_spin.value()),
+            "backup_frequency": self.backup_combo.currentText(),
+            "auto_load_models": self.auto_load_check.isChecked(),
+        }
 
     def _on_control_changed(self, _index: int) -> None:
         if self._emitting:
@@ -561,12 +826,14 @@ class AIModelManagerDialog(QDialog):
         self.run_all_button = QPushButton("Run All 8 Smoke Tests")
         self.run_all_button.setProperty("accent", "true")
         self.refresh_button = QPushButton("Reload Host")
+        self.export_metadata_button = QPushButton("Export Metadata JSON…")
         self.smoke_summary_label = QLabel("No smoke inference executed yet")
         self.smoke_summary_label.setFont(mono_font(8))
         self.smoke_summary_label.setStyleSheet(f"color: {TEXT_SECONDARY};")
         actions.addWidget(self.run_selected_button)
         actions.addWidget(self.run_all_button)
         actions.addWidget(self.refresh_button)
+        actions.addWidget(self.export_metadata_button)
         actions.addWidget(self.smoke_summary_label, 1)
         layout.addLayout(actions)
 
@@ -608,6 +875,7 @@ class AIModelManagerDialog(QDialog):
             lambda: self.run_all_smoke_tests()
         )
         self.refresh_button.clicked.connect(self.load_host)
+        self.export_metadata_button.clicked.connect(self._export_metadata_dialog)
 
     # ------------------------------ inventory ------------------------------ #
     def load_host(self) -> None:
@@ -697,6 +965,62 @@ class AIModelManagerDialog(QDialog):
     @property
     def model_records(self) -> list[OnnxModelRecord]:
         return list(self._records)
+
+    def export_metadata_json(self, path: str | Path) -> Path:
+        """Export model inventory, SHA-256 verification and smoke metrics JSON."""
+        dest = Path(path)
+        if dest.suffix.lower() != ".json":
+            dest = dest.with_suffix(".json")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "exported_at_utc": datetime.now(UTC).isoformat(),
+            "gridmind_version": __version__,
+            "integration_mode": "GENERIC_OPEN_API_EMULATION",
+            "proprietary_sdk_used": False,
+            "host_loaded_count": self.loaded_count,
+            "verified_count": self.verified_count,
+            "providers": list(self.host.providers) if self.host is not None else [],
+            "models": [
+                {
+                    "plugin_id": record.plugin_id,
+                    "model_file": record.model_file,
+                    "pillar": record.pillar,
+                    "input_shape": record.input_shape,
+                    "output_shape": record.output_shape,
+                    "size_bytes": record.size_bytes,
+                    "sha256_expected": record.expected_sha256,
+                    "sha256_actual": record.actual_sha256,
+                    "status": record.status,
+                    "loaded": record.loaded,
+                }
+                for record in self._records
+            ],
+            "smoke_inference": [
+                {
+                    "plugin_id": result.plugin_id,
+                    "passed": result.passed,
+                    "latency_ms": result.latency_ms,
+                    "output_shape": result.output_shape,
+                    "top_output_name": result.top_output_name,
+                    "top_output_value": result.top_output_value,
+                    "status": result.status,
+                }
+                for result in self.last_smoke_results.values()
+            ],
+        }
+        dest.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        self.smoke_summary_label.setText(f"Model metadata exported → {dest}")
+        return dest
+
+    def _export_metadata_dialog(self) -> None:
+        filename, _selected = QFileDialog.getSaveFileName(
+            self,
+            "Export ONNX Model Metadata JSON",
+            str(Path.home() / "gridmind_model_metadata.json"),
+            "JSON files (*.json)",
+        )
+        if filename:
+            self.export_metadata_json(filename)
 
     @property
     def verified_count(self) -> int:

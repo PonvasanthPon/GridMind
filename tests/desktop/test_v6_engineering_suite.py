@@ -18,25 +18,33 @@ from PySide6.QtWidgets import QApplication
 
 from gridmind.desktop import __version__
 from gridmind.desktop.engineering_calc import (
+    balanced_three_phase_fault_current_a,
     c_to_f,
     convert_unit,
+    efficiency_pct,
+    energy_consumption_kwh,
     f_to_c,
     hp_to_kw,
     kv_to_v,
     kva_to_mva,
     kw_to_hp,
     kw_to_mw,
+    loading_percentage,
     mva_to_kva,
     mw_to_kw,
     ohm_per_km_to_ohm_per_mile,
     ohm_per_mile_to_ohm_per_km,
     per_unit_impedance,
+    percentage_voltage_deviation,
     radial_voltage_drop,
+    reactive_compensation_kvar,
+    single_phase_power,
     three_phase_power,
     v_to_kv,
     voltage_unbalance_nema,
 )
 from gridmind.desktop.main_window import GridMindMainWindow
+from gridmind.desktop.navigation import DESTINATION_KEYS, NavigationSidebar
 from gridmind.desktop.project_store import (
     GridMindProjectFile,
     ProjectPreferences,
@@ -49,6 +57,19 @@ from gridmind.desktop.tools_dialogs import (
     DiagnosticsDialog,
     ElectricalCalcDialog,
     KeyboardShortcutsGlossaryDialog,
+    PreferencesDialog,
+)
+from gridmind.desktop.workspace_dialogs import (
+    APIInspectorDialog,
+    DataExplorerDialog,
+    DatasetManagerDialog,
+    DocumentationDialog,
+    EventLogDialog,
+    LogViewerDialog,
+    ReportCatalogDialog,
+    SimulationConfigDialog,
+    SimulationHistoryDialog,
+    read_dataset_file,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -476,6 +497,16 @@ def test_ai_model_manager_verifies_and_runs_smoke_inference_all_8(
         selected = dialog.run_smoke_inference()
         assert selected is not None and selected.plugin_id == "ntl_ranker"
         assert selected.passed is True
+        metadata_path = dialog.export_metadata_json(tmp_path / "model_metadata")
+        assert metadata_path == tmp_path / "model_metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        assert metadata["gridmind_version"] == "6.0.0"
+        assert metadata["host_loaded_count"] == 8
+        assert metadata["verified_count"] == 8
+        assert len(metadata["models"]) == 8
+        assert len(metadata["smoke_inference"]) == 8
+        assert all(item["status"] == "VERIFIED" for item in metadata["models"])
+        assert all(item["passed"] for item in metadata["smoke_inference"])
 
 
 # --------------------------------------------------------------------------- #
@@ -536,6 +567,27 @@ def test_engineering_calculations_exact_numeric_results() -> None:
     assert ohm_per_mile_to_ohm_per_km(1.609344) == pytest.approx(1.0)
     assert convert_unit(10.0, "kW", "MW") == pytest.approx(0.01)
     assert convert_unit(convert_unit(12.0, "C", "F"), "F", "C") == pytest.approx(12.0)
+    single = single_phase_power(230.0, 10.0, 0.8)
+    assert single.s_va == pytest.approx(2300.0)
+    assert single.p_w == pytest.approx(1840.0)
+    assert single.q_var == pytest.approx(1380.0)
+    assert single.z_ohm == pytest.approx(23.0)
+    assert energy_consumption_kwh(2.5, 4.0) == pytest.approx(10.0)
+    assert efficiency_pct(900.0, 1000.0) == pytest.approx(90.0)
+    assert percentage_voltage_deviation(1.05) == pytest.approx(5.0)
+    assert percentage_voltage_deviation(0.95) == pytest.approx(-5.0)
+    assert loading_percentage(850.0, 1000.0) == pytest.approx(85.0)
+    assert balanced_three_phase_fault_current_a(11.0, 1.0) == pytest.approx(
+        11000.0 / math.sqrt(3.0)
+    )
+    expected_comp = 1000.0 * (
+        math.tan(math.acos(0.8)) - math.tan(math.acos(0.95))
+    )
+    assert reactive_compensation_kvar(1000.0, 0.8, 0.95) == pytest.approx(
+        expected_comp
+    )
+    with pytest.raises(ValueError):
+        reactive_compensation_kvar(1000.0, 0.9, 0.8)
     with pytest.raises(ValueError):
         convert_unit(1.0, "kW", "V")
     with pytest.raises(ValueError):
@@ -946,3 +998,449 @@ def test_master_feature_specification_and_help_dialog_coverage(
         for shortcut in ("Ctrl+N", "Ctrl+O", "Ctrl+S", "Ctrl+F", "F5", "Ctrl+0"):
             assert shortcut in shortcuts
         assert KeyboardShortcutsGlossaryDialog is not None
+
+
+# --------------------------------------------------------------------------- #
+# 9. Full navigation sidebar, expanded menus, 16-card overview and clock
+# --------------------------------------------------------------------------- #
+def test_full_navigation_menus_overview_dashboard_and_shell_status(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    with _open_window(tmp_path) as window:
+        assert window.navigation_sidebar.destination_keys() == list(DESTINATION_KEYS)
+        assert len(DESTINATION_KEYS) == 15
+        assert window.left_tabs.count() == 3
+        assert isinstance(window.left_tabs.widget(2), NavigationSidebar)
+        assert window.windowIcon().isNull() is False
+        assert window.action_fullscreen.shortcut().toString() == "F11"
+        menu_titles = [action.text() for action in window.menuBar().actions()]
+        for title in (
+            "&File",
+            "&Edit",
+            "&Study",
+            "&Simulation",
+            "&View",
+            "&Tools",
+            "&Reports",
+            "&Help",
+        ):
+            assert title in menu_titles
+        required_actions = (
+            "action_new_project",
+            "action_open_project",
+            "action_save_project",
+            "action_save_project_as",
+            "action_import_project",
+            "action_export_project",
+            "action_import_grid_model",
+            "action_export_grid_model",
+            "action_import_dataset",
+            "action_export_dataset",
+            "action_generate_report",
+            "action_print",
+            "action_project_properties",
+            "action_undo",
+            "action_redo",
+            "action_cut",
+            "action_copy",
+            "action_paste",
+            "action_delete",
+            "action_select_all",
+            "action_search",
+            "action_find_equipment",
+            "action_find_network_element",
+            "action_preferences",
+            "action_view_event_log",
+            "action_view_model_explorer",
+            "action_fullscreen",
+            "action_stop",
+            "action_restart",
+            "action_accelerate",
+            "action_scenario_parameters",
+            "action_simulation_config",
+            "action_simulation_history",
+            "action_dataset_manager",
+            "action_model_inspector",
+            "action_data_inspector",
+            "action_network_model_editor",
+            "action_parameter_editor",
+            "action_equation_calculator",
+            "action_log_viewer",
+            "action_api_inspector",
+            "action_ai_model_manager",
+            "action_engineering_calc",
+            "action_diagnostics",
+            "action_report_catalog",
+            "action_user_manual",
+            "action_technical_docs",
+            "action_shortcuts_glossary",
+            "action_version_info",
+            "action_about",
+        )
+        for attr in required_actions:
+            assert hasattr(window, attr), attr
+        assert len(window.report_menu_actions) == 8
+        assert len(window.view_navigation_actions) == 9
+        assert window.connection_label.text().startswith("Internal Services:")
+        assert "Notifications:" in window.notification_label.text()
+        assert window.system_time_label.text().startswith("System:")
+        assert window.action_zoom_in.shortcut().toString() == "Ctrl++"
+        window.show()
+        qapp.processEvents()
+
+        window.navigation_sidebar.trigger_destination("overview")
+        qapp.processEvents()
+        assert window.current_study_mode == "overview"
+        assert window.study_stack.currentWidget() is window.overview_screen
+        overview = window.overview_screen
+        assert len(overview.kpi_cards) == 16
+        for key in (
+            "health",
+            "substations",
+            "feeders",
+            "transformers",
+            "consumers",
+            "demand",
+            "generation",
+            "renewable",
+            "battery_capacity",
+            "battery_energy",
+            "anomalies",
+            "critical_alerts",
+            "loading",
+            "faults",
+            "suspicious",
+            "losses",
+        ):
+            assert key in overview.kpi_cards
+            assert overview.kpi_cards[key].value_label.text() != "—"
+        assert overview.critical_assets_table.rowCount() >= 1
+        assert overview.events_table.rowCount() >= 1
+        assert len(overview.balance_plot.getPlotItem().listDataItems()) >= 2
+        assert overview.severity_plot.getPlotItem().items
+        assert window.top_splitter.sizes()[1] > window.top_splitter.sizes()[0]
+
+        window.navigation_sidebar.trigger_destination("asset_explorer")
+        assert window.left_tabs.currentWidget() is window.project_explorer
+        window.navigation_sidebar.trigger_destination("simulation_results")
+        assert window.study_results.tabs.currentIndex() == 0
+        window.navigation_sidebar.trigger_destination("alarms")
+        assert window.study_results.tabs.currentIndex() == window.study_results.alarms_tab_index
+        window.navigation_sidebar.trigger_destination("transformer")
+        assert window.current_study_mode == "thermal"
+        window.navigation_sidebar.trigger_destination("reports")
+        assert window.current_study_mode == "reports"
+
+        # Status-filtered global search and SLD isolation/layer interactions.
+        search = window.show_find_dialog("Buses")
+        search.status_combo.setCurrentText("NORMAL")
+        assert search.result_count >= 1
+        search.status_combo.setCurrentText("FAULTED")
+        assert search.result_count == 0
+        search.close()
+        view = window.sld_view
+        kept = view.isolate_asset("bus:632")
+        assert len(kept) >= 2
+        assert view.isolated_asset_id == "bus:632"
+        view.clear_isolation()
+        assert view.isolated_asset_id is None
+        assert view.set_layer_visible("loads", False) is True
+        assert view.layer_visibility["loads"] is False
+        load_nodes = [
+            item for item in view.node_items.values()
+            if item.payload.get("asset_type") == "CONSUMER_LOAD"
+        ]
+        assert load_nodes and all(not item.isVisible() for item in load_nodes)
+        view.set_layer_visible("loads", True)
+        assert all(item.isVisible() for item in load_nodes)
+
+        # Simulation controls.
+        window.restart_simulation()
+        assert window.last_bundle is not None
+        assert window.last_bundle.simulation.current_step == 1
+        assert window.last_bundle.simulation.status == "PAUSED"
+        before_speed = window.speed_combo.currentData()
+        window.accelerate_simulation()
+        assert window.speed_combo.currentData() != before_speed
+        window.stop_playback()
+        assert window.last_bundle.simulation.status == "PAUSED"
+        window.action_fullscreen.setChecked(True)
+        qapp.processEvents()
+        assert window.isFullScreen() is True
+        window.action_fullscreen.setChecked(False)
+        qapp.processEvents()
+        assert window.isFullScreen() is False
+        assert "Simulation" in "\n".join(window.activity_log)
+
+
+# --------------------------------------------------------------------------- #
+# 10. Dataset Manager, Data Inspector, Event Log, API/Log and Simulation tools
+# --------------------------------------------------------------------------- #
+def test_dataset_data_inspector_event_api_log_and_simulation_dialogs(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    del qapp
+    with _open_window(tmp_path) as window:
+        window.switch_study_mode("scenario_lab")
+        window.scenario_lab_screen.inject("TRANSFORMER_OVERLOAD")
+
+        dataset_dialog = window.show_dataset_manager()
+        assert isinstance(dataset_dialog, DatasetManagerDialog)
+        assert dataset_dialog.datasets_table.rowCount() >= 14
+        csv_path = tmp_path / "sample.csv"
+        csv_path.write_text("asset,kw\nb1,10\nb2,20\n", encoding="utf-8")
+        csv_dataset = dataset_dialog.import_dataset(csv_path)
+        assert csv_dataset.columns == ["asset", "kw"]
+        assert len(csv_dataset.rows) == 2
+        json_path = tmp_path / "sample.json"
+        json_path.write_text(
+            json.dumps([{"id": 1, "status": "NORMAL"}, {"id": 2, "status": "CRITICAL"}]),
+            encoding="utf-8",
+        )
+        json_dataset = dataset_dialog.import_dataset(json_path)
+        assert json_dataset.columns == ["id", "status"]
+        assert len(json_dataset.rows) == 2
+        txt_path = tmp_path / "notes.txt"
+        txt_path.write_text("line one\nline two\n", encoding="utf-8")
+        assert len(read_dataset_file(txt_path).rows) == 2
+        sqlite_path = tmp_path / "sample.sqlite"
+        import sqlite3
+
+        connection = sqlite3.connect(sqlite_path)
+        connection.execute("CREATE TABLE telemetry (bus TEXT, kw REAL)")
+        connection.execute("INSERT INTO telemetry VALUES ('632', 120.5)")
+        connection.commit()
+        connection.close()
+        assert read_dataset_file(sqlite_path).columns == ["bus", "kw"]
+        sql_dataset = dataset_dialog.import_dataset(sqlite_path)
+        assert len(sql_dataset.rows) == 1
+        # Minimal XLSX created from standard OOXML parts.
+        import zipfile
+
+        xlsx_path = tmp_path / "sheet.xlsx"
+        with zipfile.ZipFile(xlsx_path, "w") as archive:
+            archive.writestr(
+                "xl/worksheets/sheet1.xml",
+                '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                '<row r="1"><c r="A1" t="inlineStr"><is><t>bus</t></is></c>'
+                '<c r="B1" t="inlineStr"><is><t>kw</t></is></c></row>'
+                '<row r="2"><c r="A2" t="inlineStr"><is><t>632</t></is></c>'
+                '<c r="B2"><v>117.7</v></c></row>'
+                "</sheetData></worksheet>",
+            )
+        xlsx_dataset = dataset_dialog.import_dataset(xlsx_path)
+        assert xlsx_dataset.columns == ["bus", "kw"]
+        assert xlsx_dataset.rows[0][0] == "632"
+        assert dataset_dialog.preview_table.rowCount() >= 1
+        topology_path = dataset_dialog.export_topology_json(tmp_path / "topology.json")
+        topology_payload = json.loads(topology_path.read_text(encoding="utf-8"))
+        assert topology_payload["feeder_id"] == "ieee13"
+        assert len(topology_payload["topology"]["nodes"]) == 39
+        telemetry_path = dataset_dialog.export_telemetry_csv(tmp_path / "telemetry.csv")
+        assert "sim_step" in telemetry_path.read_text(encoding="utf-8").splitlines()[0]
+        dataset_csv = dataset_dialog.export_dataset_csv(csv_dataset, tmp_path / "copy.csv")
+        assert dataset_csv.read_text(encoding="utf-8").splitlines() == [
+            "asset,kw",
+            "b1,10",
+            "b2,20",
+        ]
+
+        explorer = window.show_data_explorer("Buses")
+        assert isinstance(explorer, DataExplorerDialog)
+        assert len(explorer.table_names) == 30
+        assert explorer.data_table.rowCount() == 15
+        expected_tables = {
+            "Buses",
+            "Transformers",
+            "Feeders",
+            "Distribution Lines",
+            "Substations",
+            "Switches",
+            "Circuit Breakers",
+            "Consumers & Loads",
+            "Solar Generation",
+            "Wind Generation",
+            "Battery Storage",
+            "Virtual Sensors",
+            "Voltage Measurements",
+            "Transformer Measurements",
+            "Transformer Anomalies",
+            "Fault Events",
+            "FLISR Incidents",
+            "State Estimation",
+            "Estimation Errors",
+            "Renewable Forecast",
+            "Battery Dispatch",
+            "Energy Accounting",
+            "Suspicious Consumption",
+            "NTL Cases",
+            "Active Alerts",
+            "Alert History",
+            "Event History",
+            "Cross-Module Decisions",
+            "Simulation History",
+            "Data Quality",
+        }
+        assert expected_tables == set(explorer.table_names)
+        row_total = explorer.data_table.rowCount()
+        explorer.filter_edit.setText("632")
+        visible = explorer.visible_row_count()
+        assert 0 < visible < row_total
+        explorer.filter_edit.setText("")
+        assert explorer.visible_row_count() == row_total
+        assert explorer.select_table("Active Alerts") is True
+        assert explorer.data_table.rowCount() >= 1
+        assert explorer.select_table("Renewable Forecast") is True
+        assert explorer.data_table.rowCount() == 16
+        assert explorer.select_table("Cross-Module Decisions") is True
+        assert explorer.data_table.rowCount() >= 1
+        csv_export = explorer.export_current_csv(tmp_path / "table.csv")
+        assert csv_export.is_file()
+        json_export = explorer.export_current_json(tmp_path / "table.json")
+        exported = json.loads(json_export.read_text(encoding="utf-8"))
+        assert exported["table"] == "Cross-Module Decisions"
+        assert len(exported["rows"]) == explorer.data_table.rowCount()
+        assert "REAL_TIME_SIMULATED_TELEMETRY" in json.dumps(exported)
+
+        event_log = window.show_event_log()
+        assert isinstance(event_log, EventLogDialog)
+        assert event_log.events_table.rowCount() >= 2
+        event_log.category_combo.setCurrentText("ALERT")
+        assert event_log.events_table.rowCount() >= 1
+        event_log.category_combo.setCurrentText("All")
+        events_csv = event_log.export_csv(tmp_path / "events.csv")
+        assert "Event ID" in events_csv.read_text(encoding="utf-8").splitlines()[0]
+
+        api_dialog = window.show_api_inspector()
+        assert isinstance(api_dialog, APIInspectorDialog)
+        assert len(api_dialog.endpoint_rows) == 39
+        assert "38 paths" in api_dialog.summary_label.text()
+        assert "39 operations" in api_dialog.summary_label.text()
+        assert "GENERIC_OPEN_API_EMULATION" in " ".join(
+            label.text()
+            for label in api_dialog.findChildren(type(api_dialog.summary_label))
+        )
+
+        log_dialog = window.show_log_viewer()
+        assert isinstance(log_dialog, LogViewerDialog)
+        log_text = log_dialog.log_view.toPlainText()
+        assert "GRIDMIND Desktop startup" in log_text
+        log_dialog.filter_edit.setText("startup")
+        assert "startup" in log_dialog.log_view.toPlainText().lower()
+        exported_log = log_dialog.export_log(tmp_path / "session.log")
+        assert "startup" in exported_log.read_text(encoding="utf-8").lower()
+
+        history_dialog = window.show_simulation_history()
+        assert isinstance(history_dialog, SimulationHistoryDialog)
+        assert history_dialog.history_table.rowCount() >= 1
+        history_csv = history_dialog.export_csv(tmp_path / "history.csv")
+        assert history_csv.is_file()
+
+        config_dialog = window.show_simulation_config()
+        assert isinstance(config_dialog, SimulationConfigDialog)
+        assert config_dialog.severity_spin.value() == pytest.approx(1.0)
+        assert config_dialog.fault_type_combo.count() == 3
+        assert config_dialog.duration_spin.value() >= 1.0
+
+        docs = window.show_documentation("User Manual")
+        assert isinstance(docs, DocumentationDialog)
+        assert docs.tabs.count() == 6
+        assert docs.tabs.currentIndex() == 0
+        combined = docs.combined_text()
+        for token in (
+            "One-Line Diagram",
+            "IEEE C57.91",
+            "NEMA voltage unbalance factor",
+            "Native project: .gmd",
+            "auto_disconnect=False",
+            "v6.0.0",
+        ):
+            assert token in combined
+
+        catalog = window.show_report_catalog()
+        assert isinstance(catalog, ReportCatalogDialog)
+        assert len(catalog.templates) == 51
+        catalog.filter_combo.setCurrentText("Transformer")
+        assert catalog.template_table.rowCount() == 6
+        assert window.open_report_scope("m2_fault_flisr") is True
+        assert window.current_study_mode == "reports"
+        assert window.reports_screen.scope_combo.currentData() == "m2_fault_flisr"
+
+
+# --------------------------------------------------------------------------- #
+# 11. Extended 5-tab preferences persistence and visualization apply
+# --------------------------------------------------------------------------- #
+def test_extended_five_tab_preferences_persist_and_apply(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    del qapp
+    with _open_window(tmp_path) as window:
+        dialog = window.show_preferences_dialog()
+        assert dialog.tabs.count() == 5
+        assert [dialog.tabs.tabText(i) for i in range(5)] == [
+            "Engineering Units",
+            "General",
+            "Simulation",
+            "Visualization",
+            "AI & Database",
+        ]
+        dialog.date_format_combo.setCurrentText("DD/MM/YYYY")
+        dialog.time_format_combo.setCurrentText("12-hour")
+        dialog.project_dir_edit.setText(str(tmp_path / "projects"))
+        dialog.export_dir_edit.setText(str(tmp_path / "exports"))
+        dialog.report_dir_edit.setText(str(tmp_path / "reports"))
+        dialog.autosave_spin.setValue(15)
+        dialog.duration_spin.setValue(120)
+        dialog.resolution_combo.setCurrentText("1 minute")
+        dialog.missing_data_spin.setValue(2.5)
+        dialog.noise_spin.setValue(1.5)
+        dialog.logging_combo.setCurrentText("DEBUG")
+        dialog.grid_dots_check.setChecked(False)
+        dialog.contour_check.setChecked(True)
+        dialog.labels_check.setChecked(False)
+        dialog.chart_refresh_spin.setValue(5)
+        dialog.line_thickness_spin.setValue(2.25)
+        dialog.confidence_spin.setValue(0.65)
+        dialog.anomaly_spin.setValue(0.70)
+        dialog.inference_interval_spin.setValue(2)
+        dialog.prediction_horizon_spin.setValue(8)
+        dialog.backup_combo.setCurrentText("Daily")
+        dialog.auto_load_check.setChecked(False)
+        dialog.accept()
+        extended = window.project_store.load_extended_settings()
+        assert extended["date_format"] == "DD/MM/YYYY"
+        assert extended["time_format"] == "12-hour"
+        assert extended["project_dir"] == str(tmp_path / "projects")
+        assert extended["export_dir"] == str(tmp_path / "exports")
+        assert extended["report_dir"] == str(tmp_path / "reports")
+        assert extended["autosave_minutes"] == 15
+        assert extended["default_duration"] == 120
+        assert extended["resolution"] == "1 minute"
+        assert extended["missing_data_pct"] == pytest.approx(2.5)
+        assert extended["noise_pct"] == pytest.approx(1.5)
+        assert extended["logging_level"] == "DEBUG"
+        assert extended["show_grid_dots"] is False
+        assert extended["voltage_contour"] is True
+        assert extended["show_telemetry_labels"] is False
+        assert extended["chart_refresh_s"] == 5
+        assert extended["line_thickness_px"] == pytest.approx(2.25)
+        assert extended["confidence_threshold"] == pytest.approx(0.65)
+        assert extended["anomaly_threshold"] == pytest.approx(0.70)
+        assert extended["inference_interval"] == 2
+        assert extended["prediction_horizon"] == 8
+        assert extended["backup_frequency"] == "Daily"
+        assert extended["auto_load_models"] is False
+        assert window.sld_view.options.show_grid_dots is False
+        assert window.sld_view.options.voltage_contour is True
+        assert window.sld_view.options.show_labels is False
+        # Reopening restores extended settings from QSettings.
+        reopened = PreferencesDialog(
+            window.preferences,
+            window,
+            extended=window.project_store.load_extended_settings(),
+        )
+        assert reopened.date_format_combo.currentText() == "DD/MM/YYYY"
+        assert reopened.autosave_spin.value() == 15
+        assert reopened.grid_dots_check.isChecked() is False
+        assert reopened.contour_check.isChecked() is True
+        assert reopened.auto_load_check.isChecked() is False

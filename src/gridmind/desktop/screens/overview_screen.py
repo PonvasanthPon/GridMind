@@ -88,26 +88,46 @@ class OverviewScreen(BaseScreen):
                 unit="/100",
                 subtitle="Weighted M1-M5 composite",
             ),
+            "substations": KpiCard("Substations", subtitle="Simulated source substations"),
+            "feeders": KpiCard("Distribution Feeders", subtitle="Active feeder models"),
             "transformers": KpiCard("Monitored Transformers", subtitle="OpenDSS feeder fleet"),
+            "consumers": KpiCard("Connected Consumers", subtitle="Simulated load points"),
+            "demand": KpiCard("Electrical Demand", unit="kW", subtitle="Total connected load"),
+            "generation": KpiCard("Total Generation", unit="kW", subtitle="Import + DER + storage"),
+            "renewable": KpiCard("Renewable Generation", unit="kW", subtitle="PV + Wind dispatch"),
+            "battery_capacity": KpiCard(
+                "Battery Capacity", unit="kWh", subtitle="Installed BESS energy"
+            ),
+            "battery_energy": KpiCard(
+                "Battery Energy", unit="kWh", subtitle="Available stored energy"
+            ),
             "anomalies": KpiCard("Active Anomalies", subtitle="WARNING / CRITICAL / OFFLINE"),
+            "critical_alerts": KpiCard("Critical Alerts", subtitle="Unresolved CRITICAL alerts"),
             "loading": KpiCard(
                 "Network Loading",
                 unit="%",
                 subtitle="Peak branch / transformer loading",
             ),
-            "renewable": KpiCard("Renewable Generation", unit="kW", subtitle="PV + Wind dispatch"),
-            "bess": KpiCard("Battery SoC", unit="%", subtitle="Mean BESS state of charge"),
             "faults": KpiCard("Active Faults", subtitle="FLISR advisory only"),
+            "suspicious": KpiCard("Suspicious Discrepancies", subtitle="Audit-only NTL cases"),
             "losses": KpiCard("AT&C / Suspected NTL", unit="%", subtitle="RDSS energy accounting"),
         }
         order = (
             "health",
+            "substations",
+            "feeders",
             "transformers",
-            "anomalies",
-            "loading",
+            "consumers",
+            "demand",
+            "generation",
             "renewable",
-            "bess",
+            "battery_capacity",
+            "battery_energy",
+            "anomalies",
+            "critical_alerts",
+            "loading",
             "faults",
+            "suspicious",
             "losses",
         )
         for index, key in enumerate(order):
@@ -143,7 +163,35 @@ class OverviewScreen(BaseScreen):
         middle.addWidget(loops_box, 2)
         layout.addLayout(middle, 1)
 
-        # --------------------------- events table -------------------------- #
+        # --------------------- charts + critical assets -------------------- #
+        analytics_row = QHBoxLayout()
+        analytics_row.setSpacing(10)
+        balance_box = QGroupBox("Generation vs Consumption — Timeline")
+        balance_layout = QVBoxLayout(balance_box)
+        self.balance_plot = make_plot(
+            title="Generation vs Consumption (Simulated Telemetry)",
+            left_label="Power (kW)",
+            bottom_label="Simulation step",
+            legend=True,
+            min_height=180,
+        )
+        balance_layout.addWidget(self.balance_plot)
+        analytics_row.addWidget(balance_box, 3)
+
+        severity_box = QGroupBox("Alert Severity Distribution")
+        severity_layout = QVBoxLayout(severity_box)
+        self.severity_plot = make_plot(
+            title="Alert Severity Distribution",
+            left_label="Alerts",
+            bottom_label="Severity",
+            min_height=180,
+        )
+        severity_layout.addWidget(self.severity_plot)
+        analytics_row.addWidget(severity_box, 2)
+        layout.addLayout(analytics_row, 1)
+
+        lower_row = QHBoxLayout()
+        lower_row.setSpacing(10)
         events_box = QGroupBox("Recent Events Summary")
         events_layout = QVBoxLayout(events_box)
         self.events_table = QTableWidget()
@@ -151,9 +199,21 @@ class OverviewScreen(BaseScreen):
             self.events_table,
             ["Time", "Severity", "Module", "Asset", "Summary"],
         )
-        self.events_table.setMinimumHeight(140)
+        self.events_table.setMinimumHeight(155)
         events_layout.addWidget(self.events_table)
-        layout.addWidget(events_box, 1)
+        lower_row.addWidget(events_box, 3)
+
+        critical_box = QGroupBox("Top Critical Assets")
+        critical_layout = QVBoxLayout(critical_box)
+        self.critical_assets_table = QTableWidget()
+        configure_table(
+            self.critical_assets_table,
+            ["Asset", "Type", "Health", "Loading %", "Hot-Spot °C", "Risk"],
+        )
+        self.critical_assets_table.setMinimumHeight(155)
+        critical_layout.addWidget(self.critical_assets_table)
+        lower_row.addWidget(critical_box, 2)
+        layout.addLayout(lower_row, 1)
 
         # ------------------------- safety guardrails ----------------------- #
         self.safety_strip = QFrame()
@@ -227,11 +287,6 @@ class OverviewScreen(BaseScreen):
             if replay is not None
             else float(topology.bess_soc_pct)
         )
-        self.kpi_cards["bess"].set_value(
-            f"{bess_soc:.1f}",
-            subtitle="Mean fleet SoC",
-            color=ENERGIZED_NORMAL if bess_soc >= 25.0 else WARNING_RANGE_A,
-        )
         faults = (
             (1 if replay.flisr_fault_detected else 0)
             if replay is not None
@@ -256,6 +311,104 @@ class OverviewScreen(BaseScreen):
             f"{atc:.2f} / {ntl:.2f}",
             subtitle="AT&C loss / suspected NTL",
             color=WARNING_RANGE_A if ntl > 2.0 else TEXT_SECONDARY,
+        )
+        nodes = list(topology.nodes)
+        substation_count = sum(
+            1 for node in nodes if node.asset_type == "SUBSTATION"
+        )
+        consumer_count = sum(
+            1 for node in nodes if node.asset_type == "CONSUMER_LOAD"
+        )
+        transformer_count = sum(
+            1 for node in nodes if node.asset_type == "TRANSFORMER"
+        )
+        total_demand_kw = 0.0
+        bess_capacity_kwh = 0.0
+        bess_energy_kwh = 0.0
+        for node in nodes:
+            details = node.inspector_details
+            if node.asset_type == "CONSUMER_LOAD":
+                total_demand_kw += self._as_float(details.get("actual_kw"), 0.0)
+            elif node.asset_type == "BESS":
+                capacity = self._as_float(
+                    details.get("energy_kwh", details.get("capacity_kwh", 0.0)), 0.0
+                )
+                soc = self._as_float(details.get("soc_pct", bess_soc), bess_soc)
+                bess_capacity_kwh += capacity
+                bess_energy_kwh += capacity * max(0.0, min(100.0, soc)) / 100.0
+        if total_demand_kw <= 0.0 and replay is not None:
+            total_demand_kw = float(replay.load_kw)
+        elif total_demand_kw <= 0.0 and bundle.history:
+            total_demand_kw = float(bundle.history[-1].load_kw)
+        total_generation_kw = renewable
+        if bundle.latest_output is not None and bundle.latest_output.dispatch_plan is not None:
+            plan = bundle.latest_output.dispatch_plan
+            total_generation_kw += max(0.0, float(plan.expected_peak_reduction_pct))
+        if bundle.latest_output is not None and bundle.history:
+            total_generation_kw = max(
+                renewable, float(bundle.history[-1].substation_import_kw)
+            )
+        critical_alert_count = sum(
+            1 for alert in bundle.alerts if alert.severity.value == "CRITICAL"
+        )
+        suspicious_count = len(bundle.ntl_cases.cases)
+        renewable_available = max(
+            float(bundle.microgrid_status.pv_available_kw)
+            + float(bundle.microgrid_status.wind_available_kw),
+            0.0,
+        )
+        renewable_util_pct = (
+            renewable / renewable_available * 100.0
+            if renewable_available > 0.0
+            else float(bundle.microgrid_status.renewable_self_consumption_pct)
+        )
+        self.kpi_cards["substations"].set_value(
+            str(substation_count), subtitle="Utility source substations",
+            color=ENERGIZED_NORMAL,
+        )
+        self.kpi_cards["feeders"].set_value(
+            "1" if topology.feeder_id else "0",
+            subtitle=f"IEEE {topology.feeder_id.replace('ieee', '')}-Node model",
+            color=ACCENT,
+        )
+        self.kpi_cards["transformers"].set_value(
+            str(max(transformer_count, int(topology.monitored_transformers))),
+            subtitle=f"{len(topology.nodes)} nodes / {len(topology.edges)} edges",
+            color=ENERGIZED_NORMAL,
+        )
+        self.kpi_cards["consumers"].set_value(
+            str(consumer_count), subtitle="Residential / commercial / industrial",
+            color=ENERGIZED_NORMAL,
+        )
+        self.kpi_cards["demand"].set_value(
+            f"{total_demand_kw:,.1f}",
+            subtitle="Sum of connected load demand",
+            color=ACCENT,
+        )
+        self.kpi_cards["generation"].set_value(
+            f"{total_generation_kw:,.1f}",
+            subtitle="Substation import + PV/wind + BESS",
+            color=ACCENT,
+        )
+        self.kpi_cards["battery_capacity"].set_value(
+            f"{bess_capacity_kwh:,.0f}",
+            subtitle="Installed BESS energy capacity",
+            color=ACCENT,
+        )
+        self.kpi_cards["battery_energy"].set_value(
+            f"{bess_energy_kwh:,.1f}",
+            subtitle=f"Available stored energy · SoC {bess_soc:.1f}%",
+            color=ENERGIZED_NORMAL if bess_soc >= 25.0 else WARNING_RANGE_A,
+        )
+        self.kpi_cards["critical_alerts"].set_value(
+            str(critical_alert_count),
+            subtitle=f"{len(bundle.alerts)} total alerts",
+            color=FAULT_CRITICAL if critical_alert_count else ENERGIZED_NORMAL,
+        )
+        self.kpi_cards["suspicious"].set_value(
+            str(suspicious_count),
+            subtitle=f"Audit-only · renewable util {renewable_util_pct:.1f}%",
+            color=WARNING_RANGE_A if suspicious_count else ENERGIZED_NORMAL,
         )
 
         # 5-module table.
@@ -373,6 +526,99 @@ class OverviewScreen(BaseScreen):
         self.events_table.resizeColumnsToContents()
         self.events_table.horizontalHeader().setStretchLastSection(True)
         self.events_table.setProperty("rowCount", len(event_rows))
+
+        # Generation vs consumption trend and alert severity distribution.
+        balance_item = self.balance_plot.getPlotItem()
+        balance_item.clear()
+        balance_item.addLegend()
+        history = list(bundle.history)
+        if history:
+            steps = [float(entry.sim_step) for entry in history]
+            balance_item.plot(
+                steps,
+                [float(entry.substation_import_kw) for entry in history],
+                pen=pg.mkPen(ACCENT, width=1.8),
+                name="Substation import kW",
+            )
+            balance_item.plot(
+                steps,
+                [float(entry.load_kw) for entry in history],
+                pen=pg.mkPen(FAULT_CRITICAL, width=1.8),
+                name="Load demand kW",
+            )
+            balance_item.plot(
+                steps,
+                [
+                    float(entry.pv_generation_kw) + float(entry.wind_generation_kw)
+                    for entry in history
+                ],
+                pen=pg.mkPen(ENERGIZED_NORMAL, width=1.8),
+                name="Renewable kW",
+            )
+        elif replay is not None:
+            balance_item.plot(
+                [float(replay.sim_step)],
+                [float(replay.substation_import_kw)],
+                pen=pg.mkPen(ACCENT, width=1.8),
+                name="Substation import kW",
+            )
+            balance_item.plot(
+                [float(replay.sim_step)],
+                [float(replay.load_kw)],
+                pen=pg.mkPen(FAULT_CRITICAL, width=1.8),
+                name="Load demand kW",
+            )
+        severity_item = self.severity_plot.getPlotItem()
+        severity_item.clear()
+        severities = ("INFO", "WARNING", "HIGH", "CRITICAL")
+        severity_counts = [
+            sum(1 for alert in bundle.alerts if alert.severity.value == sev)
+            for sev in severities
+        ]
+        bars = pg.BarGraphItem(
+            x=list(range(len(severities))),
+            height=[float(value) for value in severity_counts],
+            width=0.62,
+            brushes=[severity_color(sev) for sev in severities],
+            pen=None,
+        )
+        severity_item.addItem(bars)
+        severity_item.getAxis("bottom").setTicks(
+            [[(index, sev) for index, sev in enumerate(severities)]]
+        )
+        severity_item.getAxis("bottom").setStyle(tickFont=mono_font(6))
+        severity_item.setYRange(
+            0.0, float(max(severity_counts) + 1 if severity_counts else 1)
+        )
+
+        # Top critical assets from M1 fleet.
+        fleet_assets = list(bundle.fleet.assets) if bundle.fleet is not None else []
+        ranked = sorted(
+            fleet_assets,
+            key=lambda item: (item.health_index, -item.load_factor_k, item.asset_id),
+        )[:8]
+        if ranked:
+            set_table_rows(
+                self.critical_assets_table,
+                [
+                    [
+                        risk.asset_id,
+                        "Transformer",
+                        f"{risk.health_index:.1f}",
+                        f"{risk.load_factor_k * 100.0:.1f}",
+                        f"{risk.hot_spot_c:.1f}",
+                        risk.risk_level.value,
+                    ]
+                    for risk in ranked
+                ],
+            )
+        else:
+            set_table_rows(
+                self.critical_assets_table,
+                [["—", "—", "—", "—", "—", "NORMAL"]],
+            )
+        self.critical_assets_table.resizeColumnsToContents()
+        self.critical_assets_table.horizontalHeader().setStretchLastSection(True)
 
     @staticmethod
     def _as_float(value: object, default: float) -> float:
