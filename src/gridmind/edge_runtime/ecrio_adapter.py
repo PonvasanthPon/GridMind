@@ -3183,6 +3183,20 @@ class EcrioAdapterService:
             except (ValueError, KeyError) as exc:
                 raise AdapterValidationError(str(exc)) from exc
 
+    def get_interactive_replay_history(self) -> list[SimulationTimelineEntry]:
+        """Return the complete recorded timeline for the live simulator."""
+        with self._scenario_lock:
+            if self._interactive_controller is None:
+                return []
+            return self._interactive_controller.replay_history()
+
+    def get_latest_edge_output(self) -> EdgeStepOutput | None:
+        """Return the latest fused edge pipeline output, if any."""
+        with self._scenario_lock:
+            if self._interactive_controller is None:
+                return None
+            return self._interactive_controller.last_output
+
     def export_report(
         self, scope: ReportScope, fmt: ReportFormat
     ) -> "ReportExportResult":
