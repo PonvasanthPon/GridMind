@@ -115,13 +115,15 @@ class PillLabel(QLabel):
         """Set the pill text and tint its border/background from ``color``."""
         self.setText(text)
         tint = QColor(color)
-        background = QColor(tint)
-        background.setAlpha(38)
+        base = QColor(BG_CARD)
+        mix = 0.20
+        red = int(base.red() * (1.0 - mix) + tint.red() * mix)
+        green = int(base.green() * (1.0 - mix) + tint.green() * mix)
+        blue = int(base.blue() * (1.0 - mix) + tint.blue() * mix)
         self.setStyleSheet(
             f"QLabel {{ color: {color}; border: 1px solid {color}; "
-            f"background-color: rgba({background.red()}, {background.green()}, "
-            f"{background.blue()}, {background.alpha()}); border-radius: 9px; "
-            "padding: 3px 10px; font-weight: 700; }}"
+            f"background-color: rgb({red}, {green}, {blue}); border-radius: 9px; "
+            "padding: 3px 10px; font-weight: 700; }"
         )
 
 
