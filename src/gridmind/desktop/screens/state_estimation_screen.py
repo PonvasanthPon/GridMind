@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import math
-
-import pyqtgraph as pg
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -15,15 +11,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from gridmind.desktop.plotting import plot_three_phase_profile
 from gridmind.desktop.screens.base import BaseScreen
-from gridmind.desktop.theme import (
-    ACCENT,
-    FAULT_CRITICAL,
-    OPEN_BREAKER_GREEN,
-    TEXT_SECONDARY,
-    WARNING_RANGE_A,
-    mono_font,
-)
+from gridmind.desktop.theme import TEXT_SECONDARY, mono_font
 from gridmind.desktop.widgets import configure_table, make_plot, set_table_rows
 from gridmind.desktop.worker import DesktopStateBundle, SimulationEngineBridge
 from gridmind.edge_runtime.ecrio_adapter import (
@@ -78,11 +68,12 @@ class StateEstimationScreen(BaseScreen):
         layout.addWidget(self.audit_result_label)
 
         self.voltage_plot = make_plot(
-            title="3-Phase Bus Voltage Profile (Va / Vb / Vc)",
+            title="Three-Phase Bus Voltage Profile (p.u.)",
             left_label="Voltage (p.u.)",
-            bottom_label="Bus Index",
+            bottom_label="Bus ID",
             legend=True,
             min_height=165,
+            rotate_bottom_ticks=-35.0,
         )
         layout.addWidget(self.voltage_plot, 1)
 
@@ -156,35 +147,13 @@ class StateEstimationScreen(BaseScreen):
         for branch in grid.reverse_power_flow_branches:
             reverse_buses.add(str(branch.from_bus).lower())
             reverse_buses.add(str(branch.to_bus).lower())
-        plot_item = self.voltage_plot.getPlotItem()
-        plot_item.clear()
-        plot_item.addLegend()
-        if buses:
-            xs = [float(index) for index in range(len(buses))]
-            colors = {"A": ACCENT, "B": FAULT_CRITICAL, "C": OPEN_BREAKER_GREEN}
-            for phase in ("A", "B", "C"):
-                values = [
-                    float(bus.estimated_v_pu[phase])
-                    if phase in bus.estimated_v_pu
-                    else math.nan
-                    for bus in buses
-                ]
-                plot_item.plot(
-                    xs,
-                    values,
-                    pen=pg.mkPen(colors[phase], width=1.6),
-                    name=f"V{phase.lower()}",
-                )
-            plot_item.setXRange(0.0, max(1.0, float(len(buses) - 1)))
-        for bound, color in ((0.95, WARNING_RANGE_A), (1.05, FAULT_CRITICAL)):
-            plot_item.addItem(
-                pg.InfiniteLine(
-                    pos=bound,
-                    angle=0,
-                    pen=pg.mkPen(color, width=1.1, style=Qt.PenStyle.DashLine),
-                )
-            )
-        plot_item.setYRange(0.88, 1.12)
+        plot_three_phase_profile(
+            self.voltage_plot.getPlotItem(),
+            buses,
+            title="Three-Phase Bus Voltage Profile (p.u.)",
+            y_min=0.88,
+            y_max=1.12,
+        )
         rows: list[list[object]] = []
         for bus in buses:
             values = list(bus.estimated_v_pu.values())

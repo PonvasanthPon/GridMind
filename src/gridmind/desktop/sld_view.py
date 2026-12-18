@@ -47,6 +47,8 @@ from gridmind.desktop.theme import (
     CAUTION_BORDER,
     CAUTION_TEXT,
     CLOSED_BREAKER_RED,
+    CRITICAL_BG,
+    CRITICAL_TEXT,
     DE_ENERGIZED_ISOLATED,
     FAULT_CRITICAL,
     FEEDER_BLACK,
@@ -130,58 +132,100 @@ def _short_name(label: str, asset_type: str) -> str:
     return text.replace("Bus ", "BUS ").upper()
 
 
-def _draw_text(
-    painter: QPainter,
-    x: float,
-    y: float,
-    text: str,
-    color: str,
-    *,
-    bold: bool = False,
-    font_size: int = 8,
-    backing: bool = True,
-) -> QRectF:
-    font = mono_font(font_size, bold=bold)
-    metrics = QFontMetricsF(font)
-    width = float(metrics.horizontalAdvance(text)) + 4.0
-    height = float(metrics.height()) + 1.0
-    rect = QRectF(x, y, width, height)
-    if backing:
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(QColor(255, 255, 255, 235)))
-        painter.drawRect(rect)
-    painter.setFont(font)
-    painter.setPen(QPen(QColor(color)))
-    painter.drawText(
-        rect,
-        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-        text,
-    )
-    return rect
+@dataclass(frozen=True)
+class LabelSpec:
+    """One scene-space annotation anchored relative to an electrical item."""
+
+    text: str
+    ax: float
+    ay: float
+    color: str = BUS_VOLTAGE_TEXT
+    bold: bool = False
+    font_size: int = 8
+    h_align: str = "center"
+    v_align: str = "bottom"
+    priority: int = 50
+    kind: str = "label"  # "label" | "caution" | "critical"
 
 
-def _draw_caution_box(
-    painter: QPainter,
-    x: float,
-    y: float,
-    text: str,
-) -> QRectF:
-    font = mono_font(7, bold=True)
-    metrics = QFontMetricsF(font)
-    width = float(metrics.horizontalAdvance(text)) + 14.0
-    height = float(metrics.height()) + 8.0
-    rect = QRectF(x, y, width, height)
-    painter.setPen(QPen(QColor(CAUTION_BORDER), 1.5))
-    painter.setBrush(QBrush(QColor(CAUTION_BG)))
-    painter.drawRect(rect)
-    painter.setFont(font)
-    painter.setPen(QPen(QColor(CAUTION_TEXT)))
-    painter.drawText(
-        rect.adjusted(7.0, 0.0, -5.0, 0.0),
-        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-        text,
-    )
-    return rect
+class DiagramLabelItem(QGraphicsItem):
+    """Crisp CAD label pill / ETAP caution callout with white halo backing."""
+
+    def __init__(
+        self,
+        spec: LabelSpec,
+        *,
+        asset_id: str = "",
+        parent: QGraphicsItem | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.text = spec.text
+        self.kind = spec.kind
+        self.priority = int(spec.priority)
+        self.asset_id = asset_id
+        self._spec = spec
+        self._is_caution = spec.kind in ("caution", "critical")
+        self._font = mono_font(
+            spec.font_size, bold=True if self._is_caution else spec.bold
+        )
+        metrics = QFontMetricsF(self._font)
+        if self._is_caution:
+            self._pad_x = 7.0
+            self._pad_y = 4.0
+        else:
+            self._pad_x = 2.5
+            self._pad_y = 1.0
+        width = float(metrics.horizontalAdvance(spec.text)) + 2.0 * self._pad_x
+        height = float(metrics.height()) + 2.0 * self._pad_y
+        self._rect = QRectF(0.0, 0.0, width, height)
+        self.setZValue(62.0 if self._is_caution else 60.0)
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self.setData(0, {"kind": "label", "text": spec.text, "asset_id": asset_id})
+
+    def boundingRect(self) -> QRectF:  # noqa: N802
+        return self._rect
+
+    def label_rect(self) -> QRectF:
+        """Return the label's scene-space bounding rectangle."""
+        return self.mapRectToScene(self._rect)
+
+    def move_by(self, dx: float, dy: float) -> None:
+        pos = self.pos()
+        self.setPos(pos.x() + dx, pos.y() + dy)
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionGraphicsItem,
+        widget: QWidget | None = None,
+    ) -> None:
+        del option, widget
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        if self.kind == "critical":
+            fill = QColor(CRITICAL_BG)
+            border = QColor(FAULT_CRITICAL)
+            text_color = QColor(CRITICAL_TEXT)
+        elif self.kind == "caution":
+            fill = QColor(CAUTION_BG)
+            border = QColor(CAUTION_BORDER)
+            text_color = QColor(CAUTION_TEXT)
+        else:
+            fill = QColor(255, 255, 255, 235)
+            border = QColor(255, 255, 255, 235)
+            text_color = QColor(self._spec.color)
+        painter.setPen(QPen(border, 1.5))
+        painter.setBrush(QBrush(fill))
+        painter.drawRoundedRect(self._rect.adjusted(0.75, 0.75, -0.75, -0.75), 1.5, 1.5)
+        painter.setFont(self._font)
+        painter.setPen(QPen(text_color))
+        if self._is_caution:
+            text_rect = self._rect.adjusted(self._pad_x, 0.0, -self._pad_x, 0.0)
+            align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        else:
+            text_rect = self._rect
+            align = Qt.AlignmentFlag.AlignCenter
+        painter.drawText(text_rect, int(align), self.text)
 
 
 def _clamp_channel(value: float) -> int:
@@ -305,9 +349,79 @@ class ElectricalAssetItem(QGraphicsItem):
     def _label_text(self) -> str:
         return str(self.payload.get("label") or self.asset_id)
 
+    def _caution_kind(self) -> str:
+        return "critical" if bool(self.payload.get("caution_critical", False)) else "caution"
+
+    def label_specs(self, direction: str = "right") -> list[LabelSpec]:
+        del direction
+        return []
+
+
+def _tap_label_specs(
+    *,
+    name: str,
+    value_lines: list[tuple[str, str]],
+    caution: str,
+    caution_kind: str,
+    direction: str,
+    name_priority: int = 85,
+    value_priority: int = 55,
+) -> list[LabelSpec]:
+    """Place leaf-stub labels strictly outside the tap symbol."""
+    specs: list[LabelSpec] = []
+    if direction == "below":
+        y = 18.0
+        specs.append(LabelSpec(name, 0.0, y, BUS_VOLTAGE_TEXT, bold=True,
+                               h_align="center", v_align="top", priority=name_priority))
+        y += 14.0
+        for text, color in value_lines:
+            specs.append(LabelSpec(text, 0.0, y, color, bold=True,
+                                   h_align="center", v_align="top", priority=value_priority))
+            y += 14.0
+        if caution:
+            specs.append(LabelSpec(caution, 0.0, y + 2.0, h_align="center",
+                                   v_align="top", priority=45, kind=caution_kind))
+    elif direction == "above":
+        y = -18.0
+        specs.append(LabelSpec(name, 0.0, y, BUS_VOLTAGE_TEXT, bold=True,
+                               h_align="center", v_align="bottom", priority=name_priority))
+        y -= 14.0
+        for text, color in value_lines:
+            specs.append(LabelSpec(text, 0.0, y, color, bold=True,
+                                   h_align="center", v_align="bottom", priority=value_priority))
+            y -= 14.0
+        if caution:
+            specs.append(LabelSpec(caution, 0.0, y - 2.0, h_align="center",
+                                   v_align="bottom", priority=45, kind=caution_kind))
+    elif direction == "left":
+        y = -18.0
+        specs.append(LabelSpec(name, -17.0, y, BUS_VOLTAGE_TEXT, bold=True,
+                               h_align="right", v_align="top", priority=name_priority))
+        y += 14.0
+        for text, color in value_lines:
+            specs.append(LabelSpec(text, -17.0, y, color, bold=True,
+                                   h_align="right", v_align="top", priority=value_priority))
+            y += 14.0
+        if caution:
+            specs.append(LabelSpec(caution, -17.0, y + 2.0, h_align="right",
+                                   v_align="top", priority=45, kind=caution_kind))
+    else:
+        y = -18.0
+        specs.append(LabelSpec(name, 17.0, y, BUS_VOLTAGE_TEXT, bold=True,
+                               h_align="left", v_align="top", priority=name_priority))
+        y += 14.0
+        for text, color in value_lines:
+            specs.append(LabelSpec(text, 17.0, y, color, bold=True,
+                                   h_align="left", v_align="top", priority=value_priority))
+            y += 14.0
+        if caution:
+            specs.append(LabelSpec(caution, 17.0, y + 2.0, h_align="left",
+                                   v_align="top", priority=45, kind=caution_kind))
+    return specs
+
 
 class SubstationItem(ElectricalAssetItem):
-    """Classic utility grid circle with sine wave, navy busbar and P/Q."""
+    """Classic utility grid circle with sine wave and navy busbar."""
 
     def __init__(
         self,
@@ -347,38 +461,44 @@ class SubstationItem(ElectricalAssetItem):
         painter.drawPath(wave)
         painter.setPen(QPen(QColor(NAVY_BUS), 4.5))
         painter.drawLine(QPointF(15.0, 0.0), QPointF(40.0, 0.0))
+
+    def label_specs(self, direction: str = "right") -> list[LabelSpec]:
+        del direction
         voltage = _as_float(self.payload.get("voltage_pu"), 1.0)
         kv = voltage * 4.16
-        if self.options.show_labels:
-            _draw_text(
-                painter, -34.0, -42.0, "UTILITY GRID", BUS_VOLTAGE_TEXT,
-                bold=True, font_size=8,
+        specs = [
+            LabelSpec(
+                "UTILITY GRID", 0.0, -19.0, BUS_VOLTAGE_TEXT,
+                bold=True, h_align="center", v_align="bottom", priority=95,
+            ),
+            LabelSpec(
+                f"{kv:.2f} kV · {voltage:.3f} pu", 0.0, 19.0, BUS_VOLTAGE_TEXT,
+                bold=True, h_align="center", v_align="top", priority=80,
+            ),
+        ]
+        if self.options.loading_labels:
+            kw = self._substation_import_kw
+            q_kvar = self._substation_q_kvar
+            p_text = f"P = {kw:,.1f} kW" if kw is not None else "P = — kW"
+            q_text = f"Q = {q_kvar:,.1f} kvar" if q_kvar is not None else "Q = — kvar"
+            specs.append(
+                LabelSpec(p_text, 0.0, 34.0, RED_POWER, bold=True,
+                          h_align="center", v_align="top", priority=55)
             )
-            _draw_text(
-                painter, -34.0, -28.0, f"{kv:.2f} kV", BUS_VOLTAGE_TEXT,
-                bold=True, font_size=8,
+            specs.append(
+                LabelSpec(q_text, 0.0, 48.0, BLUE_Q, bold=True,
+                          h_align="center", v_align="top", priority=55)
             )
-            if self.options.loading_labels:
-                kw = self._substation_import_kw
-                q_kvar = self._substation_q_kvar
-                p_text = f"P = {kw:,.1f} kW" if kw is not None else "P = — kW"
-                q_text = (
-                    f"Q = {q_kvar:,.1f} kvar"
-                    if q_kvar is not None
-                    else "Q = — kvar"
-                )
-                _draw_text(painter, 44.0, -24.0, p_text, RED_POWER, bold=True, font_size=8)
-                _draw_text(painter, 44.0, -10.0, q_text, BLUE_Q, bold=True, font_size=8)
-                _draw_text(
-                    painter, 44.0, 4.0, f"{voltage:.3f} pu", BUS_VOLTAGE_TEXT,
-                    bold=True, font_size=8,
-                )
-            if self.caution_text:
-                _draw_caution_box(painter, -38.0, 24.0, self.caution_text)
+        if self.caution_text:
+            specs.append(
+                LabelSpec(self.caution_text, 0.0, 63.0, h_align="center",
+                          v_align="top", priority=60, kind=self._caution_kind())
+            )
+        return specs
 
 
 class TransformerItem(ElectricalAssetItem):
-    """IEEE dual-coil transformer with inline load-flow and caution callout."""
+    """IEEE dual-coil transformer with centered above/below ETAP labels."""
 
     def __init__(
         self, payload: dict[str, object], options: RenderOptions
@@ -404,32 +524,34 @@ class TransformerItem(ElectricalAssetItem):
         painter.setBrush(QBrush(QColor("#FFFFFF")))
         painter.drawEllipse(QPointF(-5.0, 0.0), 9.0, 9.0)
         painter.drawEllipse(QPointF(5.0, 0.0), 9.0, 9.0)
+
+    def label_specs(self, direction: str = "right") -> list[LabelSpec]:
+        del direction
         details = self.payload.get("inspector_details")
         detail_map: dict[str, object] = details if isinstance(details, dict) else {}
         loading = _as_float(self.payload.get("loading_pct"), 0.0)
         hot_spot = _as_float(detail_map.get("hot_spot_c"), 0.0)
-        load_kva = _as_float(detail_map.get("load_kva"), 0.0)
-        if self.options.show_labels:
-            name = _short_name(self._label_text(), "TRANSFORMER")
-            _draw_text(
-                painter, -26.0, -44.0, name, BUS_VOLTAGE_TEXT,
-                bold=True, font_size=8,
+        name = _short_name(self._label_text(), "TRANSFORMER")
+        specs = [
+            LabelSpec(
+                name, 0.0, -13.0, BUS_VOLTAGE_TEXT, bold=True,
+                h_align="center", v_align="bottom", priority=95,
             )
-            if self.options.loading_labels:
-                _draw_text(
-                    painter, 24.0, -14.0, f"P = {load_kva:.1f} kVA",
-                    RED_POWER, bold=True, font_size=8,
+        ]
+        if self.options.loading_labels:
+            specs.append(
+                LabelSpec(
+                    f"{loading:.1f}% | {hot_spot:.1f}°C", 0.0, 13.0,
+                    BUS_VOLTAGE_TEXT, bold=True, h_align="center",
+                    v_align="top", priority=80,
                 )
-                _draw_text(
-                    painter, 24.0, 0.0, "Q = — kvar",
-                    BLUE_Q, bold=True, font_size=8,
-                )
-                _draw_text(
-                    painter, 24.0, 14.0, f"{loading:.1f}% | {hot_spot:.1f}°C",
-                    BUS_VOLTAGE_TEXT, bold=True, font_size=8,
-                )
-            if self.caution_text:
-                _draw_caution_box(painter, -92.0, 30.0, self.caution_text)
+            )
+        if self.caution_text:
+            specs.append(
+                LabelSpec(self.caution_text, 0.0, 30.0, h_align="center",
+                          v_align="top", priority=60, kind=self._caution_kind())
+            )
+        return specs
 
 
 class BreakerSwitchItem(ElectricalAssetItem):
@@ -534,27 +656,30 @@ class DerUnitItem(ElectricalAssetItem):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QBrush(QColor(OPEN_BREAKER_GREEN)))
             painter.drawRect(QRectF(-9.0, -6.0, 18.0 * soc / 100.0, 12.0))
-        if self.options.show_labels:
-            label = _short_name(self._label_text(), asset_type)
-            if asset_type == "BESS":
-                value = f"SoC {_as_float(detail_map.get('soc_pct'), 0.0):.1f}%"
-            else:
-                value = f"{_as_float(detail_map.get('output_kw'), 0.0):.1f} kW"
-            _draw_text(
-                painter, 16.0, -18.0, label, BUS_VOLTAGE_TEXT,
-                bold=True, font_size=8,
-            )
-            if self.options.loading_labels:
-                _draw_text(
-                    painter, 16.0, -4.0, value, OPEN_BREAKER_GREEN,
-                    bold=True, font_size=8,
-                )
-            if self.caution_text:
-                _draw_caution_box(painter, 16.0, 10.0, self.caution_text)
+
+    def label_specs(self, direction: str = "right") -> list[LabelSpec]:
+        details = self.payload.get("inspector_details")
+        detail_map: dict[str, object] = details if isinstance(details, dict) else {}
+        asset_type = str(self.payload.get("asset_type", "PV_DER"))
+        label = _short_name(self._label_text(), asset_type)
+        if asset_type == "BESS":
+            value = f"SoC {_as_float(detail_map.get('soc_pct'), 0.0):.1f}%"
+        else:
+            value = f"{_as_float(detail_map.get('output_kw'), 0.0):.1f} kW"
+        value_lines = [(value, OPEN_BREAKER_GREEN)] if self.options.loading_labels else []
+        return _tap_label_specs(
+            name=label,
+            value_lines=value_lines,
+            caution=self.caution_text,
+            caution_kind=self._caution_kind(),
+            direction=direction,
+            name_priority=85,
+            value_priority=60,
+        )
 
 
 class BusNodeItem(ElectricalAssetItem):
-    """Bold navy busbar bar with inline bus voltage and caution callout."""
+    """Bold navy busbar bar with label above and ETAP caution callout."""
 
     def __init__(
         self, payload: dict[str, object], options: RenderOptions
@@ -597,24 +722,28 @@ class BusNodeItem(ElectricalAssetItem):
             painter.setPen(QPen(QColor(WARNING_RANGE_A), 1.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(QPointF(0.0, 0.0), 11.0, 11.0)
-        if self.options.show_labels:
-            name = _short_name(self._label_text(), "BUS")
-            _draw_text(
-                painter, -36.0, -34.0, name, BUS_VOLTAGE_TEXT,
-                bold=True, font_size=8,
+
+    def label_specs(self, direction: str = "right") -> list[LabelSpec]:
+        del direction
+        name = _short_name(self._label_text(), "BUS")
+        voltage = _as_float(self.payload.get("voltage_pu"), 1.0)
+        text = f"{name} · {voltage:.3f} pu" if self.options.loading_labels else name
+        specs = [
+            LabelSpec(
+                text, 0.0, -14.0, BUS_VOLTAGE_TEXT, bold=True,
+                h_align="center", v_align="bottom", priority=95,
             )
-            if self.options.loading_labels:
-                voltage = _as_float(self.payload.get("voltage_pu"), 1.0)
-                _draw_text(
-                    painter, -36.0, -20.0, f"{voltage:.3f} pu",
-                    BUS_VOLTAGE_TEXT, bold=True, font_size=8,
-                )
-            if self.caution_text:
-                _draw_caution_box(painter, -36.0, 12.0, self.caution_text)
+        ]
+        if self.caution_text:
+            specs.append(
+                LabelSpec(self.caution_text, 0.0, 12.0, h_align="center",
+                          v_align="top", priority=62, kind=self._caution_kind())
+            )
+        return specs
 
 
 class LoadNodeItem(ElectricalAssetItem):
-    """Downward load arrow with inline red P / blue Q annotations."""
+    """Downward load arrow with outside-aligned red P / blue Q annotations."""
 
     def __init__(
         self, payload: dict[str, object], options: RenderOptions
@@ -651,25 +780,26 @@ class LoadNodeItem(ElectricalAssetItem):
             painter.setPen(QPen(QColor(WARNING_RANGE_A), 1.5, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(QPointF(0.0, 0.0), 11.0, 11.0)
-        if self.options.show_labels:
-            name = _short_name(self._label_text(), "CONSUMER_LOAD")
-            _draw_text(
-                painter, 14.0, -24.0, name, BUS_VOLTAGE_TEXT,
-                bold=True, font_size=8,
-            )
-            if self.options.loading_labels:
-                kw = _as_float(detail_map.get("actual_kw"), 0.0)
-                q_kvar = _as_float(self.payload.get("allocated_q_kvar"), 0.0)
-                _draw_text(
-                    painter, 14.0, -10.0, f"P = {kw:.1f} kW",
-                    RED_POWER, bold=True, font_size=8,
-                )
-                _draw_text(
-                    painter, 14.0, 4.0, f"Q = {q_kvar:.1f} kvar",
-                    BLUE_Q, bold=True, font_size=8,
-                )
-            if self.caution_text:
-                _draw_caution_box(painter, 14.0, 20.0, self.caution_text)
+
+    def label_specs(self, direction: str = "right") -> list[LabelSpec]:
+        details = self.payload.get("inspector_details")
+        detail_map: dict[str, object] = details if isinstance(details, dict) else {}
+        name = _short_name(self._label_text(), "CONSUMER_LOAD")
+        value_lines: list[tuple[str, str]] = []
+        if self.options.loading_labels:
+            kw = _as_float(detail_map.get("actual_kw"), 0.0)
+            q_kvar = _as_float(self.payload.get("allocated_q_kvar"), 0.0)
+            value_lines.append((f"P = {kw:.1f} kW", RED_POWER))
+            value_lines.append((f"Q = {q_kvar:.1f} kvar", BLUE_Q))
+        return _tap_label_specs(
+            name=name,
+            value_lines=value_lines,
+            caution=self.caution_text,
+            caution_kind=self._caution_kind(),
+            direction=direction,
+            name_priority=85,
+            value_priority=55,
+        )
 
 
 class FeederEdgeItem(ElectricalAssetItem):
@@ -854,7 +984,7 @@ class FaultOverlayItem(QGraphicsItem):
         self.setZValue(50.0)
 
     def boundingRect(self) -> QRectF:  # noqa: N802
-        return QRectF(-18.0, -20.0, 112.0, 42.0)
+        return QRectF(-18.0, -20.0, 36.0, 36.0)
 
     def paint(
         self,
@@ -877,7 +1007,6 @@ class FaultOverlayItem(QGraphicsItem):
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(QColor("#FEF08A")))
         painter.drawPath(bolt)
-        _draw_caution_box(painter, 16.0, -10.0, "TRIPPED")
 
 
 class VoltageContourItem(QGraphicsItem):
@@ -943,6 +1072,7 @@ class SingleLineDiagramView(QGraphicsView):
         self.tap_stub_items: list[TapStubItem] = []
         self.fault_overlays: list[FaultOverlayItem] = []
         self.caution_callouts: list[str] = []
+        self.label_items: list[DiagramLabelItem] = []
         self.contour_item: VoltageContourItem | None = None
         self.sheet_title_label = QLabel(self.viewport())
         self.sheet_title_label.setStyleSheet(
@@ -978,6 +1108,99 @@ class SingleLineDiagramView(QGraphicsView):
     def active_filter(self) -> str | None:
         return self._active_filter
 
+    @property
+    def labels(self) -> list[DiagramLabelItem]:
+        """Alias exposing all scene-level CAD label / caution items."""
+        return self.label_items
+
+    def label_rects(self) -> list[QRectF]:
+        """Return scene-space bounding rectangles for every diagram label."""
+        return [item.label_rect() for item in self.label_items]
+
+    def overlapping_label_pairs(self) -> list[tuple[str, str]]:
+        """Return deterministic pairs of overlapping label texts (empty = clean)."""
+        pairs: list[tuple[str, str]] = []
+        for index, first in enumerate(self.label_items):
+            first_rect = first.label_rect()
+            for second in self.label_items[index + 1 :]:
+                if first_rect.intersects(second.label_rect()):
+                    pairs.append((first.text, second.text))
+        return pairs
+
+    @property
+    def label_overlap_count(self) -> int:
+        return len(self.overlapping_label_pairs())
+
+    def _place_label(
+        self, spec: LabelSpec, base_position: QPointF, asset_id: str
+    ) -> DiagramLabelItem:
+        item = DiagramLabelItem(spec, asset_id=asset_id)
+        rect = item.boundingRect()
+        scene_x = base_position.x() + spec.ax
+        scene_y = base_position.y() + spec.ay
+        if spec.h_align == "center":
+            x = scene_x - rect.width() / 2.0
+        elif spec.h_align == "right":
+            x = scene_x - rect.width()
+        else:
+            x = scene_x
+        if spec.v_align == "bottom":
+            y = scene_y - rect.height()
+        elif spec.v_align == "middle":
+            y = scene_y - rect.height() / 2.0
+        else:
+            y = scene_y
+        item.setPos(x, y)
+        self._scene.addItem(item)
+        self.label_items.append(item)
+        return item
+
+    def _resolve_label_collisions(self) -> None:
+        """Deterministic vertical nudge pass eliminating label overlaps."""
+        labels = list(self.label_items)
+        if len(labels) < 2:
+            return
+        for _ in range(4):
+            moved = False
+            order = sorted(
+                range(len(labels)),
+                key=lambda index: (-labels[index].priority, index),
+            )
+            for position, first_index in enumerate(order):
+                first = labels[first_index]
+                first_rect = first.label_rect()
+                for second_index in order[position + 1 :]:
+                    second = labels[second_index]
+                    if first_rect.intersects(second.label_rect()):
+                        second.move_by(0.0, 16.0)
+                        moved = True
+            if not moved:
+                return
+        # Safety fallback for very dense feeders: guarantee zero intersections.
+        for _ in range(16):
+            moved = False
+            for first_index, first in enumerate(labels):
+                for second_index in range(first_index + 1, len(labels)):
+                    second = labels[second_index]
+                    if not first.label_rect().intersects(second.label_rect()):
+                        continue
+                    if (first.priority, first_index) >= (
+                        second.priority,
+                        second_index,
+                    ):
+                        target = second
+                    else:
+                        target = first
+                    target.move_by(0.0, 16.0)
+                    moved = True
+            if not moved:
+                return
+
+    def _update_label_visibility(self) -> None:
+        visible = bool(self._options.show_labels)
+        for item in self.label_items:
+            item.setVisible(visible)
+
     # ------------------------------ topology ------------------------------- #
     def set_topology(
         self,
@@ -1002,6 +1225,7 @@ class SingleLineDiagramView(QGraphicsView):
         self.tap_stub_items.clear()
         self.fault_overlays.clear()
         self.caution_callouts.clear()
+        self.label_items.clear()
         self.contour_item = None
         self._last_selected_id = None
         if sheet_title:
@@ -1031,12 +1255,14 @@ class SingleLineDiagramView(QGraphicsView):
             if node.asset_type == "CONSUMER_LOAD"
         )
         total_q = float(substation_q_kvar) if substation_q_kvar is not None else 0.0
-        caution_by_node: dict[str, str] = {}
+        caution_by_node: dict[str, tuple[str, bool]] = {}
         for node in snapshot.nodes:
-            caution = self._caution_for_node(node, total_q, total_load_kw)
-            if caution:
-                caution_by_node[node.node_id] = caution
-                self.caution_callouts.append(caution)
+            caution_text, caution_critical = self._caution_for_node(
+                node, total_q, total_load_kw
+            )
+            if caution_text:
+                caution_by_node[node.node_id] = (caution_text, caution_critical)
+                self.caution_callouts.append(caution_text)
 
         if self._options.voltage_contour:
             self._add_contour(snapshot, positions)
@@ -1059,26 +1285,45 @@ class SingleLineDiagramView(QGraphicsView):
                 overlay = FaultOverlayItem(midpoint)
                 self._scene.addItem(overlay)
                 self.fault_overlays.append(overlay)
+                self._place_label(
+                    LabelSpec(
+                        "TRIPPED", 16.0, -10.0, h_align="left",
+                        v_align="middle", priority=75, kind="critical",
+                    ),
+                    midpoint,
+                    edge.edge_id,
+                )
 
         for node in snapshot.nodes:
             position = positions[node.node_id]
+            caution_text, caution_critical = caution_by_node.get(
+                node.node_id, ("", False)
+            )
             payload = self._node_payload(
                 node,
                 branch_degree=branch_degree.get(node.node_id, 0),
                 total_q=total_q,
                 total_load_kw=total_load_kw,
-                caution_text=caution_by_node.get(node.node_id, ""),
+                caution_text=caution_text,
+                caution_critical=caution_critical,
             )
             item = self._build_node_item(node, payload)
             item.setPos(position)
             self._scene.addItem(item)
             self.node_items[node.node_id] = item
             if node.status == "FAULTED":
-                overlay = FaultOverlayItem(
-                    QPointF(position.x() + 14.0, position.y() - 14.0)
-                )
+                overlay_pos = QPointF(position.x() + 14.0, position.y() - 14.0)
+                overlay = FaultOverlayItem(overlay_pos)
                 self._scene.addItem(overlay)
                 self.fault_overlays.append(overlay)
+                self._place_label(
+                    LabelSpec(
+                        "TRIPPED", 16.0, 0.0, h_align="left",
+                        v_align="middle", priority=75, kind="critical",
+                    ),
+                    overlay_pos,
+                    node.node_id,
+                )
 
         for node in snapshot.nodes:
             if node.asset_type not in ("PV_DER", "WIND_DER", "BESS", "CONSUMER_LOAD"):
@@ -1093,6 +1338,27 @@ class SingleLineDiagramView(QGraphicsView):
             self._scene.addItem(stub)
             self.tap_stub_items.append(stub)
 
+        for node in snapshot.nodes:
+            position = positions[node.node_id]
+            node_item = self.node_items.get(node.node_id)
+            if node_item is None:
+                continue
+            direction = "right"
+            if node.asset_type in ("PV_DER", "WIND_DER", "BESS", "CONSUMER_LOAD"):
+                host_bus = str(node.inspector_details.get("bus_id", "")).lower()
+                host_position = positions.get(f"bus:{host_bus}")
+                if host_position is not None:
+                    dx = position.x() - host_position.x()
+                    dy = position.y() - host_position.y()
+                    if abs(dx) > 1e-6:
+                        direction = "right" if dx > 0.0 else "left"
+                    else:
+                        direction = "below" if dy >= 0.0 else "above"
+            for spec in node_item.label_specs(direction):
+                self._place_label(spec, position, node.node_id)
+
+        self._resolve_label_collisions()
+        self._update_label_visibility()
         bounds = self._scene.itemsBoundingRect().adjusted(-18.0, -18.0, 18.0, 18.0)
         self._scene.setSceneRect(bounds)
         if self._active_filter is not None:
@@ -1105,15 +1371,25 @@ class SingleLineDiagramView(QGraphicsView):
 
     def _caution_for_node(
         self, node: DigitalTwinNode, total_q: float, total_load_kw: float
-    ) -> str:
+    ) -> tuple[str, bool]:
         details = node.inspector_details
         if node.asset_type in ("BUS", "SUBSTATION"):
             voltage = float(node.voltage_pu)
+            loading = float(node.loading_pct)
             bus_id = str(details.get("bus_id", node.node_id.split(":")[-1]))
-            if voltage < 0.95:
-                return f"[CAUTION - UNDERVOLTAGE] Bus {bus_id} {voltage:.3f} pu"
-            if voltage > 1.05:
-                return f"[CAUTION - OVERVOLTAGE] Bus {bus_id} {voltage:.3f} pu"
+            bus_name = (
+                "UTILITY GRID"
+                if node.asset_type == "SUBSTATION"
+                else f"BUS {bus_id.upper()}"
+            )
+            if loading >= 100.0:
+                return (f"OVERLOAD: {bus_name} {loading:.1f}%", True)
+            if voltage < 0.95 or voltage > 1.05:
+                return (f"CRITICAL: {bus_name} {voltage:.3f} pu", True)
+            if node.status in ("FAULTED", "CRITICAL"):
+                return (f"CRITICAL: {bus_name} {node.status}", True)
+            if voltage < 0.97 or voltage > 1.03 or node.status == "WARNING":
+                return (f"CAUTION: {bus_name} {voltage:.3f} pu", False)
         if node.asset_type == "TRANSFORMER":
             name = _short_name(node.label or node.node_id, "TRANSFORMER")
             loading = float(node.loading_pct)
@@ -1123,16 +1399,32 @@ class SingleLineDiagramView(QGraphicsView):
             if loading >= 100.0:
                 return (
                     f"WARNING: {name} OVERLOAD {loading:.1f}% | "
-                    f"Temp: {hot_spot:.1f}°C"
+                    f"Temp: {hot_spot:.1f}°C",
+                    True,
                 )
             if hot_spot >= 120.0:
-                return f"WARNING: {name} HIGH TEMP {hot_spot:.1f}°C"
+                return (f"WARNING: {name} HIGH TEMP {hot_spot:.1f}°C", True)
+            if hot_spot >= 110.0:
+                return (f"CAUTION: {name} HIGH TEMP {hot_spot:.1f}°C", False)
             if risk_level in ("HIGH", "CRITICAL") or fault_mode != "NORMAL":
-                return f"WARNING: {name} {fault_mode} | Temp: {hot_spot:.1f}°C"
+                return (
+                    f"WARNING: {name} {fault_mode} | Temp: {hot_spot:.1f}°C",
+                    risk_level == "CRITICAL",
+                )
+            if node.status == "WARNING":
+                return (
+                    f"CAUTION: {name} {float(node.voltage_pu):.3f} pu",
+                    False,
+                )
+            if node.status in ("FAULTED", "CRITICAL"):
+                return (f"CRITICAL: {name} {node.status}", True)
         if node.asset_type == "CONSUMER_LOAD" and node.status in ("CRITICAL", "FAULTED"):
-            return f"[CAUTION] Load {node.label} stressed"
+            return (
+                f"CAUTION: {node.label or node.node_id} stressed",
+                node.status == "FAULTED",
+            )
         del total_q, total_load_kw
-        return ""
+        return ("", False)
 
     def _add_contour(
         self,
@@ -1170,6 +1462,7 @@ class SingleLineDiagramView(QGraphicsView):
         total_q: float = 0.0,
         total_load_kw: float = 0.0,
         caution_text: str = "",
+        caution_critical: bool = False,
     ) -> dict[str, object]:
         allocated_q = 0.0
         if node.asset_type == "CONSUMER_LOAD" and total_load_kw > 0.0:
@@ -1188,6 +1481,7 @@ class SingleLineDiagramView(QGraphicsView):
             "branch_degree": int(branch_degree),
             "allocated_q_kvar": round(allocated_q, 4),
             "caution_text": caution_text,
+            "caution_critical": bool(caution_critical),
             "x": float(node.x),
             "y": float(node.y),
             "inspector_details": dict(node.inspector_details),
@@ -1376,6 +1670,7 @@ class SingleLineDiagramView(QGraphicsView):
             self._options.ntl_residual_zones = bool(enabled)
         elif name == "show_labels":
             self._options.show_labels = bool(enabled)
+            self._update_label_visibility()
         elif name == "show_grid_dots":
             self._options.show_grid_dots = bool(enabled)
             self.viewport().update()
@@ -1403,6 +1698,7 @@ class SingleLineDiagramView(QGraphicsView):
     def toggle_telemetry_labels(self) -> bool:
         new_state = not self._options.show_labels
         self._options.show_labels = new_state
+        self._update_label_visibility()
         self._scene.update()
         return new_state
 

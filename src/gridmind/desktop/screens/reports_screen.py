@@ -170,7 +170,7 @@ class ReportsScreen(BaseScreen):
             )
         )
         lines = [
-            "GRIDMIND v5.0.0 ETAP CAD Desktop Engineering Report Preview",
+            "GRIDMIND v5.1.0 ETAP CAD Desktop Engineering Report Preview",
             f"Scope: {scope} ({_SCOPE_LABELS[scope]})",
             f"Feeder: {bundle.feeder_id} | Scenario: {bundle.scenario_id} | "
             f"Sim step: {bundle.simulation.current_step}/{bundle.simulation.total_steps}",

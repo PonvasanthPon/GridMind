@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pyqtgraph as pg
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QLabel,
     QTableWidget,
@@ -11,14 +9,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from gridmind.desktop.plotting import plot_hotspot_forecast
 from gridmind.desktop.screens.base import BaseScreen
-from gridmind.desktop.theme import (
-    ACCENT,
-    FAULT_CRITICAL,
-    TEXT_SECONDARY,
-    WARNING_RANGE_A,
-    mono_font,
-)
+from gridmind.desktop.theme import TEXT_SECONDARY, mono_font
 from gridmind.desktop.widgets import configure_table, make_plot, set_table_rows
 from gridmind.desktop.worker import DesktopStateBundle, SimulationEngineBridge
 from gridmind.schemas import TransformerRiskEvent
@@ -122,43 +115,16 @@ class TransformerScreen(BaseScreen):
             self.recommendation_label.setText(
                 "No active thermal risk — maintain IEEE C57.91-2011 monitoring."
             )
-        plot_item = self.hotspot_plot.getPlotItem()
-        plot_item.clear()
-        plot_item.addLegend()
-        history = list(bundle.history)
-        xs = [float(entry.sim_step) for entry in history]
-        ys = [float(entry.transformer_hot_spot_c) for entry in history]
-        if xs:
-            plot_item.plot(
-                xs,
-                ys,
-                pen=pg.mkPen(FAULT_CRITICAL, width=2.0),
-                name="Hot-spot °C",
-            )
-        if history and worst is not None:
-            last_x = xs[-1]
-            fx = [last_x]
-            fy = [ys[-1]]
-            if worst.predicted_hotspot_60m_c is not None:
-                fx.append(last_x + 4.0)
-                fy.append(float(worst.predicted_hotspot_60m_c))
-            if worst.predicted_hotspot_120m_c is not None:
-                fx.append(last_x + 8.0)
-                fy.append(float(worst.predicted_hotspot_120m_c))
-            if len(fx) > 1:
-                plot_item.plot(
-                    fx,
-                    fy,
-                    pen=pg.mkPen(ACCENT, width=1.8, style=Qt.PenStyle.DashLine),
-                    name="2h forecast",
-                )
-        for limit, color in ((110.0, WARNING_RANGE_A), (120.0, FAULT_CRITICAL)):
-            plot_item.addItem(
-                pg.InfiniteLine(
-                    pos=limit,
-                    angle=0,
-                    pen=pg.mkPen(color, width=1.1, style=Qt.PenStyle.DashLine),
-                )
-            )
-        max_y = max([130.0, *ys])
-        plot_item.setYRange(0.0, max(140.0, max_y + 10.0))
+        plot_risks: list[TransformerRiskEvent] = []
+        if worst is not None:
+            plot_risks.append(worst)
+        for risk in assets:
+            if risk not in plot_risks and len(plot_risks) < 2:
+                plot_risks.append(risk)
+        plot_hotspot_forecast(
+            self.hotspot_plot.getPlotItem(),
+            bundle,
+            plot_risks,
+            title="IEEE C57.91 Hot-Spot & 2-Hour Forecast (°C)",
+            columns=2,
+        )

@@ -1,4 +1,4 @@
-"""Headless Qt 6 tests for GRIDMIND v5.0.0 Classic ETAP Light CAD Desktop.
+"""Headless Qt 6 tests for GRIDMIND v5.1.0 Classic ETAP Light CAD Desktop.
 
 Runs under ``QT_QPA_PLATFORM=offscreen`` and verifies the 4-zone ETAP Light CAD
 workstation: white dotted One-Line Diagram with inline annotations / yellow
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -26,10 +27,11 @@ import pytest
 import yaml
 from PIL import Image
 from PySide6.QtCore import Qt, QThread
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QHeaderView
 
 from gridmind.desktop import __version__
 from gridmind.desktop.app import build_argument_parser, resolve_project_root
+from gridmind.desktop.icons import make_cad_pixmap
 from gridmind.desktop.main_window import GridMindMainWindow
 from gridmind.desktop.sld_view import (
     BreakerSwitchItem,
@@ -52,6 +54,7 @@ from gridmind.desktop.theme import (
     CRITICAL_BG,
     build_stylesheet,
 )
+from gridmind.desktop.widgets import BusLabelAxisItem
 from gridmind.desktop.worker import DesktopStateBundle, SimulationEngineBridge
 from gridmind.schemas import INJECTION_TYPES, ReportFormat
 
@@ -111,8 +114,8 @@ def test_etap_light_cad_four_zone_layout_and_startup(
 ) -> None:
     del qapp
     with _open_window(tmp_path) as window:
-        assert __version__ == "5.0.0"
-        assert "v5.0.0" in window.windowTitle()
+        assert __version__ == "5.1.0"
+        assert "v5.1.0" in window.windowTitle()
         assert window.current_study_mode == "load_flow"
         assert window.study_stack.currentWidget() is window.load_flow_screen
         assert isinstance(window.left_tabs.widget(0), SymbolPaletteWidget)
@@ -547,7 +550,7 @@ def test_reports_export_csv_json_pdf_png(
         assert screen.scope_combo.count() == 6
         assert set(screen.export_buttons) == {"csv", "json", "pdf", "png"}
         preview = screen.preview_text.toPlainText()
-        assert "GRIDMIND v5.0.0" in preview
+        assert "GRIDMIND v5.1.0" in preview
         assert "REAL_TIME_SIMULATED_TELEMETRY" in preview
         assert "proprietary_sdk_used: False" in preview
         assert "auto_disconnect: False" in preview
@@ -696,7 +699,7 @@ def test_ribbon_controls_layout_reset_and_boundaries(
         assert window.last_bundle.feeder_id == "ieee13"
         about = window.about_text()
         for required in (
-            "GRIDMIND Power System Workstation v5.0.0",
+            "GRIDMIND Power System Workstation v5.1.0",
             "REAL-TIME SIMULATED TELEMETRY — SOFTWARE-ONLY DIGITAL TWIN",
             "requires_operator_approval=True",
             "OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE",
@@ -865,6 +868,268 @@ def test_feeder_switch_updates_cad_palette_and_explorer(
         assert window.sld_view.node_count == 39
         assert window.sld_view.edge_count == 22
         assert window.symbol_palette.tiles["TRANSFORMER"].count == 5
+
+
+# --------------------------------------------------------------------------- #
+# 20. Zero-overlap SLD labels, centered transformer labels and caution boxes
+# --------------------------------------------------------------------------- #
+def test_zero_overlap_sld_labels_and_etap_caution_callouts(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    del qapp
+    with _open_window(tmp_path) as window:
+        view = window.sld_view
+        assert len(view.label_items) >= 60
+        assert view.overlapping_label_pairs() == []
+        assert view.label_overlap_count == 0
+        rects = [item.sceneBoundingRect() for item in view.label_items]
+        for index, first in enumerate(rects):
+            for second in rects[index + 1 :]:
+                assert not first.intersects(second)
+        texts = {item.text for item in view.label_items}
+        assert "UTILITY GRID" in texts
+        assert any(text.startswith("BUS 650") for text in texts)
+        assert "XFM1" in texts
+        assert any("82.6%" in text and "87.5" in text for text in texts)
+        assert any("117.7%" in text and "632" in text for text in texts)
+        assert any(item.kind == "critical" for item in view.label_items)
+        assert any(item.kind == "caution" for item in view.label_items)
+        # Transformer/regulator labels stay centered above/below the coils.
+        xfm = view.node_items["transformer:xfm1"]
+        xfm_labels = [
+            item
+            for item in view.label_items
+            if item.asset_id == "transformer:xfm1"
+        ]
+        assert len(xfm_labels) >= 2
+        for item in xfm_labels:
+            center_x = item.sceneBoundingRect().center().x()
+            assert abs(center_x - xfm.pos().x()) < 4.0
+        # Leaf-stub labels sit strictly to the right of right-facing symbols.
+        tap_ids = (
+            "bess:gridmind_bess_671",
+            "load:671",
+            "pv:gridmind_pv_671",
+        )
+        tap_ys: list[float] = []
+        for node_id in tap_ids:
+            node = view.node_items[node_id]
+            tap_ys.append(node.pos().y())
+            labels = [
+                item
+                for item in view.label_items
+                if item.asset_id == node_id
+            ]
+            assert labels
+            for item in labels:
+                assert item.sceneBoundingRect().left() >= node.pos().x() + 14.0
+        ordered_ys = sorted(tap_ys)
+        assert all(
+            right - left >= 95.0
+            for left, right in itertools.pairwise(ordered_ys)
+        )
+
+
+# --------------------------------------------------------------------------- #
+# 21. Balanced 9-column Bus Results table, widths, alignment and status badges
+# --------------------------------------------------------------------------- #
+def test_balanced_bus_results_columns_alignments_and_status(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    del qapp
+    with _open_window(tmp_path) as window:
+        table = window.study_results.bus_table
+        headers = [
+            table.horizontalHeaderItem(column).text()
+            for column in range(table.columnCount())
+        ]
+        assert headers == [
+            "Asset",
+            "Type",
+            "Va (pu)",
+            "Vb (pu)",
+            "Vc (pu)",
+            "Load (kW)",
+            "Loading (%)",
+            "Temp (°C)",
+            "Status",
+        ]
+        assert table.rowCount() == 39
+        assert [table.columnWidth(col) for col in range(8)] == [
+            140,
+            95,
+            75,
+            75,
+            75,
+            90,
+            90,
+            80,
+        ]
+        assert (
+            table.horizontalHeader().sectionResizeMode(8)
+            == QHeaderView.ResizeMode.Stretch
+        )
+        row_632 = next(
+            row
+            for row in range(table.rowCount())
+            if table.item(row, 0).text() == "Bus 632"
+        )
+        assert table.item(row_632, 1).text() == "Bus"
+        assert table.item(row_632, 2).text() != "—"
+        assert table.item(row_632, 8).text() == "Overloaded (117.7%)"
+        assert (
+            table.item(row_632, 0).background().color().name().upper()
+            == CRITICAL_BG.upper()
+        )
+        for column in (2, 3, 4, 5, 6, 7):
+            alignment = int(table.item(row_632, column).textAlignment())
+            assert alignment & int(Qt.AlignmentFlag.AlignRight)
+        for column in (0, 1, 8):
+            alignment = int(table.item(row_632, column).textAlignment())
+            assert alignment & int(Qt.AlignmentFlag.AlignLeft)
+
+
+# --------------------------------------------------------------------------- #
+# 22. Real engineering charts: C57.91 forecast, Phase A/B/C, real bus ticks
+# --------------------------------------------------------------------------- #
+def test_engineering_plots_phase_legends_bus_ticks_and_forecast(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    del qapp
+    with _open_window(tmp_path) as window:
+        screen = window.load_flow_screen
+        hotspot = screen.hotspot_plot.getPlotItem()
+        voltage = screen.voltage_plot.getPlotItem()
+        assert "2-Hour Forecast" in hotspot.titleLabel.text
+        hotspot_legend = [label.text for _, label in hotspot.legend.items]
+        assert "xfm1" in hotspot_legend
+        assert "sub" in hotspot_legend
+        assert "110 °C (Warning)" in hotspot_legend
+        assert "120 °C (Critical)" in hotspot_legend
+        curves = {
+            item.name(): item
+            for item in hotspot.listDataItems()
+            if item.name() in ("xfm1", "sub")
+        }
+        assert set(curves) == {"xfm1", "sub"}
+        xs, ys = curves["xfm1"].getData()
+        assert xs is not None and ys is not None
+        assert float(xs[0]) == pytest.approx(0.0)
+        assert float(xs[-1]) == pytest.approx(120.0)
+        assert len(xs) >= 5
+        assert float(max(ys)) - float(min(ys)) > 0.25
+        limits = [
+            item
+            for item in hotspot.items
+            if type(item).__name__ == "InfiniteLine"
+        ]
+        assert len(limits) == 2
+        assert {round(float(item.value()), 1) for item in limits} == {
+            110.0,
+            120.0,
+        }
+        voltage_legend = [label.text for _, label in voltage.legend.items]
+        assert voltage_legend == [
+            "Phase A (Va)",
+            "Phase B (Vb)",
+            "Phase C (Vc)",
+        ]
+        assert all(
+            "Bus A" not in name and "Bus B" not in name and "Bus C" not in name
+            for name in voltage_legend
+        )
+        for item in voltage.listDataItems():
+            assert item.opts.get("symbol") == "o"
+            assert item.opts.get("symbolSize") == 5
+            assert item.opts.get("connect") == "finite"
+        axis = voltage.getAxis("bottom")
+        assert isinstance(axis, BusLabelAxisItem)
+        assert axis.tickStrings([0.0, 1.0, 2.0, 3.0], 1.0, 1.0) == [
+            "611",
+            "632",
+            "633",
+            "634",
+        ]
+        tick_levels = axis._tickLevels
+        tick_labels = [label for _, label in tick_levels[0]]
+        assert "650" in tick_labels
+        assert "671" in tick_labels
+        assert "632" in tick_labels
+        assert "0" not in tick_labels
+        # State Estimation pane uses the same Phase A/B/C + bus-ID axis.
+        window.switch_study_mode("state_est")
+        est = window.state_estimation_screen
+        est_legend = [
+            label.text for _, label in est.voltage_plot.getPlotItem().legend.items
+        ]
+        assert est_legend == ["Phase A (Va)", "Phase B (Vb)", "Phase C (Vc)"]
+        est_axis = est.voltage_plot.getPlotItem().getAxis("bottom")
+        assert isinstance(est_axis, BusLabelAxisItem)
+        assert est_axis.tickStrings([0.0, 1.0], 1.0, 1.0) == ["611", "632"]
+
+
+# --------------------------------------------------------------------------- #
+# 23. 2x HiDPI monochrome CAD icons, ribbon separators and palette footer
+# --------------------------------------------------------------------------- #
+def test_monochrome_hidpi_icons_ribbon_groups_and_palette_footer(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    with _open_window(tmp_path) as window:
+        kinds = (
+            "run",
+            "pause",
+            "step",
+            "reset",
+            "zoom_in",
+            "zoom_out",
+            "zoom_fit",
+            "grid",
+            "contour",
+            "labels",
+            "loadflow",
+            "thermal",
+            "flisr",
+            "microgrid",
+            "state_est",
+            "energy_loss",
+            "scenario",
+            "reports",
+        )
+        for kind in kinds:
+            pixmap = make_cad_pixmap(kind, 24)
+            assert pixmap.width() == 48
+            assert pixmap.height() == 48
+            assert pixmap.devicePixelRatio() == pytest.approx(2.0)
+            assert not pixmap.toImage().isNull()
+        icons_source = (DESKTOP_SRC / "icons.py").read_text(encoding="utf-8")
+        for banned in ("#7C3AED", "#FACC15", "#22C55E", "#EF4444"):
+            assert banned not in icons_source
+        separators = sum(
+            1
+            for action in window.ribbon_toolbar.actions()
+            if action.isSeparator()
+        )
+        assert separators >= 3
+        for button in window.study_buttons.values():
+            assert button.property("studyMode") == "true"
+        palette = window.symbol_palette
+        assert palette.hint_label.wordWrap() is True
+        assert palette.hint_label.height() >= palette.hint_label.heightForWidth(
+            palette.hint_label.width()
+        )
+        for tile in palette.tiles.values():
+            assert tile._icon.width() == 144
+            assert tile._icon.devicePixelRatio() == pytest.approx(2.0)
+        window.resize(1366, 768)
+        window.show()
+        qapp.processEvents()
+        hint_bottom = palette.hint_label.mapTo(
+            palette, palette.hint_label.rect().bottomLeft()
+        ).y()
+        assert palette.hint_label.isVisible()
+        assert hint_bottom <= palette.height()
+        assert "highlight" in palette.hint_label.text()
+        window.close()
 
 
 # --------------------------------------------------------------------------- #

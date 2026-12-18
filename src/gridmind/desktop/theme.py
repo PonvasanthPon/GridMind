@@ -1,4 +1,4 @@
-"""Classic ETAP Light CAD theme for GRIDMIND Desktop v5.0.0.
+"""Classic ETAP Light CAD theme for GRIDMIND Desktop v5.1.0.
 
 Authentic light silver-gray industrial CAD styling: crisp 1 px borders, white
 drafting canvas, light blue-gray MDI headers, spreadsheet tables and white
@@ -186,6 +186,11 @@ QToolBar QLabel {{
     color: {TEXT_SECONDARY};
     padding: 0px 3px;
 }}
+QToolBar::separator {{
+    background: {BORDER};
+    width: 1px;
+    margin: 4px 5px;
+}}
 QToolButton {{
     background-color: transparent;
     color: {TEXT_PRIMARY};
@@ -203,6 +208,13 @@ QToolButton:checked {{
     border: 1px solid #5B8FC9;
     color: #0F172A;
     font-weight: 600;
+}}
+QToolButton[studyMode="true"]:checked {{
+    background-color: #DCE8F8;
+    border: 1px solid #5B8FC9;
+    border-bottom: 2px solid {ACCENT};
+    color: #0F172A;
+    font-weight: 700;
 }}
 QToolButton:pressed {{
     background-color: #BCD2EC;

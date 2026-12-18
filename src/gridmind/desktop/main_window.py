@@ -1,4 +1,4 @@
-"""GRIDMIND Desktop v5.0.0 — Classic ETAP Light CAD 4-zone workstation."""
+"""GRIDMIND Desktop v5.1.0 — Classic ETAP Light CAD 4-zone workstation."""
 
 from __future__ import annotations
 
@@ -9,19 +9,8 @@ from pathlib import Path
 from typing import ClassVar
 
 import PySide6
-from PySide6.QtCore import QPointF, QProcess, QProcessEnvironment, QSize, Qt, QTimer
-from PySide6.QtGui import (
-    QAction,
-    QActionGroup,
-    QBrush,
-    QCloseEvent,
-    QColor,
-    QIcon,
-    QPainter,
-    QPen,
-    QPixmap,
-    QPolygonF,
-)
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QIcon
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
@@ -40,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from gridmind.desktop.icons import make_cad_icon
 from gridmind.desktop.screens import (
     EnergyLossScreen,
     FaultScreen,
@@ -59,12 +49,7 @@ from gridmind.desktop.symbol_palette import (
 )
 from gridmind.desktop.theme import (
     ACCENT,
-    BLACK_SYMBOL,
-    FAULT_CRITICAL,
-    NAVY_BUS,
-    OPEN_BREAKER_GREEN,
     TEXT_PRIMARY,
-    WARNING_RANGE_A,
     build_stylesheet,
     configure_pyqtgraph,
     mono_font,
@@ -147,7 +132,7 @@ class GridMindMainWindow(QMainWindow):
         configure_pyqtgraph()
         self.setStyleSheet(build_stylesheet())
         self.setWindowTitle(
-            "GRIDMIND Power System Workstation v5.0.0 — "
+            "GRIDMIND Power System Workstation v5.1.0 — "
             "[IEEE 13-Bus Distribution Feeder - Study: Load Flow & Thermal]"
         )
         self.setMinimumSize(1280, 760)
@@ -171,144 +156,7 @@ class GridMindMainWindow(QMainWindow):
     # ----------------------------- icons ----------------------------------- #
     @staticmethod
     def _make_icon(kind: str) -> QIcon:
-        pixmap = QPixmap(24, 24)
-        pixmap.fill(QColor(0, 0, 0, 0))
-        painter = QPainter(pixmap)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(QColor(BLACK_SYMBOL), 1.8)
-        painter.setPen(pen)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        if kind == "run":
-            painter.setBrush(QBrush(QColor(OPEN_BREAKER_GREEN)))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawPolygon(
-                QPolygonF([QPointF(7, 4), QPointF(20, 12), QPointF(7, 20)])
-            )
-        elif kind == "pause":
-            painter.setBrush(QBrush(QColor(WARNING_RANGE_A)))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRect(6, 4, 4, 16)
-            painter.drawRect(14, 4, 4, 16)
-        elif kind == "step":
-            painter.setBrush(QBrush(QColor(NAVY_BUS)))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawPolygon(
-                QPolygonF([QPointF(4, 5), QPointF(14, 12), QPointF(4, 19)])
-            )
-            painter.drawRect(16, 5, 3, 14)
-        elif kind == "reset":
-            painter.setPen(QPen(QColor(FAULT_CRITICAL), 2.2))
-            painter.drawArc(5, 5, 14, 14, 30 * 16, 280 * 16)
-            painter.setBrush(QBrush(QColor(FAULT_CRITICAL)))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawPolygon(
-                QPolygonF([QPointF(18, 3), QPointF(21, 10), QPointF(14, 8)])
-            )
-        elif kind == "zoom_in":
-            painter.drawEllipse(4, 4, 11, 11)
-            painter.drawLine(14, 14, 20, 20)
-            painter.drawLine(9, 6, 9, 13)
-            painter.drawLine(6, 9, 13, 9)
-        elif kind == "zoom_out":
-            painter.drawEllipse(4, 4, 11, 11)
-            painter.drawLine(14, 14, 20, 20)
-            painter.drawLine(6, 9, 13, 9)
-        elif kind == "zoom_fit":
-            painter.drawRect(4, 4, 16, 16)
-            painter.drawLine(4, 9, 9, 4)
-            painter.drawLine(15, 4, 20, 9)
-            painter.drawLine(4, 15, 9, 20)
-            painter.drawLine(15, 20, 20, 15)
-        elif kind == "grid":
-            painter.setPen(QPen(QColor(NAVY_BUS), 2.0))
-            for x in (6, 12, 18):
-                for y in (6, 12, 18):
-                    painter.drawPoint(x, y)
-        elif kind == "contour":
-            painter.setPen(QPen(QColor("#64748B"), 1.0))
-            painter.setBrush(QBrush(QColor("#FACC15")))
-            painter.drawRect(3, 4, 18, 16)
-            painter.setBrush(QBrush(QColor("#22C55E")))
-            painter.drawRect(5, 6, 6, 12)
-            painter.setBrush(QBrush(QColor("#EF4444")))
-            painter.drawRect(13, 6, 6, 5)
-        elif kind == "labels":
-            painter.setPen(QPen(QColor(TEXT_PRIMARY), 1.6))
-            painter.drawLine(4, 6, 20, 6)
-            painter.drawLine(4, 12, 16, 12)
-            painter.drawLine(4, 18, 12, 18)
-        elif kind == "loadflow":
-            painter.setPen(QPen(QColor(NAVY_BUS), 2.0))
-            painter.drawLine(4, 18, 20, 18)
-            painter.drawLine(4, 18, 4, 4)
-            painter.setPen(QPen(QColor(FAULT_CRITICAL), 2.0))
-            painter.drawLine(5, 15, 10, 9)
-            painter.drawLine(10, 9, 15, 12)
-            painter.drawLine(15, 12, 20, 5)
-        elif kind == "thermal":
-            painter.setPen(QPen(QColor(FAULT_CRITICAL), 2.0))
-            painter.drawLine(12, 4, 12, 15)
-            painter.setBrush(QBrush(QColor(FAULT_CRITICAL)))
-            painter.drawEllipse(9, 13, 6, 7)
-        elif kind == "flisr":
-            painter.setPen(QPen(QColor(FAULT_CRITICAL), 1.8))
-            painter.setBrush(QBrush(QColor("#FEF08A")))
-            painter.drawPolygon(
-                QPolygonF(
-                    [
-                        QPointF(13, 2),
-                        QPointF(5, 13),
-                        QPointF(11, 13),
-                        QPointF(8, 22),
-                        QPointF(19, 10),
-                        QPointF(13, 10),
-                    ]
-                )
-            )
-        elif kind == "microgrid":
-            painter.setPen(QPen(QColor(WARNING_RANGE_A), 1.8))
-            painter.drawEllipse(12, 12, 4, 4)
-            for dx, dy in ((0, -8), (0, 8), (-8, 0), (8, 0)):
-                painter.drawLine(12 + dx // 2, 12 + dy // 2, 12 + dx, 12 + dy)
-        elif kind == "state_est":
-            painter.setPen(QPen(QColor(NAVY_BUS), 1.8))
-            painter.drawLine(3, 12, 8, 12)
-            painter.drawLine(8, 12, 11, 5)
-            painter.drawLine(11, 5, 14, 19)
-            painter.drawLine(14, 19, 17, 12)
-            painter.drawLine(17, 12, 21, 12)
-        elif kind == "energy_loss":
-            painter.setPen(Qt.PenStyle.NoPen)
-            for x, h, color in (
-                (4, 7, NAVY_BUS),
-                (9, 13, WARNING_RANGE_A),
-                (14, 10, OPEN_BREAKER_GREEN),
-                (19, 16, FAULT_CRITICAL),
-            ):
-                painter.setBrush(QBrush(QColor(color)))
-                painter.drawRect(x - 1, 21 - h, 4, h)
-        elif kind == "scenario":
-            painter.setPen(QPen(QColor("#7C3AED"), 1.8))
-            painter.drawLine(9, 4, 9, 10)
-            painter.drawLine(15, 4, 15, 10)
-            painter.drawLine(9, 10, 5, 19)
-            painter.drawLine(15, 10, 19, 19)
-            painter.drawLine(5, 19, 19, 19)
-        elif kind == "reports":
-            painter.setPen(QPen(QColor(NAVY_BUS), 1.8))
-            painter.drawRect(5, 3, 14, 18)
-            painter.drawLine(8, 8, 16, 8)
-            painter.drawLine(8, 12, 16, 12)
-            painter.drawLine(8, 16, 13, 16)
-        elif kind == "grid_symbol":
-            painter.setPen(QPen(QColor(NAVY_BUS), 2.0))
-            painter.drawLine(4, 12, 20, 12)
-            painter.drawLine(8, 8, 8, 16)
-            painter.drawLine(16, 8, 16, 16)
-        else:
-            painter.drawRect(5, 5, 14, 14)
-        painter.end()
-        return QIcon(pixmap)
+        return make_cad_icon(kind)
 
     # ------------------------------ menus ---------------------------------- #
     def _build_menus(self) -> None:
@@ -446,9 +294,11 @@ class GridMindMainWindow(QMainWindow):
         *,
         checkable: bool = False,
         checked: bool = False,
+        study_mode: bool = False,
     ) -> QToolButton:
         button = QToolButton()
         button.setText(text)
+        button.setProperty("studyMode", "true" if study_mode else "false")
         button.setIcon(self._make_icon(icon_kind))
         button.setIconSize(QSize(22, 22))
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
@@ -468,6 +318,7 @@ class GridMindMainWindow(QMainWindow):
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
         self.ribbon_toolbar = toolbar
 
+        # Group 1 — Case & Feeder
         toolbar.addWidget(QLabel("Feeder:"))
         self.feeder_combo = QComboBox()
         self.feeder_combo.addItem("IEEE 13", "ieee13")
@@ -479,6 +330,9 @@ class GridMindMainWindow(QMainWindow):
         self.scenario_combo.addItem("Scenario B", "scenario_b")
         self.scenario_combo.addItem("Scenario C", "scenario_c")
         toolbar.addWidget(self.scenario_combo)
+        toolbar.addSeparator()
+
+        # Group 2 — Playback
         self.start_button = self._ribbon_button(
             toolbar, "Run", "run", self.start_playback
         )
@@ -498,6 +352,7 @@ class GridMindMainWindow(QMainWindow):
         toolbar.addWidget(self.speed_combo)
         toolbar.addSeparator()
 
+        # Group 3 — CAD View
         self.zoom_in_button = self._ribbon_button(
             toolbar, "Zoom In", "zoom_in", lambda: self.sld_view.zoom_in()
         )
@@ -533,6 +388,7 @@ class GridMindMainWindow(QMainWindow):
         )
         toolbar.addSeparator()
 
+        # Group 4 — Study Modes
         self.study_buttons: dict[str, QToolButton] = {}
         icon_map = {
             "load_flow": "loadflow",
@@ -552,6 +408,7 @@ class GridMindMainWindow(QMainWindow):
                 self._study_callback(key),
                 checkable=True,
                 checked=key == "load_flow",
+                study_mode=True,
             )
             self.study_buttons[key] = button
         self.study_buttons["load_flow"].setChecked(True)
@@ -969,7 +826,7 @@ class GridMindMainWindow(QMainWindow):
         if simulation.status == "COMPLETED":
             self.playback_timer.stop()
         self.setWindowTitle(
-            f"GRIDMIND Power System Workstation v5.0.0 — "
+            f"GRIDMIND Power System Workstation v5.1.0 — "
             f"[{self._feeder_title(bundle.feeder_id)} - Study: "
             f"{self.STUDY_LABELS.get(self.current_study_mode, 'Load Flow')}]"
         )
@@ -1102,7 +959,7 @@ class GridMindMainWindow(QMainWindow):
 
     def about_text(self) -> str:
         return (
-            f"GRIDMIND Power System Workstation v5.0.0 — Classic ETAP Light CAD "
+            f"GRIDMIND Power System Workstation v5.1.0 — Classic ETAP Light CAD "
             f"Engineering Workstation (Qt {PySide6.__version__}, PySide6 + PyQtGraph)\n\n"
             "REAL-TIME SIMULATED TELEMETRY — SOFTWARE-ONLY DIGITAL TWIN\n"
             "Decision support only. Zero physical hardware control; no browser, "

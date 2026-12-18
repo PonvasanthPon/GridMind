@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any, cast
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -244,6 +245,71 @@ class AlarmTickerBar(QFrame):
         self.setFixedHeight(30 + visible_count * 30)
 
 
+class BusLabelAxisItem(pg.AxisItem):
+    """Bottom axis with real bus-ID tick labels rotated cleanly for CAD plots."""
+
+    def __init__(self, tick_angle: float = -35.0) -> None:
+        cast(Any, super()).__init__(orientation="bottom")
+        self._tick_angle = float(tick_angle)
+        self._bus_labels: dict[int, str] = {}
+        cast(Any, self).setHeight(48)
+
+    def set_bus_labels(self, labels: dict[int, str]) -> None:
+        self._bus_labels = dict(labels)
+        cast(Any, self).picture = None
+        cast(Any, self).update()
+
+    def tickStrings(  # noqa: N802
+        self, values: list[float], scale: float, spacing: float
+    ) -> list[str]:
+        if self._bus_labels:
+            result: list[str] = []
+            for value in values:
+                key = round(value * scale)
+                result.append(self._bus_labels.get(key, str(key)))
+            return result
+        return cast(
+            list[str],
+            cast(Any, super()).tickStrings(values, scale, spacing),
+        )
+
+    def drawPicture(  # noqa: N802
+        self, p: Any, axis_spec: Any, tick_specs: Any, text_specs: Any
+    ) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        pen, p1, p2 = axis_spec
+        p.setPen(pen)
+        p.drawLine(p1, p2)
+        for tick_pen, t1, t2 in tick_specs:
+            p.setPen(tick_pen)
+            p.drawLine(t1, t2)
+        self_any = cast(Any, self)
+        style = self_any.style
+        if style["tickFont"] is not None:
+            p.setFont(style["tickFont"])
+        p.setPen(self_any.textPen())
+        for rect, _flags, text in text_specs:
+            p.save()
+            p.translate(rect.center().x(), rect.top() + 1.0)
+            p.rotate(self._tick_angle)
+            rotated = QRectF(
+                -rect.width(),
+                -rect.height() / 2.0,
+                rect.width() * 2.0,
+                rect.height(),
+            )
+            p.drawText(
+                rotated,
+                int(
+                    Qt.AlignmentFlag.AlignHCenter
+                    | Qt.AlignmentFlag.AlignVCenter
+                ),
+                text,
+            )
+            p.restore()
+
+
 def make_plot(
     *,
     title: str = "",
@@ -251,9 +317,16 @@ def make_plot(
     bottom_label: str = "",
     legend: bool = False,
     min_height: int = 220,
+    rotate_bottom_ticks: float | None = None,
 ) -> pg.PlotWidget:
-    """Create a dark styled pyqtgraph plot with grid and axis labels."""
-    widget = pg.PlotWidget(background=BG_CANVAS)
+    """Create a light CAD-styled pyqtgraph plot with grid and axis labels."""
+    if rotate_bottom_ticks is not None:
+        widget = pg.PlotWidget(
+            background=BG_CANVAS,
+            axisItems={"bottom": BusLabelAxisItem(rotate_bottom_ticks)},
+        )
+    else:
+        widget = pg.PlotWidget(background=BG_CANVAS)
     widget.setMinimumHeight(min_height)
     widget.setMenuEnabled(False)
     widget.hideButtons()
@@ -271,9 +344,9 @@ def make_plot(
         axis.setTextPen(TEXT_PRIMARY)
         axis.setStyle(tickFont=mono_font(7))
     if legend:
-        legend_item = plot_item.addLegend()
+        legend_item = plot_item.addLegend(offset=(10, 6))
         legend_item.setLabelTextColor(TEXT_PRIMARY)
-        legend_item.setBrush(QColor(255, 255, 255, 235))
+        legend_item.setBrush(QColor(255, 255, 255, 228))
         legend_item.setPen(BORDER)
     return widget
 

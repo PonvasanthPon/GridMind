@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QFrame,
@@ -60,9 +61,20 @@ class StudyResultsPanel(QWidget):
         self.bus_table = QTableWidget()
         configure_table(
             self.bus_table,
-            ["Asset", "Voltage pu", "Loading pct", "Temp C", "Status"],
+            [
+                "Asset",
+                "Type",
+                "Va (pu)",
+                "Vb (pu)",
+                "Vc (pu)",
+                "Load (kW)",
+                "Loading (%)",
+                "Temp (°C)",
+                "Status",
+            ],
         )
         self._style_spreadsheet(self.bus_table)
+        self._configure_bus_columns()
 
         self.branch_table = QTableWidget()
         configure_table(
@@ -79,6 +91,7 @@ class StudyResultsPanel(QWidget):
             ],
         )
         self._style_spreadsheet(self.branch_table)
+        self._configure_branch_columns()
 
         self.generation_table = QTableWidget()
         configure_table(
@@ -129,6 +142,24 @@ class StudyResultsPanel(QWidget):
         table.horizontalHeader().setStretchLastSection(True)
         table.verticalHeader().setDefaultSectionSize(20)
 
+    def _configure_bus_columns(self) -> None:
+        widths = (140, 95, 75, 75, 75, 90, 90, 80)
+        header = self.bus_table.horizontalHeader()
+        header.setStretchLastSection(False)
+        for column, width in enumerate(widths):
+            self.bus_table.setColumnWidth(column, width)
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(8, QHeaderView.ResizeMode.Stretch)
+
+    def _configure_branch_columns(self) -> None:
+        widths = (120, 110, 85, 85, 80, 75, 130)
+        header = self.branch_table.horizontalHeader()
+        header.setStretchLastSection(False)
+        for column, width in enumerate(widths):
+            self.branch_table.setColumnWidth(column, width)
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
+
     @staticmethod
     def _tint_row(
         table: QTableWidget, row: int, background: str, foreground: str
@@ -158,6 +189,29 @@ class StudyResultsPanel(QWidget):
         self._update_decisions(bundle)
         self._update_alarms(bundle)
 
+    @staticmethod
+    def _phase_voltage_text(details: dict[str, object], phase: str) -> str:
+        phase_map = details.get("phase_voltages_pu")
+        if not isinstance(phase_map, dict):
+            return "—"
+        raw = phase_map.get(phase)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            return f"{float(raw):.3f}"
+        return "—"
+
+    @staticmethod
+    def _load_kw_text(asset_type: str, details: dict[str, object]) -> str:
+        raw: object = None
+        if asset_type == "CONSUMER_LOAD":
+            raw = details.get("actual_kw")
+        elif asset_type in ("PV_DER", "WIND_DER"):
+            raw = details.get("output_kw")
+        elif asset_type == "BESS":
+            raw = details.get("power_kw")
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            return f"{abs(float(raw)):.1f}"
+        return "—"
+
     def _update_bus_results(self, bundle: DesktopStateBundle) -> None:
         order = {
             "SUBSTATION": 0,
@@ -167,6 +221,15 @@ class StudyResultsPanel(QWidget):
             "WIND_DER": 3,
             "BESS": 4,
             "CONSUMER_LOAD": 5,
+        }
+        type_labels = {
+            "SUBSTATION": "Substation",
+            "BUS": "Bus",
+            "TRANSFORMER": "Transformer",
+            "PV_DER": "PV DER",
+            "WIND_DER": "Wind DER",
+            "BESS": "BESS",
+            "CONSUMER_LOAD": "Load",
         }
         nodes = sorted(
             bundle.topology.nodes,
@@ -181,18 +244,20 @@ class StudyResultsPanel(QWidget):
             temp_value = details.get("hot_spot_c")
             temp = (
                 f"{float(temp_value):.1f}"
-                if isinstance(temp_value, (int, float)) and not isinstance(temp_value, bool)
+                if isinstance(temp_value, (int, float))
+                and not isinstance(temp_value, bool)
                 else "—"
             )
-            if (
+            if loading >= 100.0:
+                status = f"Overloaded ({loading:.1f}%)"
+            elif (
                 node.status in ("FAULTED", "CRITICAL")
-                or loading >= 100.0
                 or voltage < 0.95
                 or voltage > 1.05
             ):
-                status = "Overloaded" if loading >= 100.0 else "Critical"
+                status = "Critical"
             elif node.status == "WARNING" or voltage < 0.97 or voltage > 1.03:
-                status = "Caution"
+                status = "Caution — Range A"
             elif node.asset_type in ("PV_DER", "WIND_DER", "BESS"):
                 status = "Generation"
             else:
@@ -206,21 +271,39 @@ class StudyResultsPanel(QWidget):
             else:
                 asset = node.label or node.node_id
             rows.append(
-                [asset, f"{voltage:.3f}", f"{loading:.1f}", temp, status]
+                [
+                    asset,
+                    type_labels.get(node.asset_type, node.asset_type),
+                    self._phase_voltage_text(details, "A"),
+                    self._phase_voltage_text(details, "B"),
+                    self._phase_voltage_text(details, "C"),
+                    self._load_kw_text(node.asset_type, details),
+                    f"{loading:.1f}",
+                    temp,
+                    status,
+                ]
             )
             statuses.append(status)
         set_table_rows(self.bus_table, rows)
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         for row_index, status in enumerate(statuses):
-            if status in ("Overloaded", "Critical"):
+            for column in range(self.bus_table.columnCount()):
+                item = self.bus_table.item(row_index, column)
+                if item is None:
+                    continue
+                item.setTextAlignment(
+                    right if column in (2, 3, 4, 5, 6, 7) else left
+                )
+            if status.startswith("Overloaded") or status == "Critical":
                 self._tint_row(
                     self.bus_table, row_index, CRITICAL_BG, CRITICAL_TEXT
                 )
-            elif status == "Caution":
+            elif status.startswith("Caution"):
                 self._tint_row(
                     self.bus_table, row_index, CAUTION_BG, CAUTION_TEXT
                 )
-        self.bus_table.resizeColumnsToContents()
-        self.bus_table.horizontalHeader().setStretchLastSection(True)
+        self._configure_bus_columns()
 
     def _update_branch_results(self, bundle: DesktopStateBundle) -> None:
         rows: list[list[object]] = []
@@ -295,8 +378,16 @@ class StudyResultsPanel(QWidget):
                 self._tint_row(
                     self.branch_table, row_index, CAUTION_BG, CAUTION_TEXT
                 )
-        self.branch_table.resizeColumnsToContents()
-        self.branch_table.horizontalHeader().setStretchLastSection(True)
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        for row_index in range(self.branch_table.rowCount()):
+            for column in range(self.branch_table.columnCount()):
+                item = self.branch_table.item(row_index, column)
+                if item is not None:
+                    item.setTextAlignment(
+                        right if column in (2, 3, 4, 5) else left
+                    )
+        self._configure_branch_columns()
 
     def _update_generation_results(self, bundle: DesktopStateBundle) -> None:
         status = bundle.microgrid_status

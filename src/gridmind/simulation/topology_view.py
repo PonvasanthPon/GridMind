@@ -41,11 +41,12 @@ from gridmind.simulation.opendss_engine import (
 )
 
 # Orthogonal schematic layout constants (in QGraphicsScene pixels).
-BUS_LAYER_DX = 320.0
-TRANSFORMER_LAYER_DX = 160.0
-TAP_STUB_DX = 80.0
-SIBLING_DY = 130.0
-PARALLEL_TRANSFORMER_DY = 130.0
+# Generous bus-column and sibling-tap spacing keeps ETAP labels collision-free.
+BUS_LAYER_DX = 420.0
+TRANSFORMER_LAYER_DX = BUS_LAYER_DX / 2.0
+TAP_STUB_DX = 110.0
+SIBLING_DY = 150.0
+PARALLEL_TRANSFORMER_DY = 180.0
 
 LayoutKey = tuple[
     str,
@@ -199,7 +200,7 @@ def _orthogonal_layout(
 
     positions: dict[str, tuple[float, float]] = {}
     bus_y: dict[str, float] = {}
-    tap_spacing = 90.0
+    tap_spacing = 190.0
 
     def _own_height(bus: str) -> float:
         count = len(attachments_by_bus.get(bus, []))
@@ -284,12 +285,9 @@ def _orthogonal_layout(
     for (parent, child), names in sorted(transformer_groups.items()):
         parent_xy = positions[f"bus:{parent}"]
         child_xy = positions[f"bus:{child}"]
-        parent_depth = depth.get(parent, 0)
-        child_depth = depth.get(child, parent_depth)
-        if child_depth > parent_depth:
-            x = parent_xy[0] + TRANSFORMER_LAYER_DX
-        else:
-            x = (parent_xy[0] + child_xy[0]) / 2.0
+        # Always centre inline transformers/regulators at the exact midpoint
+        # between the upstream and downstream bus columns.
+        x = (parent_xy[0] + child_xy[0]) / 2.0
         y_mid = (parent_xy[1] + child_xy[1]) / 2.0
         count = len(names)
         for index, short_name in enumerate(sorted(names)):

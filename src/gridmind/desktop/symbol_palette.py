@@ -2,35 +2,34 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
+    QEnterEvent,
     QMouseEvent,
     QPainter,
-    QPainterPath,
     QPaintEvent,
     QPen,
-    QPolygonF,
+    QPixmap,
 )
 from PySide6.QtWidgets import (
+    QFrame,
     QGridLayout,
     QLabel,
     QScrollArea,
+    QSizePolicy,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from gridmind.desktop.icons import make_symbol_pixmap
 from gridmind.desktop.theme import (
     ACCENT,
-    BLACK_SYMBOL,
+    BG_PANEL,
     BORDER,
-    CLOSED_BREAKER_RED,
-    FLISR_TIE_BLUE,
-    NAVY_BUS,
-    OPEN_BREAKER_GREEN,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
     mono_font,
@@ -52,7 +51,7 @@ SYMBOL_SPECS: tuple[tuple[str, str], ...] = (
 
 
 class SymbolTile(QWidget):
-    """One custom QPainter-drawn IEEE electrical symbol tile with live count."""
+    """One 2x HiDPI QPainter-drawn IEEE electrical symbol tile with live count."""
 
     clicked: Signal = Signal(str)
 
@@ -64,8 +63,11 @@ class SymbolTile(QWidget):
         self.title = title
         self.count = 0
         self.selected = False
+        self._hovered = False
+        self._icon: QPixmap = make_symbol_pixmap(key, 72, 38)
         self.setFixedSize(88, 72)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setToolTip(f"{title} — click to highlight matching assets")
 
     def set_count(self, count: int) -> None:
@@ -76,93 +78,41 @@ class SymbolTile(QWidget):
         self.selected = selected
         self.update()
 
+    def enterEvent(self, event: QEnterEvent) -> None:  # noqa: N802
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:  # noqa: N802
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         rect = self.rect().adjusted(1, 1, -1, -1)
         if self.selected:
             painter.setPen(QPen(QColor(ACCENT), 2.0))
             painter.setBrush(QBrush(QColor("#E8F1FB")))
+        elif self._hovered:
+            painter.setPen(QPen(QColor(ACCENT), 1.4))
+            painter.setBrush(QBrush(QColor("#F5F9FF")))
         else:
             painter.setPen(QPen(QColor(BORDER), 1.0))
             painter.setBrush(QBrush(QColor("#FFFFFF")))
         painter.drawRect(rect)
-        self._draw_icon(painter)
+        painter.drawPixmap(8, 3, self._icon)
         painter.setPen(QPen(QColor(TEXT_PRIMARY)))
         painter.setFont(mono_font(7, bold=self.selected))
         painter.drawText(
-            rect.adjusted(2, 46, -2, -2),
+            rect.adjusted(2, 43, -2, -2),
             int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop),
             f"{self.title}\n({self.count})",
         )
         painter.end()
-
-    def _draw_icon(self, painter: QPainter) -> None:
-        painter.setPen(QPen(QColor(BLACK_SYMBOL), 1.8))
-        painter.setBrush(QBrush(QColor("#FFFFFF")))
-        cx, cy = 44.0, 20.0
-        if self.key == "BUS":
-            painter.setPen(QPen(QColor(NAVY_BUS), 4.5))
-            painter.drawLine(22, 20, 66, 20)
-        elif self.key == "TRANSFORMER":
-            painter.drawEllipse(int(cx - 14), int(cy - 9), 14, 18)
-            painter.drawEllipse(int(cx), int(cy - 9), 14, 18)
-        elif self.key == "SECTIONALIZING_SWITCH":
-            painter.setPen(QPen(QColor(CLOSED_BREAKER_RED), 1.5))
-            painter.setBrush(QBrush(QColor(CLOSED_BREAKER_RED)))
-            painter.drawRect(int(cx - 6), int(cy - 6), 12, 12)
-        elif self.key == "TIE_SWITCH":
-            painter.setPen(QPen(QColor(OPEN_BREAKER_GREEN), 2.0))
-            painter.setBrush(QBrush(QColor("#FFFFFF")))
-            painter.drawRect(int(cx - 6), int(cy - 6), 12, 12)
-            painter.setPen(QPen(QColor(FLISR_TIE_BLUE), 1.4, Qt.PenStyle.DashLine))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRect(int(cx - 10), int(cy - 10), 20, 20)
-        elif self.key == "SUBSTATION":
-            painter.drawEllipse(int(cx - 12), int(cy - 12), 24, 24)
-            path = QPainterPath()
-            path.moveTo(cx - 7, cy)
-            path.cubicTo(cx - 4, cy - 6, cx - 1, cy - 6, cx, cy)
-            path.cubicTo(cx + 1, cy + 6, cx + 4, cy + 6, cx + 7, cy)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(path)
-        elif self.key == "PV_DER":
-            painter.drawRect(int(cx - 13), int(cy - 9), 26, 18)
-            painter.setPen(QPen(QColor(BLACK_SYMBOL), 1.2))
-            painter.drawLine(int(cx - 5), int(cy - 9), int(cx - 5), int(cy + 9))
-            painter.drawLine(int(cx + 5), int(cy - 9), int(cx + 5), int(cy + 9))
-            painter.drawLine(int(cx - 13), int(cy), int(cx + 13), int(cy))
-        elif self.key == "WIND_DER":
-            painter.drawLine(int(cx), int(cy + 2), int(cx), int(cy + 13))
-            painter.drawLine(int(cx - 6), int(cy + 13), int(cx + 6), int(cy + 13))
-            for dx, dy in ((0.0, -13.0), (-11.0, 7.0), (11.0, 7.0)):
-                painter.drawLine(int(cx), int(cy), int(cx + dx), int(cy + dy))
-        elif self.key == "BESS":
-            painter.drawRect(int(cx - 13), int(cy - 8), 26, 16)
-            painter.drawRect(int(cx + 13), int(cy - 4), 3, 8)
-            painter.setPen(QPen(QColor(OPEN_BREAKER_GREEN), 2.0))
-            painter.drawLine(int(cx - 7), int(cy - 3), int(cx - 7), int(cy + 3))
-            painter.drawLine(int(cx), int(cy - 3), int(cx), int(cy + 3))
-        elif self.key == "CONSUMER_LOAD":
-            painter.drawLine(int(cx), int(cy - 10), int(cx), int(cy + 4))
-            painter.drawPolygon(
-                QPolygonF(
-                    [
-                        QPointF(cx - 5, cy + 2),
-                        QPointF(cx + 5, cy + 2),
-                        QPointF(cx, cy + 11),
-                    ]
-                )
-            )
-        else:
-            painter.drawEllipse(int(cx - 12), int(cy - 12), 24, 24)
-            painter.setFont(mono_font(8, bold=True))
-            painter.drawText(
-                int(cx - 10),
-                int(cy - 2),
-                "M",
-            )
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -200,10 +150,30 @@ class SymbolPaletteWidget(QWidget):
         grid.setRowStretch((len(SYMBOL_SPECS) + 1) // 2, 1)
         scroll.setWidget(host)
         layout.addWidget(scroll, 1)
+        footer = QFrame()
+        footer.setObjectName("PaletteFooter")
+        footer.setStyleSheet(
+            f"QFrame#PaletteFooter {{ background-color: {BG_PANEL}; "
+            f"border-top: 1px solid {BORDER}; }}"
+        )
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(5, 4, 5, 5)
+        footer_layout.setSpacing(0)
         self.hint_label = QLabel("Click a symbol to highlight matching assets")
         self.hint_label.setWordWrap(True)
-        self.hint_label.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 7.5pt;")
-        layout.addWidget(self.hint_label)
+        self.hint_label.setMinimumHeight(28)
+        self.hint_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.hint_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum
+        )
+        self.hint_label.setStyleSheet(
+            f"color: {TEXT_SECONDARY}; font-size: 7.5pt; background: transparent;"
+        )
+        footer_layout.addWidget(self.hint_label)
+        footer.setMinimumHeight(36)
+        layout.addWidget(footer)
 
     def _on_tile_clicked(self, key: str) -> None:
         self.selected_key = key
