@@ -6,18 +6,18 @@ from collections.abc import Sequence
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 
 from gridmind.desktop.theme import (
     ACCENT,
-    BORDER,
     FAULT_CRITICAL,
     OPEN_BREAKER_GREEN,
-    TEXT_PRIMARY,
     TEXT_SECONDARY,
     WARNING_RANGE_A,
 )
-from gridmind.desktop.widgets import BusLabelAxisItem
+from gridmind.desktop.widgets import (
+    BusLabelAxisItem,
+    plot_container_for,
+)
 from gridmind.desktop.worker import DesktopStateBundle
 from gridmind.schemas import BusObservabilityEntry, TransformerRiskEvent
 from gridmind.simulation.thermal_model import C5791Config, TransformerThermalModel
@@ -38,15 +38,46 @@ PHASE_NAMES: dict[str, str] = {
 
 def reset_plot(
     plot_item: pg.PlotItem, *, legend_columns: int = 2
-) -> pg.LegendItem:
-    """Clear a plot and install a clean semi-transparent top-left legend."""
+) -> None:
+    """Clear a plot and external legend bar (no floating plot overlays)."""
+    del legend_columns
     plot_item.clear()
-    legend = plot_item.addLegend(offset=(10, 6))
-    legend.setLabelTextColor(TEXT_PRIMARY)
-    legend.setBrush(QColor(255, 255, 255, 228))
-    legend.setPen(BORDER)
-    legend.setColumnCount(legend_columns)
-    return legend
+    container = plot_container_for(plot_item)
+    if container is not None:
+        container.legend_bar.clear_entries()
+
+
+def _refresh_external_legend(plot_item: pg.PlotItem) -> None:
+    container = plot_container_for(plot_item)
+    if container is not None:
+        container.refresh_legend_from_plot()
+
+
+def _set_external_title(plot_item: pg.PlotItem, title: str | None) -> None:
+    if not title:
+        return
+    container = plot_container_for(plot_item)
+    if container is not None:
+        container.setTitle(title)
+
+
+def _padded_y_range(
+    values: Sequence[float],
+    *,
+    minimum_floor: float | None = None,
+    fraction: float = 0.12,
+) -> tuple[float, float]:
+    finite = [float(value) for value in values if value == value]
+    if not finite:
+        return (0.0, 1.0)
+    low = min(finite)
+    high = max(finite)
+    if minimum_floor is not None:
+        low = min(low, minimum_floor)
+        high = max(high, minimum_floor)
+    span = max(high - low, 1e-6)
+    pad = span * fraction
+    return (low - pad, high + pad)
 
 
 def build_hotspot_forecast(
@@ -128,14 +159,13 @@ def plot_hotspot_forecast(
 ) -> None:
     """Plot C57.91 2-hour forecast curves, live points and dashed limits."""
     reset_plot(plot_item, legend_columns=columns)
-    if title:
-        plot_item.setTitle(title, color=TEXT_PRIMARY, size="10pt")
+    _set_external_title(plot_item, title)
     plot_item.setLabel("left", "Hot-spot (°C)", color=TEXT_SECONDARY)
     plot_item.setLabel(
         "bottom", "Time (min) — 0 = now, +120 min forecast", color=TEXT_SECONDARY
     )
     palette = (ACCENT, OPEN_BREAKER_GREEN, WARNING_RANGE_A, FAULT_CRITICAL)
-    max_y = 130.0
+    plot_values: list[float] = [0.0, 110.0, 120.0]
     for index, risk in enumerate(list(risks)[:3]):
         color = palette[index % len(palette)]
         xs, ys = build_hotspot_forecast(risk, bundle)
@@ -156,7 +186,7 @@ def plot_hotspot_forecast(
             symbolBrush=color,
             symbolPen=pg.mkPen("#FFFFFF", width=1.0),
         )
-        max_y = max(max_y, max(ys))
+        plot_values.extend(float(value) for value in ys)
     for limit, color, label in (
         (110.0, WARNING_RANGE_A, "110 °C (Warning)"),
         (120.0, FAULT_CRITICAL, "120 °C (Critical)"),
@@ -173,7 +203,8 @@ def plot_hotspot_forecast(
             pen=pg.mkPen(color, width=1.2, style=Qt.PenStyle.DashLine),
             name=label,
         )
-    plot_item.setYRange(0.0, max(145.0, max_y + 12.0))
+    y_low, y_high = _padded_y_range(plot_values, minimum_floor=0.0)
+    plot_item.setYRange(max(0.0, y_low), y_high)
     plot_item.setXRange(0.0, 120.0)
     plot_item.getAxis("bottom").setTicks(
         [
@@ -186,6 +217,7 @@ def plot_hotspot_forecast(
             ]
         ]
     )
+    _refresh_external_legend(plot_item)
 
 
 def plot_three_phase_profile(
@@ -198,10 +230,10 @@ def plot_three_phase_profile(
 ) -> None:
     """Plot 3-phase bus voltages with real bus-ID ticks and point markers."""
     reset_plot(plot_item, legend_columns=3)
-    if title:
-        plot_item.setTitle(title, color=TEXT_PRIMARY, size="10pt")
+    _set_external_title(plot_item, title)
     plot_item.setLabel("left", "Voltage (p.u.)", color=TEXT_SECONDARY)
     plot_item.setLabel("bottom", "Bus ID", color=TEXT_SECONDARY)
+    all_values: list[float] = [0.95, 1.05]
     if buses:
         xs = [float(index) for index in range(len(buses))]
         for phase in ("A", "B", "C"):
@@ -212,6 +244,9 @@ def plot_three_phase_profile(
                 else float("nan")
                 for bus in buses
             ]
+            all_values.extend(
+                float(value) for value in values if value == value
+            )
             plot_item.plot(
                 xs,
                 values,
@@ -242,4 +277,9 @@ def plot_three_phase_profile(
                 pen=pg.mkPen(color, width=1.1, style=Qt.PenStyle.DashLine),
             )
         )
-    plot_item.setYRange(y_min, y_max)
+    low_base = min(y_min, min(all_values))
+    high_base = max(y_max, max(all_values))
+    span = max(high_base - low_base, 1e-6)
+    pad = span * 0.12
+    plot_item.setYRange(low_base - pad, high_base + pad)
+    _refresh_external_legend(plot_item)

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from gridmind.desktop.plotting import reset_plot
 from gridmind.desktop.screens.base import BaseScreen
 from gridmind.desktop.theme import (
     ACCENT,
@@ -25,7 +26,12 @@ from gridmind.desktop.theme import (
     WARNING_RANGE_A,
     mono_font,
 )
-from gridmind.desktop.widgets import configure_table, make_plot, set_table_rows
+from gridmind.desktop.widgets import (
+    LegendEntry,
+    configure_table,
+    make_plot,
+    set_table_rows,
+)
 from gridmind.desktop.worker import DesktopStateBundle, SimulationEngineBridge
 from gridmind.edge_runtime.ecrio_adapter import MicrogridModeRequest
 
@@ -78,7 +84,7 @@ class RenewableScreen(BaseScreen):
             left_label="Power (kW)",
             bottom_label="Horizon step (+15 min)",
             legend=True,
-            min_height=150,
+            min_height=140,
         )
         layout.addWidget(self.dispatch_plot, 1)
         self.soc_plot = make_plot(
@@ -86,7 +92,7 @@ class RenewableScreen(BaseScreen):
             left_label="SoC (%)",
             bottom_label="Horizon step",
             legend=False,
-            min_height=125,
+            min_height=120,
         )
         layout.addWidget(self.soc_plot, 1)
 
@@ -162,41 +168,56 @@ class RenewableScreen(BaseScreen):
             )
         steps = list(schedule.steps)
         plot_item = self.dispatch_plot.getPlotItem()
-        plot_item.clear()
-        plot_item.addLegend()
+        reset_plot(plot_item, legend_columns=2)
+        dispatch_values: list[float] = []
         if steps:
             xs = [float(step.step_offset) for step in steps]
+            pv_values = [float(step.pv_forecast_kw) for step in steps]
+            wind_values = [float(step.wind_forecast_kw) for step in steps]
+            load_values = [float(step.load_forecast_kw) for step in steps]
+            bess_values = [float(step.bess_power_kw) for step in steps]
+            dispatch_values.extend(
+                pv_values + wind_values + load_values + bess_values
+            )
             plot_item.plot(
                 xs,
-                [float(step.pv_forecast_kw) for step in steps],
+                pv_values,
                 pen=pg.mkPen(OPEN_BREAKER_GREEN, width=1.8),
                 name="PV forecast",
             )
             plot_item.plot(
                 xs,
-                [float(step.wind_forecast_kw) for step in steps],
+                wind_values,
                 pen=pg.mkPen(BACKUP_RESTORED_ALT, width=1.8),
                 name="Wind forecast",
             )
             plot_item.plot(
                 xs,
-                [float(step.load_forecast_kw) for step in steps],
+                load_values,
                 pen=pg.mkPen(ACCENT, width=1.8),
                 name="Load forecast",
             )
             plot_item.plot(
                 xs,
-                [float(step.bess_power_kw) for step in steps],
+                bess_values,
                 pen=pg.mkPen(WARNING_RANGE_A, width=1.8),
-                name="BESS dispatch",
+                name="BESS",
             )
+        if dispatch_values:
+            low = min(dispatch_values)
+            high = max(dispatch_values)
+            pad = max(high - low, 1.0) * 0.12
+            plot_item.setYRange(low - pad, high + pad)
+        self.dispatch_plot.refresh_legend_from_plot()
         soc_item = self.soc_plot.getPlotItem()
-        soc_item.clear()
+        reset_plot(soc_item)
+        soc_values: list[float] = []
         if steps:
             xs = [float(step.step_offset) for step in steps]
+            soc_values = [float(step.projected_soc_pct) for step in steps]
             soc_item.plot(
                 xs,
-                [float(step.projected_soc_pct) for step in steps],
+                soc_values,
                 pen=pg.mkPen(OPEN_BREAKER_GREEN, width=2.0),
                 name="Projected SoC",
             )
@@ -214,7 +235,22 @@ class RenewableScreen(BaseScreen):
                     pen=pg.mkPen(color, width=1.0, style=Qt.PenStyle.DashLine),
                 )
             )
-        soc_item.setYRange(0.0, 105.0)
+            soc_values.append(float(value))
+        if soc_values:
+            low = min(soc_values)
+            high = max(soc_values)
+            pad = max(high - low, 5.0) * 0.12
+            soc_item.setYRange(max(0.0, low - pad), min(105.0, high + pad))
+        else:
+            soc_item.setYRange(0.0, 105.0)
+        self.soc_plot.set_legend(
+            [
+                LegendEntry("SoC", OPEN_BREAKER_GREEN),
+                LegendEntry("Min SoC", OPEN_BREAKER_GREEN, True),
+                LegendEntry("90% ceiling", FAULT_CRITICAL, True),
+                LegendEntry("Offline reserve", WARNING_RANGE_A, True),
+            ]
+        )
         with_peak = max(
             (float(step.projected_grid_import_kw) for step in steps), default=0.0
         )

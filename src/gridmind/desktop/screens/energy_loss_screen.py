@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from gridmind.desktop.plotting import reset_plot
 from gridmind.desktop.screens.base import BaseScreen
 from gridmind.desktop.theme import (
     ACCENT,
@@ -26,6 +27,7 @@ from gridmind.desktop.theme import (
     mono_font,
 )
 from gridmind.desktop.widgets import (
+    LegendEntry,
     configure_table,
     format_timestamp,
     make_plot,
@@ -204,7 +206,7 @@ class EnergyLossScreen(BaseScreen):
             FAULT_CRITICAL,
         ]
         plot_item = self.waterfall_plot.getPlotItem()
-        plot_item.clear()
+        reset_plot(plot_item)
         xs = list(range(len(labels)))
         plot_item.addItem(
             pg.BarGraphItem(
@@ -215,7 +217,15 @@ class EnergyLossScreen(BaseScreen):
             [[(index, labels[index]) for index in xs]]
         )
         plot_item.getAxis("bottom").setStyle(tickFont=mono_font(6))
-        plot_item.setYRange(0.0, max(1.0, max(values) * 1.15))
+        plot_item.setYRange(0.0, max(1.0, max(values) * 1.12))
+        self.waterfall_plot.set_legend(
+            [
+                LegendEntry("Supplied", OPEN_BREAKER_GREEN),
+                LegendEntry("Tech loss", WARNING_RANGE_A),
+                LegendEntry("Metered", ACCENT),
+                LegendEntry("Audit / NTL", FAULT_CRITICAL),
+            ]
+        )
         cases = list(bundle.ntl_cases.cases)
         case_ids = [case.case_id for case in cases]
         if self.selected_case_id not in case_ids:

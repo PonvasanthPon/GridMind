@@ -59,8 +59,8 @@ class OverviewScreen(BaseScreen):
         self.content_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         self.content_widget = QWidget()
         layout = QVBoxLayout(self.content_widget)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(6)
         self.content_scroll.setWidget(self.content_widget)
         outer.addWidget(self.content_scroll)
 
@@ -81,7 +81,7 @@ class OverviewScreen(BaseScreen):
 
         # ---------------------------- KPI grid ----------------------------- #
         kpi_grid = QGridLayout()
-        kpi_grid.setSpacing(8)
+        kpi_grid.setSpacing(6)
         self.kpi_cards: dict[str, KpiCard] = {
             "health": KpiCard(
                 "Platform Health Score",
@@ -138,14 +138,22 @@ class OverviewScreen(BaseScreen):
         middle = QHBoxLayout()
         middle.setSpacing(10)
         module_box = QGroupBox("5-Module Live Status Grid")
+        module_box.setFixedHeight(188)
         module_layout = QVBoxLayout(module_box)
+        module_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.module_table = QTableWidget()
         configure_table(
             self.module_table,
             ["Module", "Score", "Key Live Metric", "Status"],
         )
-        self.module_table.setMinimumHeight(205)
-        self.module_table.setWordWrap(True)
+        self.module_table.setFixedHeight(150)
+        self.module_table.verticalHeader().setDefaultSectionSize(23)
+        self.module_table.setWordWrap(False)
+        self.module_table.setStyleSheet(
+            "QTableWidget { background-color: #FFFFFF; "
+            "alternate-background-color: #F8FAFC; gridline-color: #E2E8F0; "
+            "font-size: 7.5pt; }"
+        )
         self.module_table.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
@@ -153,15 +161,16 @@ class OverviewScreen(BaseScreen):
         middle.addWidget(module_box, 3)
 
         loops_box = QGroupBox("Cross-Module Feedback Loops")
+        loops_box.setFixedHeight(188)
         loops_layout = QVBoxLayout(loops_box)
         self.loops_plot = make_plot(
             left_label="Directives",
             bottom_label="Closed-loop coupling",
-            min_height=180,
+            min_height=120,
         )
         loops_layout.addWidget(self.loops_plot)
         middle.addWidget(loops_box, 2)
-        layout.addLayout(middle, 1)
+        layout.addLayout(middle, 0)
 
         # --------------------- charts + critical assets -------------------- #
         analytics_row = QHBoxLayout()
@@ -188,7 +197,7 @@ class OverviewScreen(BaseScreen):
         )
         severity_layout.addWidget(self.severity_plot)
         analytics_row.addWidget(severity_box, 2)
-        layout.addLayout(analytics_row, 1)
+        layout.addLayout(analytics_row, 0)
 
         lower_row = QHBoxLayout()
         lower_row.setSpacing(10)
@@ -213,7 +222,7 @@ class OverviewScreen(BaseScreen):
         self.critical_assets_table.setMinimumHeight(155)
         critical_layout.addWidget(self.critical_assets_table)
         lower_row.addWidget(critical_box, 2)
-        layout.addLayout(lower_row, 1)
+        layout.addLayout(lower_row, 0)
 
         # ------------------------- safety guardrails ----------------------- #
         self.safety_strip = QFrame()
@@ -421,7 +430,6 @@ class OverviewScreen(BaseScreen):
                 [module, f"{score:.2f}", key_metric, status]
             )
         set_table_rows(self.module_table, module_rows)
-        self.module_table.resizeRowsToContents()
         self.module_table.resizeColumnsToContents()
         self.module_table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.ResizeToContents
@@ -435,14 +443,8 @@ class OverviewScreen(BaseScreen):
         self.module_table.horizontalHeader().setSectionResizeMode(
             3, QHeaderView.ResizeMode.ResizeToContents
         )
-        header_height = max(28, self.module_table.horizontalHeader().height())
-        rows_height = sum(
-            max(24, self.module_table.rowHeight(row))
-            for row in range(self.module_table.rowCount())
-        )
-        self.module_table.setMinimumHeight(
-            max(205, header_height + rows_height + 12)
-        )
+        for row in range(self.module_table.rowCount()):
+            self.module_table.setRowHeight(row, 23)
 
         # Feedback loops chart.
         counts = {str(code): 0 for code in CROSS_MODULE_LOOP_CODES}
@@ -530,7 +532,6 @@ class OverviewScreen(BaseScreen):
         # Generation vs consumption trend and alert severity distribution.
         balance_item = self.balance_plot.getPlotItem()
         balance_item.clear()
-        balance_item.addLegend()
         history = list(bundle.history)
         if history:
             steps = [float(entry.sim_step) for entry in history]
@@ -568,6 +569,7 @@ class OverviewScreen(BaseScreen):
                 pen=pg.mkPen(FAULT_CRITICAL, width=1.8),
                 name="Load demand kW",
             )
+        self.balance_plot.refresh_legend_from_plot()
         severity_item = self.severity_plot.getPlotItem()
         severity_item.clear()
         severities = ("INFO", "WARNING", "HIGH", "CRITICAL")

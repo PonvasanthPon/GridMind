@@ -1,4 +1,4 @@
-"""Headless Qt 6 tests for GRIDMIND v6.0.0 Classic ETAP Light CAD Desktop.
+"""Headless Qt 6 tests for GRIDMIND v6.2.0 Classic ETAP Light CAD Desktop.
 
 Runs under ``QT_QPA_PLATFORM=offscreen`` and verifies the 4-zone ETAP Light CAD
 workstation: white dotted One-Line Diagram with inline annotations / yellow
@@ -114,8 +114,8 @@ def test_etap_light_cad_four_zone_layout_and_startup(
 ) -> None:
     del qapp
     with _open_window(tmp_path) as window:
-        assert __version__ == "6.0.0"
-        assert "v6.0.0" in window.windowTitle()
+        assert __version__ == "6.2.0"
+        assert "v6.2.0" in window.windowTitle()
         assert window.current_study_mode == "load_flow"
         assert window.study_stack.currentWidget() is window.load_flow_screen
         assert isinstance(window.left_tabs.widget(0), SymbolPaletteWidget)
@@ -550,7 +550,7 @@ def test_reports_export_csv_json_pdf_png(
         assert screen.scope_combo.count() == 6
         assert set(screen.export_buttons) == {"csv", "json", "pdf", "png"}
         preview = screen.preview_text.toPlainText()
-        assert "GRIDMIND v6.0.0" in preview
+        assert "GRIDMIND v6.2.0" in preview
         assert "REAL_TIME_SIMULATED_TELEMETRY" in preview
         assert "proprietary_sdk_used: False" in preview
         assert "auto_disconnect: False" in preview
@@ -699,7 +699,7 @@ def test_ribbon_controls_layout_reset_and_boundaries(
         assert window.last_bundle.feeder_id == "ieee13"
         about = window.about_text()
         for required in (
-            "GRIDMIND Power System Workstation v6.0.0",
+            "GRIDMIND Power System Workstation v6.2.0",
             "REAL-TIME SIMULATED TELEMETRY — SOFTWARE-ONLY DIGITAL TWIN",
             "requires_operator_approval=True",
             "OPERATOR APPROVAL REQUIRED — DO NOT AUTO-EXECUTE",
@@ -1000,8 +1000,10 @@ def test_engineering_plots_phase_legends_bus_ticks_and_forecast(
         screen = window.load_flow_screen
         hotspot = screen.hotspot_plot.getPlotItem()
         voltage = screen.voltage_plot.getPlotItem()
-        assert "2-Hour Forecast" in hotspot.titleLabel.text
-        hotspot_legend = [label.text for _, label in hotspot.legend.items]
+        assert "2-Hour Forecast" in screen.hotspot_plot.title_label.text()
+        assert getattr(hotspot, "legend", None) is None
+        assert getattr(voltage, "legend", None) is None
+        hotspot_legend = screen.hotspot_plot.legend_bar.labels()
         assert "xfm1" in hotspot_legend
         assert "sub" in hotspot_legend
         assert "110 °C (Warning)" in hotspot_legend
@@ -1028,7 +1030,7 @@ def test_engineering_plots_phase_legends_bus_ticks_and_forecast(
             110.0,
             120.0,
         }
-        voltage_legend = [label.text for _, label in voltage.legend.items]
+        voltage_legend = screen.voltage_plot.legend_bar.labels()
         assert voltage_legend == [
             "Phase A (Va)",
             "Phase B (Vb)",
@@ -1059,10 +1061,9 @@ def test_engineering_plots_phase_legends_bus_ticks_and_forecast(
         # State Estimation pane uses the same Phase A/B/C + bus-ID axis.
         window.switch_study_mode("state_est")
         est = window.state_estimation_screen
-        est_legend = [
-            label.text for _, label in est.voltage_plot.getPlotItem().legend.items
-        ]
+        est_legend = est.voltage_plot.legend_bar.labels()
         assert est_legend == ["Phase A (Va)", "Phase B (Vb)", "Phase C (Vc)"]
+        assert getattr(est.voltage_plot.getPlotItem(), "legend", None) is None
         est_axis = est.voltage_plot.getPlotItem().getAxis("bottom")
         assert isinstance(est_axis, BusLabelAxisItem)
         assert est_axis.tickStrings([0.0, 1.0], 1.0, 1.0) == ["611", "632"]

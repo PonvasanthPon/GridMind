@@ -1,4 +1,4 @@
-"""Classic ETAP Light CAD theme for GRIDMIND Desktop v6.0.0.
+"""Classic ETAP Light CAD theme for GRIDMIND Desktop v6.2.0.
 
 Authentic light silver-gray industrial CAD styling: crisp 1 px borders, white
 drafting canvas, light blue-gray MDI headers, spreadsheet tables and white
@@ -8,6 +8,7 @@ desktop module shares the same palette.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Final
 
 import pyqtgraph as pg
@@ -29,7 +30,13 @@ STATUS_BG: Final[str] = "#E9EDF2"
 TEXT_PRIMARY: Final[str] = "#1E293B"
 TEXT_SECONDARY: Final[str] = "#475569"
 TEXT_MUTED: Final[str] = "#64748B"
+TEXT_SLATE: Final[str] = "#334155"
 ACCENT: Final[str] = "#1565C0"
+CARD_BORDER: Final[str] = "#D8E0EA"
+GRIDLINE: Final[str] = "#E2E8F0"
+SECTION_BG: Final[str] = "#EEF2F7"
+
+_ASSET_DIR = Path(__file__).resolve().parent / "assets"
 
 # ----------------------- ETAP electrical CAD palette ----------------------- #
 NAVY_BUS: Final[str] = "#1565C0"
@@ -130,6 +137,8 @@ def configure_pyqtgraph() -> None:
 
 def build_stylesheet() -> str:
     """Return the complete Classic ETAP Light CAD Qt stylesheet."""
+    spin_up_url = (_ASSET_DIR / "spin_up.svg").as_posix()
+    spin_down_url = (_ASSET_DIR / "spin_down.svg").as_posix()
     return f"""
 QMainWindow, QWidget {{
     background-color: {BG_MAIN};
@@ -177,19 +186,20 @@ QMenu::separator {{
 QToolBar {{
     background-color: {RIBBON_BG};
     border: none;
-    border-bottom: 1px solid {BORDER};
-    spacing: 4px;
-    padding: 3px 6px;
+    border-bottom: 1px solid #CBD5E1;
+    spacing: 2px;
+    padding: 2px 2px;
 }}
 QToolBar QLabel {{
     background: transparent;
     color: {TEXT_SECONDARY};
-    padding: 0px 3px;
+    padding: 0px 1px;
+    font-size: 7pt;
 }}
 QToolBar::separator {{
-    background: {BORDER};
+    background: #CBD5E1;
     width: 1px;
-    margin: 4px 5px;
+    margin: 4px 4px;
 }}
 QToolButton {{
     background-color: transparent;
@@ -197,7 +207,15 @@ QToolButton {{
     border: 1px solid transparent;
     border-radius: 2px;
     padding: 2px 4px;
-    font-size: 7.5pt;
+    font-size: 7pt;
+}}
+QToolBar QToolButton {{
+    background-color: transparent;
+    color: {TEXT_PRIMARY};
+    border: 1px solid transparent;
+    border-radius: 2px;
+    padding: 0px;
+    font-size: 7pt;
 }}
 QToolButton:hover {{
     background-color: #DCE7F7;
@@ -210,6 +228,13 @@ QToolButton:checked {{
     font-weight: 600;
 }}
 QToolButton[studyMode="true"]:checked {{
+    background-color: #DCE8F8;
+    border: 1px solid #5B8FC9;
+    border-bottom: 2px solid {ACCENT};
+    color: #0F172A;
+    font-weight: 700;
+}}
+QToolBar QToolButton[studyMode="true"]:checked {{
     background-color: #DCE8F8;
     border: 1px solid #5B8FC9;
     border-bottom: 2px solid {ACCENT};
@@ -256,7 +281,7 @@ QFrame#MdiPaneHeader QLabel {{
 }}
 QFrame#Panel, QFrame#Card, QFrame#SafetyStrip, QFrame#RibbonGroup {{
     background-color: {BG_CARD};
-    border: 1px solid {BORDER};
+    border: 1px solid {CARD_BORDER};
 }}
 QFrame#TopTicker {{
     background-color: {BG_PANEL};
@@ -344,9 +369,9 @@ QTabBar::tab {{
     color: {TEXT_SECONDARY};
     border: 1px solid {BORDER};
     border-bottom: none;
-    padding: 3px 6px;
+    padding: 3px 5px;
     margin-right: 1px;
-    font-size: 8pt;
+    font-size: 7.5pt;
 }}
 QTabBar::tab:selected {{
     background-color: #FFFFFF;
@@ -392,6 +417,15 @@ QPushButton[success="true"] {{
     border-color: #81C784;
     color: #1B5E20;
 }}
+QPushButton[inject="true"] {{
+    background-color: #EEF4FB;
+    border: 1px solid {ACCENT};
+    color: #0F4C97;
+    font-weight: 700;
+}}
+QPushButton[inject="true"]:hover {{
+    background-color: #DCE8F8;
+}}
 QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{
     background-color: #FFFFFF;
     color: {TEXT_PRIMARY};
@@ -404,6 +438,40 @@ QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{
 }}
 QComboBox:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
     border-color: #7FA6D4;
+}}
+QSpinBox, QDoubleSpinBox {{
+    padding-right: 18px;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 17px;
+    border-left: 1px solid #CBD5E1;
+    border-bottom: 1px solid #CBD5E1;
+    border-top-right-radius: 2px;
+    background-color: #F8FAFC;
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 17px;
+    border-left: 1px solid #CBD5E1;
+    border-bottom-right-radius: 2px;
+    background-color: #F8FAFC;
+}}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+    background-color: #DCE8F8;
+}}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    image: url({spin_up_url});
+    width: 8px;
+    height: 5px;
+}}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    image: url({spin_down_url});
+    width: 8px;
+    height: 5px;
 }}
 QComboBox::drop-down {{
     border: none;
@@ -436,7 +504,7 @@ QTableWidget, QTableView {{
     background-color: {ROW_ALT_A};
     alternate-background-color: {ROW_ALT_B};
     color: {TEXT_PRIMARY};
-    gridline-color: {BORDER};
+    gridline-color: {GRIDLINE};
     border: 1px solid {BORDER};
     selection-background-color: #DCE7F7;
     selection-color: #0F172A;
@@ -447,14 +515,14 @@ QTableWidget::item, QTableView::item {{
     padding: 2px 5px;
 }}
 QHeaderView::section {{
-    background-color: {BG_PANEL};
+    background-color: {SECTION_BG};
     color: {TEXT_PRIMARY};
     border: none;
     border-bottom: 1px solid {BORDER};
     border-right: 1px solid {BORDER};
     padding: 4px 6px;
     font-weight: 700;
-    font-size: 8.5pt;
+    font-size: 9pt;
     font-family: {UI_FONT_FAMILY};
 }}
 QPlainTextEdit, QTextEdit {{
@@ -522,7 +590,26 @@ QScrollBar::handle:horizontal {{
     border-radius: 3px;
 }}
 QSplitter::handle {{
-    background-color: {BORDER};
+    background-color: #CBD5E1;
+    border: 1px solid #CBD5E1;
+}}
+QSplitter::handle:horizontal {{
+    width: 3px;
+}}
+QSplitter::handle:vertical {{
+    height: 3px;
+}}
+QFrame#ScenarioCard {{
+    background-color: #FFFFFF;
+    border: 1px solid #D8E0EA;
+    border-radius: 2px;
+}}
+QFrame#PlotLegendBar {{
+    background-color: #FFFFFF;
+}}
+QGraphicsView#EngineeringPlotWidget {{
+    background-color: #FFFFFF;
+    border: 1px solid #CBD5E1;
 }}
 QToolTip {{
     background-color: #FFFFFF;

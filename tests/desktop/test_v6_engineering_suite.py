@@ -1,4 +1,4 @@
-"""Headless Qt 6 tests for GRIDMIND v6.0.0 Engineering Suite & MFS traceability."""
+"""Headless Qt 6 tests for GRIDMIND v6.2.0 Engineering Suite & MFS traceability."""
 
 from __future__ import annotations
 
@@ -117,8 +117,8 @@ def test_gmd_project_roundtrip_dirty_tracking_recent_and_shortcuts(
 ) -> None:
     del qapp
     with _open_window(tmp_path) as window:
-        assert __version__ == "6.0.0"
-        assert "GRIDMIND Power System Workstation v6.0.0" in window.windowTitle()
+        assert __version__ == "6.2.0"
+        assert "GRIDMIND Power System Workstation v6.2.0" in window.windowTitle()
         assert window.is_dirty is False
         assert window.current_project_path is None
         for action, expected in (
@@ -500,7 +500,7 @@ def test_ai_model_manager_verifies_and_runs_smoke_inference_all_8(
         metadata_path = dialog.export_metadata_json(tmp_path / "model_metadata")
         assert metadata_path == tmp_path / "model_metadata.json"
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        assert metadata["gridmind_version"] == "6.0.0"
+        assert metadata["gridmind_version"] == "6.2.0"
         assert metadata["host_loaded_count"] == 8
         assert metadata["verified_count"] == 8
         assert len(metadata["models"]) == 8
@@ -696,7 +696,7 @@ def test_validation_diagnostics_live_checks_and_json_export(
         assert export_path == tmp_path / "diag_report.json"
         assert export_path.is_file()
         payload = json.loads(export_path.read_text(encoding="utf-8"))
-        assert payload["gridmind_version"] == "6.0.0"
+        assert payload["gridmind_version"] == "6.2.0"
         assert payload["all_passed"] is True
         assert len(payload["checks"]) == len(dialog.checks)
         assert all(row["status"] == "PASS" for row in payload["checks"])
@@ -1353,7 +1353,7 @@ def test_dataset_data_inspector_event_api_log_and_simulation_dialogs(
             "NEMA voltage unbalance factor",
             "Native project: .gmd",
             "auto_disconnect=False",
-            "v6.0.0",
+            "v6.2.0",
         ):
             assert token in combined
 

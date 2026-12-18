@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gridmind.desktop.theme import ACCENT, BORDER, TEXT_SECONDARY, mono_font
+from gridmind.desktop.theme import ACCENT, TEXT_SECONDARY, mono_font
 from gridmind.desktop.worker import DesktopStateBundle
 
 
@@ -52,9 +52,11 @@ def _style_table(table: QTableWidget) -> None:
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
     table.horizontalHeader().setStretchLastSection(True)
+    table.setShowGrid(True)
     table.setStyleSheet(
-        f"QTableWidget {{ background-color: #F8FAFC; alternate-background-color: #FFFFFF; "
-        f"gridline-color: {BORDER}; }}"
+        "QTableWidget { background-color: #FFFFFF; "
+        "alternate-background-color: #F8FAFC; "
+        "gridline-color: #E2E8F0; }"
     )
 
 
@@ -2194,7 +2196,7 @@ class ReportCatalogDialog(QDialog):
 _DOC_TABS: tuple[tuple[str, str], ...] = (
     (
         "User Manual",
-        "GRIDMIND Desktop v6.0.0 gets started automatically on the IEEE 13-bus "
+        "GRIDMIND Desktop v6.2.0 gets started automatically on the IEEE 13-bus "
         "feeder (Scenario A) with a pre-stepped live simulation.\n\n"
         "1. Use File > New/Open/Save to manage .gmd projects and recent files.\n"
         "2. Explore the white CAD One-Line Diagram: click assets, double-click "
@@ -2270,6 +2272,8 @@ _DOC_TABS: tuple[tuple[str, str], ...] = (
     ),
     (
         "Version History",
+        "v6.2.0 — Industrial UI Polish: zero-clipping engineering ribbon, external "
+        "plot legend bars, Scenario Lab card/table layout and compact Overview.\n"
         "v6.0.0 — Engineering Suite & MFS Traceability: .gmd project lifecycle, "
         "Ctrl+F search, SLD context injectors/path highlight, AI Model Manager with "
         "real 8-model smoke tests, 4-tab calculation/unit toolkit, live diagnostics "

@@ -107,9 +107,11 @@ def _style_table(table: QTableWidget) -> None:
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.verticalHeader().setVisible(False)
     table.horizontalHeader().setStretchLastSection(True)
+    table.setShowGrid(True)
     table.setStyleSheet(
-        f"QTableWidget {{ background-color: #F8FAFC; alternate-background-color: #FFFFFF; "
-        f"gridline-color: {BORDER}; }}"
+        "QTableWidget { background-color: #FFFFFF; "
+        "alternate-background-color: #F8FAFC; "
+        "gridline-color: #E2E8F0; }"
     )
 
 
@@ -769,7 +771,7 @@ class AIModelManagerDialog(QDialog):
         super().__init__(parent)
         self.project_root = Path(project_root).resolve()
         self.setWindowTitle("AI Model Manager — ONNX Runtime Plugin Registry")
-        self.resize(1200, 720)
+        self.resize(1120, 680)
         self.last_smoke_results: dict[str, SmokeInferenceResult] = {}
         self.host: OnnxPluginHost | None = None
         self.host_error = ""
@@ -798,23 +800,20 @@ class AIModelManagerDialog(QDialog):
             ]
         )
         _style_table(self.models_table)
-        self.models_table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.ResizeToContents
-        )
-        self.models_table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.ResizeToContents
-        )
-        self.models_table.horizontalHeader().setSectionResizeMode(
-            2, QHeaderView.ResizeMode.Stretch
-        )
-        self.models_table.horizontalHeader().setSectionResizeMode(
+        models_header = self.models_table.horizontalHeader()
+        models_header.setStretchLastSection(False)
+        for column in (0, 1, 2, 4, 5):
+            models_header.setSectionResizeMode(
+                column, QHeaderView.ResizeMode.ResizeToContents
+            )
+        models_header.setSectionResizeMode(
             3, QHeaderView.ResizeMode.Stretch
         )
-        self.models_table.horizontalHeader().setSectionResizeMode(
-            4, QHeaderView.ResizeMode.ResizeToContents
-        )
-        self.models_table.horizontalHeader().setSectionResizeMode(
-            5, QHeaderView.ResizeMode.ResizeToContents
+        self.models_table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.models_table.setStyleSheet(
+            "QTableWidget { background-color: #FFFFFF; "
+            "alternate-background-color: #F8FAFC; gridline-color: #E2E8F0; "
+            "font-size: 7.5pt; }"
         )
         self.models_table.setMinimumHeight(250)
         layout.addWidget(self.models_table, 1)
@@ -843,20 +842,28 @@ class AIModelManagerDialog(QDialog):
             ["Model", "Latency (ms)", "Output Tensor Shape", "Top Output", "Status"]
         )
         _style_table(self.results_table)
-        self.results_table.horizontalHeader().setSectionResizeMode(
+        results_header = self.results_table.horizontalHeader()
+        results_header.setStretchLastSection(False)
+        results_header.setSectionResizeMode(
             0, QHeaderView.ResizeMode.ResizeToContents
         )
-        self.results_table.horizontalHeader().setSectionResizeMode(
+        results_header.setSectionResizeMode(
             1, QHeaderView.ResizeMode.ResizeToContents
         )
-        self.results_table.horizontalHeader().setSectionResizeMode(
+        results_header.setSectionResizeMode(
             2, QHeaderView.ResizeMode.Stretch
         )
-        self.results_table.horizontalHeader().setSectionResizeMode(
+        results_header.setSectionResizeMode(
             3, QHeaderView.ResizeMode.ResizeToContents
         )
-        self.results_table.horizontalHeader().setSectionResizeMode(
+        results_header.setSectionResizeMode(
             4, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.results_table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.results_table.setStyleSheet(
+            "QTableWidget { background-color: #FFFFFF; "
+            "alternate-background-color: #F8FAFC; gridline-color: #E2E8F0; "
+            "font-size: 7.5pt; }"
         )
         self.results_table.setMinimumHeight(270)
         layout.addWidget(self.results_table, 1)

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -26,22 +27,25 @@ from gridmind.desktop.theme import (
     ACCENT,
     BG_CANVAS,
     BG_CARD,
-    BG_PANEL,
     BORDER,
     FAULT_CRITICAL,
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
+    TEXT_SLATE,
     WARNING_RANGE_A,
     mono_font,
     severity_color,
     status_color,
+    ui_font,
 )
 from gridmind.schemas import EcrioAlertEnvelope
 
 
 class KpiCard(QFrame):
-    """Compact industrial KPI card with monospace live value."""
+    """Compact industrial KPI card with monospace live value and status accent."""
+
+    ACCENT_BAR_WIDTH = 3
 
     def __init__(
         self,
@@ -53,33 +57,63 @@ class KpiCard(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("Card")
-        self.setMinimumHeight(86)
+        self.setFixedHeight(56)
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
+        self.accent_color = ACCENT
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 9, 12, 9)
-        layout.setSpacing(2)
+        layout.setContentsMargins(12, 3, 10, 3)
+        layout.setSpacing(0)
         self.title_label = QLabel(title.upper())
         self.title_label.setProperty("role", "cardTitle")
-        self.title_label.setWordWrap(True)
+        self.title_label.setStyleSheet(
+            "color: #475569; font-size: 7.5pt; font-weight: 700; "
+            "background: transparent;"
+        )
         layout.addWidget(self.title_label)
         value_row = QHBoxLayout()
+        value_row.setContentsMargins(0, 0, 0, 0)
         value_row.setSpacing(4)
         self.value_label = QLabel("—")
         self.value_label.setProperty("role", "monoValue")
-        self.value_label.setFont(mono_font(17, bold=True))
+        self.value_label.setFont(mono_font(13, bold=True))
+        self.value_label.setStyleSheet(
+            "color: #1E293B; font-size: 13pt; font-weight: 700; "
+            "background: transparent;"
+        )
         value_row.addWidget(self.value_label)
         self.unit_label = QLabel(unit)
         self.unit_label.setProperty("role", "subtitle")
-        self.unit_label.setFont(mono_font(9))
+        self.unit_label.setFont(mono_font(8))
+        self.unit_label.setStyleSheet(
+            "color: #475569; font-size: 8pt; background: transparent;"
+        )
         value_row.addWidget(self.unit_label)
         value_row.addStretch(1)
         layout.addLayout(value_row)
         self.subtitle_label = QLabel(subtitle)
         self.subtitle_label.setProperty("role", "subtitle")
-        self.subtitle_label.setWordWrap(True)
+        self.subtitle_label.setStyleSheet(
+            "color: #64748B; font-size: 7.5pt; background: transparent;"
+        )
         layout.addWidget(self.subtitle_label)
+
+    @staticmethod
+    def _normalize_accent(color: str | None) -> str:
+        if color in ("#2E7D32", status_color("NORMAL")):
+            return "#2E7D32"
+        if color in ("#D97706", "#B45309", WARNING_RANGE_A):
+            return "#D97706"
+        if color in ("#C62828", "#B91C1C", "#DC2626", FAULT_CRITICAL):
+            return "#C62828"
+        return ACCENT
+
+    def set_accent_color(self, color: str | None) -> None:
+        normalized = self._normalize_accent(color)
+        if normalized != self.accent_color:
+            self.accent_color = normalized
+            self.update()
 
     def set_value(
         self,
@@ -91,9 +125,25 @@ class KpiCard(QFrame):
         """Update the primary monospace value and optional subtitle."""
         self.value_label.setText(value)
         if color is not None:
-            self.value_label.setStyleSheet(f"color: {color};")
+            self.value_label.setStyleSheet(
+                f"color: {color}; font-size: 13pt; font-weight: 700; "
+                "background: transparent;"
+            )
+            self.set_accent_color(color)
         if subtitle is not None:
             self.subtitle_label.setText(subtitle)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.fillRect(
+            self.ACCENT_BAR_WIDTH + 1,
+            1,
+            self.ACCENT_BAR_WIDTH,
+            max(0, self.height() - 2),
+            QColor(self.accent_color),
+        )
+        painter.end()
 
 
 class PillLabel(QLabel):
@@ -310,6 +360,213 @@ class BusLabelAxisItem(pg.AxisItem):
             p.restore()
 
 
+@dataclass(frozen=True)
+class LegendEntry:
+    """One legend swatch and label rendered in the dedicated legend bar."""
+
+    label: str
+    color: str
+    dashed: bool = False
+
+
+class LegendSwatch(QWidget):
+    """Crisp 2px colored line / dashed line swatch for an engineering chart."""
+
+    def __init__(
+        self,
+        color: str,
+        dashed: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._color = color
+        self._dashed = dashed
+        self.setFixedSize(20, 10)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor(self._color), 2.0)
+        if self._dashed:
+            pen.setStyle(Qt.PenStyle.DashLine)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        center_y = self.height() / 2.0
+        painter.drawLine(2, int(center_y), self.width() - 2, int(center_y))
+        painter.end()
+
+
+class PlotLegendBar(QWidget):
+    """Compact single-row widget legend strip outside the plot data area."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("PlotLegendBar")
+        self.setFixedHeight(22)
+        self.entries: list[LegendEntry] = []
+        self._layout = QHBoxLayout(self)
+        self._layout.setContentsMargins(4, 0, 4, 0)
+        self._layout.setSpacing(8)
+        self._layout.addStretch(1)
+        self.setVisible(False)
+
+    def clear_entries(self) -> None:
+        while self._layout.count():
+            item = self._layout.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self.entries = []
+        self._layout.addStretch(1)
+        self.setVisible(False)
+
+    def set_entries(self, entries: Sequence[LegendEntry]) -> None:
+        while self._layout.count():
+            item = self._layout.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self.entries = list(entries)
+        legend_font = ui_font(8)
+        legend_font.setPointSizeF(8.5)
+        for entry in self.entries:
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(4)
+            row_layout.addWidget(LegendSwatch(entry.color, entry.dashed))
+            label = QLabel(entry.label)
+            label.setFont(legend_font)
+            label.setStyleSheet(
+                f"color: {TEXT_SLATE}; background: transparent;"
+            )
+            label.setFixedWidth(label.sizeHint().width())
+            row_layout.addWidget(label)
+            self._layout.addWidget(row)
+        self._layout.addStretch(1)
+        self.setVisible(bool(self.entries))
+
+    def labels(self) -> list[str]:
+        return [entry.label for entry in self.entries]
+
+
+_PLOT_CONTAINERS: dict[int, EngineeringPlot] = {}
+
+
+def plot_container_for(plot_item: pg.PlotItem) -> EngineeringPlot | None:
+    """Return the EngineeringPlot wrapper that owns a PlotItem, if any."""
+    return _PLOT_CONTAINERS.get(id(plot_item))
+
+
+class EngineeringPlot(QWidget):
+    """Chart title + dedicated legend bar + white borderless-grid PlotWidget."""
+
+    def __init__(
+        self,
+        *,
+        title: str = "",
+        left_label: str = "",
+        bottom_label: str = "",
+        min_height: int = 220,
+        rotate_bottom_ticks: float | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.setSpacing(2)
+        self.title_label = QLabel("")
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.title_label.setStyleSheet(
+            f"color: {TEXT_PRIMARY}; font-size: 10pt; font-weight: 700; "
+            "background: transparent;"
+        )
+        self._layout.addWidget(self.title_label)
+        self.legend_bar = PlotLegendBar()
+        self._layout.addWidget(self.legend_bar)
+        if rotate_bottom_ticks is not None:
+            widget = pg.PlotWidget(
+                background=BG_CANVAS,
+                axisItems={"bottom": BusLabelAxisItem(rotate_bottom_ticks)},
+            )
+        else:
+            widget = pg.PlotWidget(background=BG_CANVAS)
+        self.plot_widget = widget
+        self.plot_widget.setObjectName("EngineeringPlotWidget")
+        self.plot_widget.setMinimumHeight(min_height)
+        self.plot_widget.setMenuEnabled(False)
+        self.plot_widget.hideButtons()
+        self.plot_widget.setStyleSheet(
+            "QGraphicsView#EngineeringPlotWidget { background-color: #FFFFFF; "
+            "border: 1px solid #CBD5E1; }"
+        )
+        self._layout.addWidget(self.plot_widget, 1)
+        self._plot_item = widget.getPlotItem()
+        self._plot_item.showGrid(x=True, y=True, alpha=0.22)
+        cast(Any, self._plot_item.getViewBox()).setDefaultPadding(0.12)
+        for axis_name in ("left", "bottom"):
+            axis = self._plot_item.getAxis(axis_name)
+            axis.setPen(pg.mkPen(BORDER))
+            axis.setTextPen(pg.mkPen(TEXT_SLATE))
+            axis.setStyle(tickFont=mono_font(7))
+        if title:
+            self.setTitle(title)
+        else:
+            self.title_label.setVisible(False)
+        _PLOT_CONTAINERS[id(self._plot_item)] = self
+
+    def getPlotItem(self) -> pg.PlotItem:  # noqa: N802
+        return self._plot_item
+
+    def setTitle(  # noqa: N802
+        self,
+        title: str,
+        *,
+        color: str | None = None,
+        size: str | None = None,
+    ) -> None:
+        self.title_label.setText(title)
+        color_value = color if color is not None else TEXT_PRIMARY
+        size_value = size if size is not None else "10pt"
+        self.title_label.setStyleSheet(
+            f"color: {color_value}; font-size: {size_value}; font-weight: 700; "
+            "background: transparent;"
+        )
+        self.title_label.setVisible(bool(title))
+
+    def refresh_legend_from_plot(self) -> None:
+        entries: list[LegendEntry] = []
+        for raw_item in self._plot_item.listDataItems():
+            item = cast(Any, raw_item)
+            name = item.name()
+            if not name:
+                continue
+            color = ACCENT
+            dashed = False
+            pen = item.opts.get("pen")
+            if pen is not None:
+                qpen = pg.mkPen(pen)
+                color = qpen.color().name().upper()
+                dashed = qpen.style() == Qt.PenStyle.DashLine
+            else:
+                brush = item.opts.get("symbolBrush")
+                if isinstance(brush, QColor):
+                    color = brush.name().upper()
+                elif isinstance(brush, str):
+                    color = QColor(brush).name().upper()
+            entries.append(
+                LegendEntry(str(name), color, dashed)
+            )
+        self.legend_bar.set_entries(entries)
+
+    def set_legend(self, entries: Sequence[LegendEntry]) -> None:
+        self.legend_bar.set_entries(entries)
+
+
 def make_plot(
     *,
     title: str = "",
@@ -318,41 +575,26 @@ def make_plot(
     legend: bool = False,
     min_height: int = 220,
     rotate_bottom_ticks: float | None = None,
-) -> pg.PlotWidget:
-    """Create a light CAD-styled pyqtgraph plot with grid and axis labels."""
-    if rotate_bottom_ticks is not None:
-        widget = pg.PlotWidget(
-            background=BG_CANVAS,
-            axisItems={"bottom": BusLabelAxisItem(rotate_bottom_ticks)},
-        )
-    else:
-        widget = pg.PlotWidget(background=BG_CANVAS)
-    widget.setMinimumHeight(min_height)
-    widget.setMenuEnabled(False)
-    widget.hideButtons()
-    plot_item = widget.getPlotItem()
-    plot_item.showGrid(x=True, y=True, alpha=0.16)
-    if title:
-        plot_item.setTitle(title, color=TEXT_PRIMARY, size="10pt")
+) -> EngineeringPlot:
+    """Create a light CAD-styled engineering chart with external legend bar."""
+    del legend
+    chart = EngineeringPlot(
+        title=title,
+        left_label=left_label,
+        bottom_label=bottom_label,
+        min_height=min_height,
+        rotate_bottom_ticks=rotate_bottom_ticks,
+    )
+    plot_item = chart.getPlotItem()
     if left_label:
         plot_item.setLabel("left", left_label, color=TEXT_SECONDARY)
     if bottom_label:
         plot_item.setLabel("bottom", bottom_label, color=TEXT_SECONDARY)
-    for axis_name in ("left", "bottom"):
-        axis = plot_item.getAxis(axis_name)
-        axis.setPen(BORDER)
-        axis.setTextPen(TEXT_PRIMARY)
-        axis.setStyle(tickFont=mono_font(7))
-    if legend:
-        legend_item = plot_item.addLegend(offset=(10, 6))
-        legend_item.setLabelTextColor(TEXT_PRIMARY)
-        legend_item.setBrush(QColor(255, 255, 255, 228))
-        legend_item.setPen(BORDER)
-    return widget
+    return chart
 
 
 def configure_table(table: QTableWidget, headers: Sequence[str]) -> None:
-    """Apply consistent ADMS table styling and headers."""
+    """Apply consistent light CAD table styling and headers."""
     table.setColumnCount(len(headers))
     table.setHorizontalHeaderLabels(list(headers))
     table.setAlternatingRowColors(True)
@@ -364,11 +606,11 @@ def configure_table(table: QTableWidget, headers: Sequence[str]) -> None:
         QHeaderView.ResizeMode.Interactive
     )
     table.horizontalHeader().setStretchLastSection(True)
-    table.setShowGrid(False)
+    table.setShowGrid(True)
     table.setStyleSheet(
-        f"QTableWidget {{ background-color: {BG_PANEL}; "
-        f"alternate-background-color: {BG_CARD}; "
-        f"gridline-color: {BORDER}; }}"
+        "QTableWidget { background-color: #FFFFFF; "
+        "alternate-background-color: #F8FAFC; "
+        "gridline-color: #E2E8F0; }"
     )
 
 

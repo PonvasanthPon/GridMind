@@ -152,7 +152,7 @@ class StudyResultsPanel(QWidget):
 
         self.tabs.addTab(self.bus_table, "Bus Results")
         self.tabs.addTab(self.branch_table, "Branch / Transformer")
-        self.tabs.addTab(self.generation_table, "Generation & Storage")
+        self.tabs.addTab(self.generation_table, "Generation && Storage")
         self.tabs.addTab(self.decisions_table, "Cross-Module Decisions")
         self.alarms_tab_index = self.tabs.addTab(
             self.alarms_panel, "Alarms && Warnings (0)"

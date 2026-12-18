@@ -1,4 +1,4 @@
-"""GRIDMIND Desktop v6.0.0 — Classic ETAP Light CAD workstation + engineering suite."""
+"""GRIDMIND Desktop v6.2.0 — Classic ETAP Light CAD workstation + engineering suite."""
 
 from __future__ import annotations
 
@@ -18,7 +18,15 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QGuiApplication, QIcon, QKeySequence
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QCloseEvent,
+    QFontMetrics,
+    QGuiApplication,
+    QIcon,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -77,6 +85,7 @@ from gridmind.desktop.theme import (
     build_stylesheet,
     configure_pyqtgraph,
     mono_font,
+    ui_font,
 )
 from gridmind.desktop.tools_dialogs import (
     AIModelManagerDialog,
@@ -210,7 +219,7 @@ class GridMindMainWindow(QMainWindow):
         self.setWindowIcon(QIcon(make_brand_logo_pixmap(48)))
         self._record_activity("GRIDMIND Desktop startup — Classic ETAP Light CAD")
         self.setWindowTitle(
-            "GRIDMIND Power System Workstation v6.0.0 — "
+            "GRIDMIND Power System Workstation v6.2.0 — "
             "[Project: GRIDMIND Project | IEEE 13-Bus Distribution Feeder "
             "- Study: Load Flow]"
         )
@@ -243,8 +252,8 @@ class GridMindMainWindow(QMainWindow):
 
     # ----------------------------- icons ----------------------------------- #
     @staticmethod
-    def _make_icon(kind: str) -> QIcon:
-        return make_cad_icon(kind)
+    def _make_icon(kind: str, size: int = 20) -> QIcon:
+        return make_cad_icon(kind, size)
 
     # ------------------------------ menus ---------------------------------- #
     def _build_menus(self) -> None:
@@ -766,12 +775,17 @@ class GridMindMainWindow(QMainWindow):
         button = QToolButton()
         button.setText(text)
         button.setProperty("studyMode", "true" if study_mode else "false")
-        button.setIcon(self._make_icon(icon_kind))
-        button.setIconSize(QSize(22, 22))
+        button.setIcon(self._make_icon(icon_kind, 20))
+        button.setIconSize(QSize(20, 20))
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         button.setCheckable(checkable)
         if checkable:
             button.setChecked(checked)
+        button_font = ui_font(7)
+        button.setFont(button_font)
+        metrics = QFontMetrics(button_font)
+        width = max(50, min(60, metrics.horizontalAdvance(text) + 4))
+        button.setFixedSize(width, 42)
         button.clicked.connect(lambda _checked=False: callback())
         toolbar.addWidget(button)
         return button
@@ -781,18 +795,29 @@ class GridMindMainWindow(QMainWindow):
         toolbar.setObjectName("RibbonToolbar")
         toolbar.setMovable(False)
         toolbar.setFloatable(False)
-        toolbar.setIconSize(QSize(22, 22))
+        toolbar.setIconSize(QSize(20, 20))
+        toolbar.setContentsMargins(0, 0, 0, 0)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
         self.ribbon_toolbar = toolbar
 
         # Group 1 — Case & Feeder
-        toolbar.addWidget(QLabel("Feeder:"))
+        feeder_label = QLabel("Feeder")
+        feeder_label.setFont(ui_font(7))
+        feeder_label.setFixedWidth(QFontMetrics(ui_font(7)).horizontalAdvance("Feeder") + 4)
+        toolbar.addWidget(feeder_label)
         self.feeder_combo = QComboBox()
+        self.feeder_combo.setFixedWidth(88)
         self.feeder_combo.addItem("IEEE 13", "ieee13")
         self.feeder_combo.addItem("IEEE 123", "ieee123")
         toolbar.addWidget(self.feeder_combo)
-        toolbar.addWidget(QLabel("Scenario:"))
+        scenario_label = QLabel("Scenario")
+        scenario_label.setFont(ui_font(7))
+        scenario_label.setFixedWidth(
+            QFontMetrics(ui_font(7)).horizontalAdvance("Scenario") + 4
+        )
+        toolbar.addWidget(scenario_label)
         self.scenario_combo = QComboBox()
+        self.scenario_combo.setFixedWidth(108)
         self.scenario_combo.addItem("Scenario A", "scenario_a")
         self.scenario_combo.addItem("Scenario B", "scenario_b")
         self.scenario_combo.addItem("Scenario C", "scenario_c")
@@ -812,8 +837,12 @@ class GridMindMainWindow(QMainWindow):
         self.reset_button = self._ribbon_button(
             toolbar, "Reset", "reset", self.reset_simulation
         )
-        toolbar.addWidget(QLabel("Speed:"))
+        speed_label = QLabel("Speed")
+        speed_label.setFont(ui_font(7))
+        speed_label.setFixedWidth(QFontMetrics(ui_font(7)).horizontalAdvance("Speed") + 4)
+        toolbar.addWidget(speed_label)
         self.speed_combo = QComboBox()
+        self.speed_combo.setFixedWidth(58)
         for label, value in (("1x", 1.0), ("2x", 2.0), ("5x", 5.0), ("10x", 10.0)):
             self.speed_combo.addItem(label, value)
         toolbar.addWidget(self.speed_combo)
@@ -909,6 +938,10 @@ class GridMindMainWindow(QMainWindow):
         self.left_tabs.addTab(self.symbol_palette, "Symbols")
         self.left_tabs.addTab(self.project_explorer, "Explorer")
         self.left_tabs.addTab(self.navigation_sidebar, "Navigator")
+        self.left_tabs.setUsesScrollButtons(False)
+        self.left_tabs.setElideMode(Qt.TextElideMode.ElideNone)
+        self.left_tabs.tabBar().setExpanding(True)
+        self.left_tabs.tabBar().setUsesScrollButtons(False)
         self.left_tabs.setTabToolTip(0, "IEEE Electrical Symbol Palette")
         self.left_tabs.setTabToolTip(1, "Feeder / Substation / Asset Explorer")
         self.left_tabs.setTabToolTip(2, "GRIDMIND Workspace Navigator")
@@ -1118,7 +1151,7 @@ class GridMindMainWindow(QMainWindow):
         star = "* " if self._dirty else ""
         project_name = self._current_project.project_name
         self.setWindowTitle(
-            f"{star}GRIDMIND Power System Workstation v6.0.0 — "
+            f"{star}GRIDMIND Power System Workstation v6.2.0 — "
             f"[Project: {project_name} | {feeder_title} - Study: {label}]"
         )
 
@@ -1929,10 +1962,13 @@ class GridMindMainWindow(QMainWindow):
         self.study_stack.setCurrentWidget(self.study_panes[key])
         if key == "overview":
             self.sld_view.setVisible(False)
-            self.top_splitter.setSizes([1, 1200])
-        elif was_overview and key != "overview":
-            self.sld_view.setVisible(True)
-            self.top_splitter.setSizes([980, 540])
+            self.top_splitter.setSizes([0, 1200])
+            self.top_splitter.handle(1).setEnabled(False)
+        else:
+            if was_overview or not self.sld_view.isVisible():
+                self.sld_view.setVisible(True)
+                self.top_splitter.setSizes([980, 540])
+            self.top_splitter.handle(1).setEnabled(True)
         self.mdi_mode_label.setText(self.STUDY_LABELS[key])
         for candidate, button in self.study_buttons.items():
             button.blockSignals(True)
@@ -2038,7 +2074,14 @@ class GridMindMainWindow(QMainWindow):
         self.left_dock.setMinimumWidth(205)
         self.left_dock.setMaximumWidth(235)
         self.resizeDocks([self.left_dock], [228], Qt.Orientation.Horizontal)
-        self.top_splitter.setSizes([980, 540])
+        if self.current_study_mode == "overview":
+            self.sld_view.setVisible(False)
+            self.top_splitter.setSizes([0, 1200])
+            self.top_splitter.handle(1).setEnabled(False)
+        else:
+            self.sld_view.setVisible(True)
+            self.top_splitter.setSizes([980, 540])
+            self.top_splitter.handle(1).setEnabled(True)
         self.main_vertical_splitter.setSizes([690, 210])
 
     # ----------------------------- snapshots ------------------------------- #
@@ -2299,7 +2342,7 @@ class GridMindMainWindow(QMainWindow):
 
     def about_text(self) -> str:
         return (
-            f"GRIDMIND Power System Workstation v6.0.0 — Classic ETAP Light CAD "
+            f"GRIDMIND Power System Workstation v6.2.0 — Classic ETAP Light CAD "
             f"Engineering Workstation (Qt {PySide6.__version__}, PySide6 + PyQtGraph)\n\n"
             "REAL-TIME SIMULATED TELEMETRY — SOFTWARE-ONLY DIGITAL TWIN\n"
             "Decision support only. Zero physical hardware control; no browser, "
@@ -2313,6 +2356,9 @@ class GridMindMainWindow(QMainWindow):
             "• Module 1: IEEE C57.91-2011 thermal monitoring; no multi-year RUL claims.\n"
             "• Physics & AI: OpenDSS three-phase unbalanced power flow, 8 SHA-256 "
             "verified ONNX Runtime plugins, HiGHS MILP and WLS state estimation.\n"
+            "• v6.2.0 Industrial UI Polish: zero-clipping engineering ribbon, "
+            "external chart legend bars, Scenario Lab card/table layout, compact "
+            "full-width Overview command centre and refined Qt CAD chrome.\n"
             "• v6.0.0 Engineering Suite: .gmd projects, Ctrl+F search, SLD path "
             "highlight/context injectors, AI Model Manager, calculation toolkit, "
             "diagnostics, preferences and alarm lifecycle."
