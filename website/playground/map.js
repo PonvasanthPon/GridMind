@@ -651,6 +651,7 @@
     homeStates: new Map(),
     beacons: [],
     shockwaves: [],
+    mitigations: [],
     shockSig: '',
     animRaf: 0,
     beaconT: 0,
@@ -2656,6 +2657,105 @@
     };
   }
 
+  function buildMitigationHaloLayer() {
+    return {
+      id: 'grid-mitigation-halo',
+      type: 'circle',
+      source: 'grid-mitigation-markers',
+      paint: {
+        'circle-color': [
+          'match',
+          ['get', 'mode'],
+          'ntl_inspection',
+          '#f59e0b',
+          'm4_advisory',
+          '#38bdf8',
+          '#10b981'
+        ],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.8, 18, 13.5, 28, 16.5, 42],
+        'circle-blur': 0.55,
+        'circle-opacity': 0.28,
+        'circle-pitch-alignment': 'viewport'
+      }
+    };
+  }
+
+  function buildMitigationRingLayer() {
+    return {
+      id: 'grid-mitigation-ring',
+      type: 'circle',
+      source: 'grid-mitigation-markers',
+      paint: {
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.8, 13, 13.5, 20, 16.5, 30],
+        'circle-stroke-color': [
+          'match',
+          ['get', 'mode'],
+          'ntl_inspection',
+          '#f59e0b',
+          'm4_advisory',
+          '#38bdf8',
+          '#10b981'
+        ],
+        'circle-stroke-width': 2.4,
+        'circle-stroke-opacity': 0.94,
+        'circle-opacity': 0,
+        'circle-pitch-alignment': 'viewport'
+      }
+    };
+  }
+
+  function buildMitigationTieGlowLayer() {
+    return {
+      id: 'grid-mitigation-tie-glow',
+      type: 'line',
+      source: 'grid-mitigation-ties',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#10b981',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.8, 8, 13, 11, 15.5, 14],
+        'line-blur': 4.5,
+        'line-opacity': 0.36
+      }
+    };
+  }
+
+  function buildMitigationTieLayer() {
+    return {
+      id: 'grid-mitigation-tie',
+      type: 'line',
+      source: 'grid-mitigation-ties',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#10b981',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.8, 2.4, 13, 3.2, 15.5, 4.2],
+        'line-dasharray': [2.2, 1.4],
+        'line-opacity': 0.98
+      }
+    };
+  }
+
+  function buildMitigationTieBadgeLayer() {
+    return {
+      id: 'grid-mitigation-tie-badge',
+      type: 'symbol',
+      source: 'grid-mitigation-ties',
+      layout: {
+        'symbol-placement': 'line-center',
+        'icon-image': 'gm-tie-badge',
+        'icon-text-fit': 'both',
+        'icon-text-fit-padding': [3, 6, 3, 6],
+        'text-field': ['get', 'tieId'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 10,
+        'text-anchor': 'center',
+        'text-allow-overlap': true,
+        'text-ignore-placement': true
+      },
+      paint: { 'text-color': '#ffffff' }
+    };
+  }
+
   function buildFaultShockwaveLayer() {
     return {
       id: 'grid-fault-shockwaves',
@@ -2928,6 +3028,80 @@
     }
   }
 
+  function updateChaosMitigationsSource() {
+    if (!map) return;
+    const markerSource = map.getSource('grid-mitigation-markers');
+    const tieSource = map.getSource('grid-mitigation-ties');
+    const list = Array.isArray(chaos.mitigations) ? chaos.mitigations : [];
+    if (markerSource) {
+      const features = list
+        .filter((item) => item && Array.isArray(item.coordinates) && item.coordinates.length >= 2)
+        .map((item) => ({
+          type: 'Feature',
+          id: `MIT-${item.targetId || item.coordinates[0]}`,
+          properties: {
+            id: String(item.targetId || ''),
+            assetId: String(item.targetId || ''),
+            mode: String(item.mode || 'bess_relief'),
+            workOrderId: item.workOrderId ? String(item.workOrderId) : '',
+            reliefScale: Number.isFinite(Number(item.reliefScale)) ? Number(item.reliefScale) : 1
+          },
+          geometry: {
+            type: 'Point',
+            coordinates: [Number(item.coordinates[0]), Number(item.coordinates[1])]
+          }
+        }));
+      try {
+        markerSource.setData({ type: 'FeatureCollection', features });
+      } catch (error) {
+        // Ignore transient mitigation marker update failures.
+      }
+    }
+    if (tieSource) {
+      const tieIds = [];
+      list.forEach((item) => {
+        const tieId = item && item.tieId ? String(item.tieId) : '';
+        if (tieId && !tieIds.includes(tieId)) tieIds.push(tieId);
+      });
+      const tieFeatures = [];
+      if (tieIds.length && dist && dist.ties && Array.isArray(dist.ties.features)) {
+        const edgeFeatures =
+          dist.edges && Array.isArray(dist.edges.features) ? dist.edges.features : [];
+        tieIds.forEach((tieId) => {
+          const tieFeature = dist.ties.features.find((feature) => {
+            const props = (feature && feature.properties) || {};
+            return String(props.id || props.assetId || props.code || '') === tieId;
+          });
+          const tieProps = (tieFeature && tieFeature.properties) || {};
+          const edgeId = String(tieProps.edgeId || `E-${tieId}`);
+          const edgeFeature = edgeFeatures.find((feature) => {
+            const props = (feature && feature.properties) || {};
+            return String(props.id || '') === edgeId;
+          });
+          const geometry = edgeFeature && edgeFeature.geometry
+            ? edgeFeature.geometry
+            : { type: 'Point', coordinates: [tieProps.lng, tieProps.lat] };
+          if (!geometry || !geometry.coordinates) return;
+          tieFeatures.push({
+            type: 'Feature',
+            id: `MIT-TIE-${tieId}`,
+            properties: {
+              id: `MIT-TIE-${tieId}`,
+              tieId,
+              mode: 'flisr_restored'
+            },
+            geometry
+          });
+        });
+      }
+      try {
+        tieSource.setData({ type: 'FeatureCollection', features: tieFeatures });
+      } catch (error) {
+        // Ignore transient mitigation tie update failures.
+      }
+    }
+  }
+
   function updateChaosShockwaves(now) {
     if (!map) return;
     const source = map.getSource('grid-fault-shockwaves');
@@ -3009,18 +3183,37 @@
           +(0.74 - 0.48 * pulse).toFixed(3)
         );
       }
+      if (map.getLayer('grid-mitigation-ring')) {
+        map.setPaintProperty(
+          'grid-mitigation-ring',
+          'circle-stroke-opacity',
+          +(0.72 + 0.24 * pulse).toFixed(3)
+        );
+        map.setPaintProperty(
+          'grid-mitigation-ring',
+          'circle-stroke-width',
+          +(2.1 + 1.1 * pulse).toFixed(2)
+        );
+      }
+      if (map.getLayer('grid-mitigation-tie-glow')) {
+        map.setPaintProperty(
+          'grid-mitigation-tie-glow',
+          'line-opacity',
+          +(0.26 + 0.22 * pulse).toFixed(3)
+        );
+      }
     } catch (error) {
       // Ignore transient style transition errors.
     }
     updateChaosShockwaves(now);
-    if (chaos.beacons.length || chaos.shockwaves.length) {
+    if (chaos.beacons.length || chaos.shockwaves.length || chaos.mitigations.length) {
       chaos.animRaf = window.requestAnimationFrame(chaosAnimTick);
     }
   }
 
   function startChaosAnim() {
     if (!map || !state.mapReady) return;
-    if (!chaos.beacons.length && !chaos.shockwaves.length) return;
+    if (!chaos.beacons.length && !chaos.shockwaves.length && !chaos.mitigations.length) return;
     if (chaos.animRaf) {
       window.cancelAnimationFrame(chaos.animRaf);
       chaos.animRaf = 0;
@@ -3051,9 +3244,13 @@
     chaos.beacons = Array.isArray(payload.beacons)
       ? payload.beacons.filter((b) => b && Array.isArray(b.coordinates))
       : [];
+    chaos.mitigations = Array.isArray(payload.mitigations)
+      ? payload.mitigations.filter((m) => m && typeof m === 'object')
+      : [];
     if (!chaos.active) {
       chaos.beacons = [];
       chaos.shockwaves = [];
+      chaos.mitigations = [];
     } else if (opts.clearShockwaves) {
       chaos.shockwaves = [];
     }
@@ -3080,6 +3277,7 @@
 
     if (opts.restyleOnly) chaos.staticSig = '';
     updateChaosBeaconsSource();
+    updateChaosMitigationsSource();
     updateChaosShockwaves(performance.now());
     const sig = chaosStaticSignature();
     if (sig !== chaos.staticSig) {
@@ -3111,7 +3309,8 @@
       nodeCount: chaos.nodeStates.size,
       edgeCount: chaos.edgeStates.size,
       homeCount: chaos.homeStates.size,
-      beaconCount: chaos.beacons.length
+      beaconCount: chaos.beacons.length,
+      mitigationCount: chaos.mitigations.length
     };
   }
 
@@ -3182,6 +3381,8 @@
     ensureSource('grid-street-dt-spurs', { type: 'geojson', data: EMPTY_FC, tolerance: 0.4 });
     ensureSource('grid-fault-shockwaves', { type: 'geojson', data: EMPTY_FC, tolerance: 0.2 });
     ensureSource('grid-fault-beacons', { type: 'geojson', data: EMPTY_FC, tolerance: 0.1 });
+    ensureSource('grid-mitigation-markers', { type: 'geojson', data: EMPTY_FC, tolerance: 0.1 });
+    ensureSource('grid-mitigation-ties', { type: 'geojson', data: EMPTY_FC, tolerance: 0.2 });
 
     function addTop(layer) {
       map.addLayer(layer);
@@ -3318,6 +3519,12 @@
     addTop(buildFaultShockwaveLayer());
     addTop(buildFaultBeaconRingLayer());
     addTop(buildFaultBeaconLayer());
+    // 39-43. Operator-approved mitigation overlays (emerald FLISR / relief, amber NTL)
+    addTop(buildMitigationTieGlowLayer());
+    addTop(buildMitigationTieLayer());
+    addTop(buildMitigationHaloLayer());
+    addTop(buildMitigationRingLayer());
+    addTop(buildMitigationTieBadgeLayer());
 
     flowAnim.sparksPopulated = false;
     flowAnim.sparkSample = [];
@@ -4016,7 +4223,10 @@
     let traceCollection = null;
     let routeFeatures = null;
     let traceFeatures = [];
-    const node = topology.getNode(asset.id);
+    const node =
+      topology.getNode(asset.id) ||
+      (topology.streetDts && topology.streetDts.get(asset.id)) ||
+      null;
     if (node && node.kind === 'street_dt') {
       const trace = topology.traceUpstream(asset.id);
       if (trace) {
@@ -4497,7 +4707,13 @@
   }
 
   function selectAsset(assetId, options) {
-    const asset = assetById.get(assetId) || normaliseAsset(topology.getNode(assetId));
+    const streetNode =
+      topology.streetDts && typeof topology.streetDts.get === 'function'
+        ? topology.streetDts.get(String(assetId || ''))
+        : null;
+    const asset =
+      assetById.get(assetId) ||
+      normaliseAsset(topology.getNode(assetId) || streetNode);
     if (!asset || !map || !state.mapReady) return false;
     const opts = options || {};
     if (opts.fly) {
@@ -4615,6 +4831,25 @@
     document.documentElement.style.setProperty('--dock-left', dockLeft);
     document.body.style.setProperty('--dock-left', dockLeft);
     if (sidebarEl) sidebarEl.dataset.open = String(!state.sidebarCollapsed);
+    syncHudCenter();
+  }
+
+  function syncHudCenter() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const panel = document.getElementById('telemetryPanel');
+    const panelOpen = Boolean(panel && document.body.classList.contains('telemetry-open'));
+    const value = panelOpen ? 'calc((100vw - 492px) / 2)' : '50vw';
+    document.documentElement.style.setProperty('--gm-hud-center', value);
+    document.body.style.setProperty('--gm-hud-center', value);
+  }
+
+  function installHudCenterSync() {
+    syncHudCenter();
+    if (typeof MutationObserver === 'function' && document.body) {
+      const observer = new MutationObserver(() => syncHudCenter());
+      observer.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+    }
+    window.addEventListener('resize', syncHudCenter);
   }
 
   function setSidebarCollapsed(collapsed, options) {
@@ -4892,7 +5127,12 @@
     connector,
     assets: ASSET_LIST,
     getAsset: (id) =>
-      assetById.get(id) || normaliseAsset(topology.getNode(String(id || ''))) || null,
+      assetById.get(id) ||
+      normaliseAsset(
+        topology.getNode(String(id || '')) ||
+          (topology.streetDts && topology.streetDts.get(String(id || '')))
+      ) ||
+      null,
     selectAsset,
     closePopup,
     openBuildingPopup,
@@ -4911,6 +5151,7 @@
       setSidebarCollapsed(collapsed, { manageFocus: false });
       return state.sidebarCollapsed;
     },
+    syncHudCenter,
     setAssetState,
     setEdgeState,
     applyChaosDamage,
@@ -4924,7 +5165,9 @@
       chaos.homeStates = new Map();
       chaos.beacons = [];
       chaos.shockwaves = [];
+      chaos.mitigations = [];
       chaos.staticSig = '';
+      updateChaosMitigationsSource();
       restampChaosStaticSources();
       restampDynamicChaosSources();
       updateChaosBeaconsSource();
@@ -4938,6 +5181,13 @@
       homeCount: chaos.homeStates.size,
       beaconCount: chaos.beacons.length,
       shockwaveCount: chaos.shockwaves.length,
+      mitigationCount: chaos.mitigations.length,
+      mitigationMarkers: chaos.mitigations.map((m) => ({
+        targetId: m.targetId || null,
+        mode: m.mode || null,
+        tieId: m.tieId || null,
+        workOrderId: m.workOrderId || null
+      })),
       beaconFeatures: (map && map.getSource('grid-fault-beacons') && map.getSource('grid-fault-beacons')._data
         ? map.getSource('grid-fault-beacons')._data.features || []
         : []
@@ -5230,6 +5480,7 @@
 
   // Boot
   bindInterface();
+  installHudCenterSync();
   if (initMap()) {
     updateReadout();
   }

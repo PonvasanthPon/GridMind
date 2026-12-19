@@ -2893,3 +2893,469 @@ body.sidebar-collapsed .sidebar .sidebar-collapse {
     max-height: calc(100dvh - 100px);
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Real GRIDMIND Bridge · Top-Center Frosted-Glass HUD, Pop-In Action Card
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+#gridmindHud {
+  position: fixed;
+  top: 10px;
+  left: var(--gm-hud-center, 50vw);
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100vw - 20px);
+  pointer-events: none;
+  transform: translateX(-50%);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+#gridmindHud *,
+#gridmindHud *::before,
+#gridmindHud *::after {
+  box-sizing: border-box;
+}
+
+body[data-theme="day"] #gridmindHud,
+body[data-theme="cad"] #gridmindHud {
+  --gm-glass-bg: rgba(255, 255, 255, 0.36);
+  --gm-glass-border: rgba(14, 14, 16, 0.14);
+  --gm-ink: #0E0E10;
+  --gm-ink-soft: rgba(14, 14, 16, 0.65);
+  --gm-muted: rgba(14, 14, 16, 0.55);
+  --gm-chip-bg: rgba(255, 255, 255, 0.52);
+  --gm-chip-border: rgba(14, 14, 16, 0.13);
+  --gm-action-bg: #0E0E10;
+  --gm-action-hover: #18181B;
+  --gm-action-fg: #ffffff;
+  --gm-action-border: #0E0E10;
+  --gm-emerald: #059669;
+  --gm-amber: #b45309;
+  --gm-amber-bg: rgba(245, 158, 11, 0.14);
+  --gm-amber-border: rgba(180, 83, 9, 0.34);
+  --gm-emerald-bg: rgba(16, 185, 129, 0.14);
+  --gm-emerald-border: rgba(5, 150, 105, 0.34);
+  --gm-shadow: 0 12px 32px rgba(14, 14, 16, 0.14);
+}
+
+body[data-theme="night"] #gridmindHud {
+  --gm-glass-bg: rgba(14, 14, 16, 0.48);
+  --gm-glass-border: rgba(255, 255, 255, 0.12);
+  --gm-ink: #f8fafc;
+  --gm-ink-soft: rgba(248, 250, 252, 0.72);
+  --gm-muted: rgba(248, 250, 252, 0.52);
+  --gm-chip-bg: rgba(255, 255, 255, 0.07);
+  --gm-chip-border: rgba(255, 255, 255, 0.13);
+  --gm-action-bg: #ffffff;
+  --gm-action-hover: #f8fafc;
+  --gm-action-fg: #0E0E10;
+  --gm-action-border: #ffffff;
+  --gm-emerald: #34d399;
+  --gm-amber: #fbbf24;
+  --gm-amber-bg: rgba(245, 158, 11, 0.16);
+  --gm-amber-border: rgba(251, 191, 36, 0.36);
+  --gm-emerald-bg: rgba(16, 185, 129, 0.18);
+  --gm-emerald-border: rgba(52, 211, 153, 0.4);
+  --gm-shadow: 0 18px 44px rgba(14, 14, 16, 0.58);
+}
+
+#gridmindPill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--gm-glass-border);
+  background: var(--gm-glass-bg);
+  color: var(--gm-ink);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--gm-shadow);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+#gridmindPill:hover {
+  border-color: var(--gm-glass-border);
+}
+
+.gridmind-pill__dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 8px;
+  border-radius: 50%;
+  background: var(--gm-muted);
+  box-shadow: 0 0 0 2px rgba(14, 14, 16, 0.08);
+}
+
+.gridmind-pill__brand {
+  font-weight: 700;
+}
+
+.gridmind-pill__state {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--gm-chip-bg);
+  border: 1px solid var(--gm-chip-border);
+  color: var(--gm-ink);
+}
+
+.gridmind-pill__badge {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--gm-ink-soft);
+}
+
+#gridmindPill[data-status="live"] .gridmind-pill__dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+#gridmindPill[data-status="connecting"] .gridmind-pill__dot {
+  background: #f59e0b;
+  animation: gridmindPulse 1s ease-in-out infinite;
+}
+
+#gridmindPill[data-status="offline"] .gridmind-pill__dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+}
+
+@keyframes gridmindPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+#gridmindHud [hidden] {
+  display: none !important;
+}
+
+.gridmind-popover,
+.gridmind-card {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 430px;
+  border-radius: 14px;
+  border: 1px solid var(--gm-glass-border);
+  background: var(--gm-glass-bg);
+  color: var(--gm-ink);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--gm-shadow);
+  text-align: left;
+}
+
+.gridmind-popover {
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gridmind-popover__status {
+  margin: 0;
+  color: var(--gm-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.gridmind-popover__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gridmind-command {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--gm-chip-border);
+  background: var(--gm-chip-bg);
+  color: var(--gm-ink);
+  font: 500 10px/1.35 var(--font-mono);
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.gridmind-command::-webkit-scrollbar {
+  display: none;
+}
+
+.gridmind-mini {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--gm-chip-border);
+  background: var(--gm-chip-bg);
+  color: var(--gm-ink);
+  font: 600 10px/1 var(--font-mono);
+  cursor: pointer;
+}
+
+.gridmind-mini:hover {
+  border-color: var(--gm-ink-soft);
+}
+
+.gridmind-action-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--gm-action-border);
+  background: var(--gm-action-bg);
+  color: var(--gm-action-fg);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.gridmind-action-btn:hover {
+  background: var(--gm-action-hover);
+  border-color: var(--gm-action-hover);
+}
+
+.gridmind-action-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.gridmind-card {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 195px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.gridmind-card::-webkit-scrollbar {
+  display: none;
+}
+
+.gridmind-card[data-state="gap"] {
+  border-color: var(--gm-amber-border);
+  box-shadow: 0 0 0 1px var(--gm-amber-border), var(--gm-shadow);
+}
+
+.gridmind-card[data-state="mitigated"] {
+  border-color: var(--gm-emerald-border);
+}
+
+.gridmind-card__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gridmind-sev {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--gm-chip-border);
+  background: var(--gm-chip-bg);
+  color: var(--gm-ink);
+  font: 700 9px/1 var(--font-mono);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.gridmind-card[data-state="gap"] .gridmind-sev {
+  background: var(--gm-amber-bg);
+  border-color: var(--gm-amber-border);
+  color: var(--gm-amber);
+}
+
+.gridmind-card[data-state="mitigated"] .gridmind-sev {
+  background: var(--gm-emerald-bg);
+  border-color: var(--gm-emerald-border);
+  color: var(--gm-emerald);
+}
+
+.gridmind-mod-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--gm-chip-border);
+  background: var(--gm-chip-bg);
+  color: var(--gm-muted);
+  font: 600 8.5px/1 var(--font-mono);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.gridmind-mod-pill.is-fired {
+  background: var(--gm-action-bg);
+  border-color: var(--gm-action-border);
+  color: var(--gm-action-fg);
+}
+
+.gridmind-card[data-state="gap"] .gridmind-mod-pill {
+  color: var(--gm-muted);
+}
+
+.gridmind-card__latency {
+  margin-left: auto;
+  font: 500 9px/1 var(--font-mono);
+  color: var(--gm-muted);
+  white-space: nowrap;
+}
+
+.gridmind-card__close {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--gm-chip-border);
+  background: var(--gm-chip-bg);
+  color: var(--gm-ink);
+  font: 400 15px/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.gridmind-card__close:hover {
+  border-color: var(--gm-ink-soft);
+}
+
+.gridmind-card__title {
+  margin: 0;
+  color: var(--gm-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.gridmind-card__summary {
+  margin: 0;
+  color: var(--gm-ink-soft);
+  font-size: 10.5px;
+  line-height: 1.34;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gridmind-card__strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gridmind-anomalies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gridmind-anomaly-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--gm-amber-border);
+  background: var(--gm-amber-bg);
+  color: var(--gm-amber);
+  font: 500 8.5px/1 var(--font-mono);
+  white-space: nowrap;
+}
+
+.gridmind-card__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gridmind-card__work {
+  font: 600 9px/1.2 var(--font-mono);
+  color: var(--gm-ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gridmind-card[data-state="mitigated"] .gridmind-card__work {
+  color: var(--gm-emerald);
+}
+
+@media (max-width: 768px) {
+  #gridmindHud {
+    top: 10px;
+    left: 54px;
+    right: 10px;
+    width: auto;
+    max-width: none;
+    align-items: flex-start;
+    transform: none;
+  }
+
+  #gridmindPill {
+    align-self: flex-start;
+  }
+
+  #gridmindHud .gridmind-popover,
+  #gridmindHud .gridmind-card {
+    width: 100%;
+    max-width: calc(100vw - 64px);
+  }
+
+  #gridmindHud .gridmind-card {
+    max-height: 190px;
+    padding: 8px 10px;
+    gap: 4px;
+  }
+
+  #gridmindHud .gridmind-card__summary {
+    -webkit-line-clamp: 2;
+    font-size: 10px;
+  }
+}

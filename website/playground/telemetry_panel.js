@@ -159,6 +159,7 @@
     charts: [],
     tickTimer: null,
     overrides: new Map(),
+    mitigations: new Map(),
     lastMetrics: null,
     resizeRaf: 0,
     journeyExpanded: false
@@ -2057,12 +2058,16 @@
         if (naturalSoc !== undefined) sim.soc = naturalSoc;
         sim.naturalMetrics = { ...sim.metrics };
         applyFaultRuntime(sim, ov);
+        sim.preMitigationMetrics = { ...sim.metrics };
+        applyMitigationToSim(sim);
       } else {
         baseRefresh.call(sim, fromTick);
         restoreWaveLast(sim, natural);
         if (naturalSoc !== undefined) sim.soc = naturalSoc;
         sim.fault = null;
         sim.naturalMetrics = null;
+        sim.preMitigationMetrics = { ...sim.metrics };
+        applyMitigationToSim(sim);
       }
     };
     return sim;
@@ -2077,6 +2082,8 @@
     else if (suite === 'der') sim = createDerSim(info);
     else sim = createBuildingSim(info);
     installFaultSupport(sim);
+    sim.healthyMetrics = { ...(sim.metrics || {}) };
+    sim.mitigation = state.mitigations.get(String(sim.id)) || null;
     const ov = sim.overrides ? sim.overrides() : {};
     if (ov && Object.keys(ov).length) sim.refresh(false);
     return sim;
@@ -2655,9 +2662,102 @@
     return out;
   }
 
+  function mitigationFor(sim) {
+    if (!sim) return null;
+    const id = String(sim.id || '');
+    return (state.mitigations && state.mitigations.get(id)) || sim.mitigation || null;
+  }
+
+  function reliefScaleOf(mit) {
+    if (!mit) return 0;
+    const raw = Number(mit.relief_scale !== undefined ? mit.relief_scale : mit.reliefScale);
+    if (!Number.isFinite(raw)) return mit.mode === 'flisr_restored' ? 1 : 0;
+    return clamp(raw, 0, 1);
+  }
+
+  function overlayMitigatedMetrics(sim, sourceMetrics) {
+    const mit = mitigationFor(sim);
+    const base = sourceMetrics && typeof sourceMetrics === 'object' ? { ...sourceMetrics } : {};
+    if (!mit) return base;
+    const mode = String(mit.mode || '');
+    if (mode === 'flisr_restored') {
+      const natural = sim && (sim.healthyMetrics || sim.naturalMetrics)
+        ? (sim.healthyMetrics || sim.naturalMetrics)
+        : base;
+      const out = { ...natural };
+      delete out.outage;
+      delete out.zeroKw;
+      out.breakerOpen = false;
+      out.outage = false;
+      out.faultActive = false;
+      out.faultPhase = 'restored';
+      out.faultMode = 'restored';
+      out.faultTripped = false;
+      const vTarget = firstFinite(out.vpu, out.voltagePu, 0.985);
+      out.vpu = clamp(vTarget < 0.90 ? 0.985 : vTarget, 0.95, 1.04);
+      return out;
+    }
+    if (mode === 'bess_relief' || mode === 'thermal_relief') {
+      const scale = reliefScaleOf(mit);
+      const natural = sim && (sim.healthyMetrics || sim.naturalMetrics)
+        ? (sim.healthyMetrics || sim.naturalMetrics)
+        : null;
+      const out = { ...base };
+      const blendKeys = [
+        'vpu', 'vR', 'vY', 'vB', 'vln', 'vll', 'voltagePu', 'voltageKv', 'IR', 'IY', 'IB', 'IN',
+        'iMean', 'IRated', 'iRated', 'currentA', 'pMw', 'pKw', 'powerMw', 'liveKw', 'mw', 'kw',
+        'sMva', 'sKva', 'S', 'pf', 'hotSpotC', 'oilC', 'imbPct', 'unbPct', 'imbalancePct',
+        'thdI', 'thdV', 'frequencyHz', 'freq', 'm1Risk', 'efficiency', 'socPct', 'envPct'
+      ];
+      blendKeys.forEach((key) => {
+        if (Number.isFinite(base[key])) {
+          if (natural && Number.isFinite(natural[key])) {
+            out[key] = base[key] + (natural[key] - base[key]) * scale;
+          } else if (key === 'vpu' || key === 'voltagePu') {
+            out[key] = base[key] + (1.0 - base[key]) * scale;
+          } else if (key === 'hotSpotC') {
+            const ambient = Number.isFinite(base.ambient_c) ? base.ambient_c : T_AMB;
+            out[key] = base[key] + (Math.max(ambient + 22, 74) - base[key]) * scale;
+          } else if (key === 'oilC') {
+            out[key] = base[key] * (1 - 0.28 * scale);
+          } else if (key === 'pMw' || key === 'pKw' || key === 'kw' || key === 'liveKw' || key === 'powerMw' || key === 'sMva' || key === 'sKva' || key === 'S' || key === 'mw') {
+            out[key] = base[key] * (1 - 0.35 * scale);
+          }
+        }
+      });
+      const loadKey = ['loadPct', 'pct', 'dispatchPct'].find((key) => Number.isFinite(out[key]));
+      if (loadKey) out[loadKey] = out[loadKey] * (1 - 0.35 * scale);
+      if (Number.isFinite(out.hotSpotC) && out.hotSpotC > 95) {
+        out.hotSpotC = Math.max(65, 95 - 6 * scale);
+      }
+      if (Number.isFinite(out.oilC) && out.oilC > 85) out.oilC = Math.min(out.oilC, 84 - 4 * scale);
+      if (Number.isFinite(out.vpu) && out.vpu < 0.90) out.vpu = 0.90 + (1.0 - 0.90) * Math.min(1, scale + 0.15);
+      out.breakerOpen = false;
+      out.outage = false;
+      out.faultActive = false;
+      out.faultPhase = 'relief';
+      out.faultTripped = false;
+      return out;
+    }
+    return base;
+  }
+
+  function applyMitigationToSim(sim) {
+    if (!sim) return;
+    sim.mitigation = mitigationFor(sim);
+    const source = sim.preMitigationMetrics || sim.metrics;
+    if (source) sim.metrics = overlayMitigatedMetrics(sim, source);
+  }
+
   function applyFaultToConfig(sim, cfg) {
     const fa = sim && sim.fault;
     if (!fa || !cfg || !Array.isArray(cfg.traces)) return;
+    const mit = mitigationFor(sim);
+    const mode = mit ? String(mit.mode || '') : '';
+    if (mode === 'flisr_restored') return;
+    const originals = cfg.traces.map((trace) =>
+      trace && Array.isArray(trace.data) ? trace.data.slice() : []
+    );
     let peakCurrent = 0;
     cfg.traces.forEach((trace) => {
       if (!trace || !Array.isArray(trace.data)) return;
@@ -2672,6 +2772,18 @@
       if (!trace || !Array.isArray(trace.data)) return;
       trace.data = shapeFaultTrace(sim, fa, trace.key, trace.unit, trace.data, ctx);
     });
+    if (mode === 'bess_relief' || mode === 'thermal_relief') {
+      const scale = reliefScaleOf(mit);
+      cfg.traces.forEach((trace, traceIndex) => {
+        if (!trace || !Array.isArray(trace.data)) return;
+        const orig = originals[traceIndex] || [];
+        trace.data = trace.data.map((value, index) => {
+          const natural = Number.isFinite(orig[index]) ? orig[index] : value;
+          if (!Number.isFinite(value)) return natural;
+          return natural + (value - natural) * (1 - scale);
+        });
+      });
+    }
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -3441,6 +3553,293 @@
   }
 
   // ───────────────────────────────────────────────────────────────────────────
+  // Clean numerical snapshot & mitigation overlay hooks (no disturbance labels)
+  // ───────────────────────────────────────────────────────────────────────────
+  function finiteOr(values, fallback) {
+    for (let i = 0; i < values.length; i += 1) {
+      const v = values[i];
+      if (Number.isFinite(v)) return v;
+    }
+    return fallback;
+  }
+
+  function waveSlice(sim, key, mapFn, limit) {
+    const w = sim && sim.waves ? sim.waves[key] : null;
+    const arr = w && Array.isArray(w.arr) ? w.arr.slice(-(limit || 12)) : [];
+    const out = [];
+    arr.forEach((v) => {
+      if (!Number.isFinite(v)) return;
+      const mapped = mapFn ? mapFn(v) : v;
+      if (Number.isFinite(mapped)) out.push(Math.round(mapped * 1e6) / 1e6);
+    });
+    return out;
+  }
+
+  function nearestTieCandidates(coordinates) {
+    const dist = window.GRIDMIND_CHENNAI_DISTRIBUTION;
+    const ties = dist && dist.ties && Array.isArray(dist.ties.features) ? dist.ties.features : [];
+    const ids = [];
+    const seen = new Set();
+    if (Array.isArray(coordinates) && coordinates.length >= 2) {
+      const lng = Number(coordinates[0]);
+      const lat = Number(coordinates[1]);
+      const scored = [];
+      ties.forEach((feature) => {
+        const props = feature && feature.properties ? feature.properties : {};
+        const id = String(props.id || props.assetId || '');
+        if (!/^TIE-\d{1,2}$/.test(id)) return;
+        const geom = feature.geometry && feature.geometry.coordinates;
+        const tx = Array.isArray(geom) ? Number(geom[0]) : Number(props.lng);
+        const ty = Array.isArray(geom) ? Number(geom[1]) : Number(props.lat);
+        if (!Number.isFinite(tx) || !Number.isFinite(ty)) return;
+        const dx = (tx - lng) * Math.cos((lat * Math.PI) / 180);
+        const dy = ty - lat;
+        scored.push({ id, d: dx * dx + dy * dy });
+      });
+      scored.sort((a, b) => (a.d - b.d) || a.id.localeCompare(b.id));
+      scored.slice(0, 2).forEach((item) => {
+        if (!seen.has(item.id)) { seen.add(item.id); ids.push(item.id); }
+      });
+    }
+    if (!ids.length) {
+      ties.forEach((feature) => {
+        const props = feature && feature.properties ? feature.properties : {};
+        const id = String(props.id || props.assetId || '');
+        if (/^TIE-\d{1,2}$/.test(id) && !seen.has(id) && ids.length < 2) {
+          seen.add(id);
+          ids.push(id);
+        }
+      });
+    }
+    return ids.length ? ids : ['TIE-04', 'TIE-11'];
+  }
+
+  function buildNumericalSnapshot(sim) {
+    if (!sim) return null;
+    const raw = { ...(sim.preMitigationMetrics || sim.metrics || {}) };
+    const m = overlayMitigatedMetrics(sim, raw);
+    const suite = sim.suite;
+    const pf = clamp(finiteOr([m.pf, 0.95], 0.95), 0.1, 1);
+    const vR = finiteOr([m.vR, m.vpu, m.voltagePu], 1.0);
+    const vY = finiteOr([m.vY, m.vpu, m.voltagePu], vR);
+    const vB = finiteOr([m.vB, m.vpu, m.voltagePu], vR);
+    const vPu = finiteOr([m.vpu, m.voltagePu, (vR + vY + vB) / 3, m.vln ? m.vln / 230 : null], 1.0);
+    const iR = finiteOr([m.IR, m.currentA, m.iMean], 0);
+    const iY = finiteOr([m.IY, m.currentA, m.iMean], iR);
+    const iB = finiteOr([m.IB, m.currentA, m.iMean], iR);
+    const iN = finiteOr([m.IN], 0);
+    const sMva = finiteOr(
+      [m.sMva, m.S, Number.isFinite(m.sKva) ? m.sKva / 1000 : null,
+        Number.isFinite(m.liveKw) ? m.liveKw / 1000 / Math.max(0.5, pf) : null],
+      0
+    );
+    const pMw = finiteOr(
+      [m.pMw, m.mw, m.powerMw, m.powerMw !== undefined ? Math.abs(m.powerMw) : null,
+        Number.isFinite(m.pKw) ? m.pKw / 1000 : null,
+        Number.isFinite(m.liveKw) ? m.liveKw / 1000 : null,
+        Number.isFinite(m.kw) ? m.kw / 1000 : null,
+        sMva * pf],
+      0
+    );
+    const qMvar = finiteOr(
+      [m.qMvar, m.mvar, Number.isFinite(m.qKvar) ? m.qKvar / 1000 : null],
+      Math.sqrt(Math.max(0, sMva * sMva - pMw * pMw))
+    );
+    const ratedMva = finiteOr(
+      [sim.ratedMva, sim.ratedMW, sim.ratedMw,
+        Number.isFinite(sim.kva) ? sim.kva / 1000 : null,
+        Number.isFinite(sim.sanctionedKw) ? sim.sanctionedKw / 1000 / Math.max(0.5, pf) : null],
+      Math.max(0.05, sMva || 1)
+    );
+    const nominalKv = finiteOr(
+      [sim.hvKv, sim.pccKv, suite === 'dt' ? 0.415 : null, suite === 'building' ? 0.23 : null],
+      11.0
+    );
+    const loadingPct = finiteOr(
+      [m.loadPct, m.pct, m.dispatchPct, ratedMva > 0 ? (sMva / ratedMva) * 100 : null],
+      0
+    );
+    const hotspot = finiteOr([m.hotSpotC, m.hotspotC], null);
+    const oil = finiteOr([m.oilC], null);
+    const thdV = finiteOr([m.thdV, 0], 0);
+    const thdI = finiteOr([m.thdI, 0], 0);
+    const imbalance = finiteOr([m.imbalancePct, m.imbPct, m.unbPct, 0], 0);
+    const techLoss = finiteOr([m.techLoss], null);
+    const rawOverride = typeof sim.overrides === 'function' ? (sim.overrides() || {}) : {};
+    const explicitNtl = Number.isFinite(Number(rawOverride.ntlPct)) ? Number(rawOverride.ntlPct) : null;
+    const ntlPct = finiteOr([explicitNtl, m.ntlLoss], null);
+    const soc = finiteOr([m.socPct, sim.soc], null);
+    const currentBaseKv = finiteOr(
+      [suite === 'substation' ? sim.lvKv : null,
+        suite === 'plant' ? 400 : null,
+        suite === 'dt' ? 0.415 : null,
+        suite === 'der' ? sim.pccKv : null,
+        suite === 'building' ? 0.23 : null,
+        sim.lvKv, sim.hvKv, nominalKv],
+      nominalKv
+    );
+    const derMw = suite === 'der'
+      ? finiteOr([m.absPowerMw, Number.isFinite(m.powerMw) ? Math.abs(m.powerMw) : null], 0)
+      : null;
+    const curtailMw = finiteOr([m.curtailMw, m.curtailmentMw], null);
+    const activeMit = mitigationFor(sim);
+    const activeMitMode = activeMit ? String(activeMit.mode || '') : '';
+    const restoredByMitigation =
+      activeMitMode === 'flisr_restored' ||
+      activeMitMode === 'bess_relief' ||
+      activeMitMode === 'thermal_relief';
+    const breakerOpen = restoredByMitigation
+      ? false
+      : Boolean(m.breakerOpen || m.outage || (sim.fault && sim.fault.tripped));
+    const metrics = {
+      v_pu: vPu,
+      v_r_pu: vR,
+      v_y_pu: vY,
+      v_b_pu: vB,
+      i_r_a: Math.max(0, iR),
+      i_y_a: Math.max(0, iY),
+      i_b_a: Math.max(0, iB),
+      i_n_a: Math.max(0, iN),
+      p_mw: pMw,
+      q_mvar: qMvar,
+      s_mva: sMva,
+      loading_pct: loadingPct,
+      pf,
+      freq_hz: finiteOr([m.frequencyHz, m.freq, 50], 50),
+      thd_v_pct: thdV,
+      thd_i_pct: thdI,
+      imbalance_pct: imbalance,
+      ambient_c: T_AMB,
+      tap_pos: finiteOr([m.tap, 0], 0),
+      breaker_open: breakerOpen
+    };
+    if (Number.isFinite(hotspot)) metrics.hotspot_c = hotspot;
+    if (Number.isFinite(oil)) metrics.oil_c = oil;
+    if (Number.isFinite(techLoss)) metrics.tech_loss_pct = techLoss;
+    if (Number.isFinite(ntlPct)) metrics.ntl_pct = ntlPct;
+    if (Number.isFinite(currentBaseKv) && currentBaseKv > 0) metrics.current_base_kv = currentBaseKv;
+    if (Number.isFinite(soc)) metrics.soc_pct = soc;
+    if (Number.isFinite(derMw)) metrics.der_output_mw = derMw;
+    if (Number.isFinite(curtailMw)) metrics.curtailment_mw = curtailMw;
+
+    const topo = TOPO();
+    let downstreamNodes = 0;
+    let downstreamEdges = 0;
+    let downstreamHomes = 0;
+    if (topo && typeof topo.getDownstreamSubgraph === 'function') {
+      try {
+        const sub = topo.getDownstreamSubgraph(sim.id);
+        if (sub) {
+          downstreamNodes = Array.isArray(sub.nodeIds) ? sub.nodeIds.length : 0;
+          downstreamEdges = Array.isArray(sub.edgeIds) ? sub.edgeIds.length : 0;
+        }
+      } catch (e) {
+        downstreamNodes = 0;
+        downstreamEdges = 0;
+      }
+    }
+    const connector = CONNECTOR();
+    if (connector && typeof connector.getBuildingsForStreetDt === 'function' && suite === 'dt') {
+      try {
+        const homes = connector.getBuildingsForStreetDt(sim.id);
+        downstreamHomes = Array.isArray(homes) ? homes.length : 0;
+      } catch (e) {
+        downstreamHomes = 0;
+      }
+    }
+    if (!downstreamHomes && Number.isFinite(Number(sim.homesTotal))) {
+      downstreamHomes = Number(sim.homesTotal);
+    }
+    let affectedDark = 0;
+    const chaos = window.GRIDMIND_CHAOS;
+    if (chaos && typeof chaos.getDamageState === 'function') {
+      try {
+        const ds = chaos.getDamageState();
+        affectedDark = Number(ds && ds.blackedOutHomeCount) || 0;
+      } catch (e) {
+        affectedDark = 0;
+      }
+    }
+    const candidates = nearestTieCandidates(sim.coordinates);
+
+    const historyS = suite === 'dt'
+      ? waveSlice(sim, 'sKva', (v) => v / 1000, 12)
+      : suite === 'der'
+        ? waveSlice(sim, 'powerMw', (v) => Math.abs(v), 12)
+        : waveSlice(sim, 'sMva', null, 12);
+    const historyV = suite === 'dt'
+      ? waveSlice(sim, 'vll', (v) => v / 415, 12)
+      : suite === 'building'
+        ? waveSlice(sim, 'voltLn', (v) => v / 230, 12)
+        : waveSlice(sim, 'vR', null, 12);
+    const historyHot = waveSlice(sim, 'hotSpotC', null, 12);
+    return {
+      asset_id: String(sim.id),
+      suite: String(suite),
+      rated_mva: Math.max(0.001, ratedMva),
+      nominal_kv: Math.max(0.001, nominalKv),
+      timestamp_ms: Date.now(),
+      metrics,
+      topology: {
+        downstream_nodes: downstreamNodes,
+        downstream_edges: downstreamEdges,
+        downstream_homes: downstreamHomes,
+        affected_homes_dark: affectedDark,
+        candidate_ties: candidates
+      },
+      history: {
+        s_mva_60s: historyS.length ? historyS : [Math.round(sMva * 1e6) / 1e6],
+        v_pu_60s: historyV.length ? historyV : [Math.round(vPu * 1e6) / 1e6],
+        hotspot_c_60s: historyHot.length
+          ? historyHot
+          : (Number.isFinite(hotspot) ? [hotspot] : [])
+      }
+    };
+  }
+
+  function getCurrentTelemetrySnapshot() {
+    if (!state.sim || !state.open) return null;
+    return buildNumericalSnapshot(state.sim);
+  }
+
+  function setMitigation(assetId, effect) {
+    const id = String(assetId || '');
+    if (!id || !effect || typeof effect !== 'object') return false;
+    const record = { ...effect };
+    state.mitigations.set(id, record);
+    if (state.sim && String(state.sim.id) === id) {
+      state.sim.mitigation = record;
+      state.sim.refresh(false);
+      state.lastMetrics = { ...state.sim.metrics };
+      redrawCharts();
+      window.requestAnimationFrame(() => { if (state.open) redrawCharts(); });
+    }
+    return true;
+  }
+
+  function clearMitigation(assetId) {
+    if (assetId === undefined || assetId === null) {
+      state.mitigations.clear();
+      if (state.sim) {
+        state.sim.mitigation = null;
+        state.sim.refresh(false);
+        state.lastMetrics = { ...state.sim.metrics };
+        if (state.open) redrawCharts();
+      }
+      return true;
+    }
+    const id = String(assetId);
+    state.mitigations.delete(id);
+    if (state.sim && String(state.sim.id) === id) {
+      state.sim.mitigation = null;
+      state.sim.refresh(false);
+      state.lastMetrics = { ...state.sim.metrics };
+      if (state.open) redrawCharts();
+    }
+    return true;
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
   // Initialize & export API
   // ───────────────────────────────────────────────────────────────────────────
   initPanel();
@@ -3456,7 +3855,10 @@
     getActiveAsset,
     getPanelSummary,
     setOverride,
-    clearOverrides
+    clearOverrides,
+    getCurrentTelemetrySnapshot,
+    applyMitigation: setMitigation,
+    clearMitigation
   };
   window.TELEMETRY_PALETTES = window.TELEMETRY_PALETTES || TELEMETRY_PALETTES;
 })();

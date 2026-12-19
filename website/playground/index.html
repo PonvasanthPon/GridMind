@@ -91,6 +91,26 @@
   <aside id="telemetryPanel" class="telemetry-panel" aria-hidden="true" aria-label="Live Asset Telemetry Studio"></aside>
   <section id="destructionDock" class="destruction-dock" aria-hidden="true" aria-label="Grid Destruction and Edge-Case Arsenal" data-open="false"></section>
 
+  <div id="gridmindHud" aria-live="polite">
+    <button id="gridmindPill" type="button" aria-expanded="false" aria-controls="gridmindOfflinePopover" aria-label="Toggle GRIDMIND real engine bridge">
+      <span class="gridmind-pill__dot" id="gridmindPillDot" aria-hidden="true"></span>
+      <span class="gridmind-pill__brand">GRIDMIND</span>
+      <span class="gridmind-pill__state" id="gridmindPillState">OFF</span>
+      <span class="gridmind-pill__badge" id="gridmindPillBadge" hidden>8 ONNX</span>
+    </button>
+    <div id="gridmindOfflinePopover" class="gridmind-popover" role="dialog" aria-label="GRIDMIND local bridge offline" aria-hidden="true" hidden>
+      <p class="gridmind-popover__status" id="gridmindOfflineStatus">Real Python/ONNX engine not reachable on 127.0.0.1:8765</p>
+      <div class="gridmind-popover__row">
+        <code class="gridmind-command" id="gridmindCommand">.venv/bin/python scripts/playground_gridmind_bridge.py</code>
+        <button type="button" class="gridmind-mini" id="gridmindCopyBtn">Copy</button>
+      </div>
+      <div class="gridmind-popover__row">
+        <button type="button" class="gridmind-action-btn gridmind-retry" id="gridmindRetryBtn">Retry</button>
+      </div>
+    </div>
+    <div id="gridmindActionCard" class="gridmind-card" role="region" aria-label="GRIDMIND operator action" aria-hidden="true" hidden></div>
+  </div>
+
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="chennai_grid_data.js"></script>
   <script src="chennai_distribution_data.js"></script>
@@ -100,5 +120,6 @@
   <script src="telemetry_panel.js"></script>
   <script src="destruction_engine.js"></script>
   <script src="map.js"></script>
+  <script src="./gridmind_client.js"></script>
 </body>
 </html>

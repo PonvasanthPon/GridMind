@@ -762,13 +762,14 @@
   ];
 
   const TOOL_BY_ID = new Map(TOOLS.map((tool) => [tool.id, tool]));
-  const MODE_RANK = { brownout: 1, fault: 2, blackout: 3 };
+  const MODE_RANK = { flisr_restored: 0.5, brownout: 1, fault: 2, blackout: 3 };
 
   const state = {
     dockOpen: false,
     filter: 'all',
     selected: null,
     activeFaults: new Map(),
+    mitigations: new Map(),
     lastSummary: {
       activeFaults: 0,
       blackedOutNodeCount: 0,
@@ -1084,21 +1085,64 @@
     if (!prev || (MODE_RANK[mode] || 0) > (MODE_RANK[prev] || 0)) map.set(id, mode);
   }
 
+  function emitChaosEvent(type, targetId) {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('gridmind:chaoschange', {
+          detail: { type: String(type || ''), assetId: targetId ? String(targetId) : null }
+        })
+      );
+    } catch (error) {
+      // Event emission is best-effort and must never break the map.
+    }
+  }
+
+  function mitigationFor(record) {
+    if (!record) return null;
+    return state.mitigations.get(String(record.targetId)) || record.mitigation || null;
+  }
+
   function buildAggregate(newShockwaves) {
     const nodeStates = new Map();
     const edgeStates = new Map();
     const homeStates = new Map();
     const beacons = [];
     const faults = [];
+    const mitigationMarkers = [];
 
     state.activeFaults.forEach((record) => {
       const impact = computeImpactForRecord(record);
       record.impact = impact;
-      impact.nodeIds.forEach((id) => bumpState(nodeStates, id, record.mode));
-      impact.edgeIds.forEach((id) => bumpState(edgeStates, id, record.mode));
-      impact.homeIds.forEach((id) => bumpState(homeStates, id, record.mode));
+      const mit = mitigationFor(record);
+      const mitMode = mit ? String(mit.mode || '') : '';
+      const restored = mitMode === 'flisr_restored';
+      const relieved = mitMode === 'bess_relief' || mitMode === 'thermal_relief';
+      const appliedState = restored ? 'flisr_restored' : record.mode;
+      if (!relieved) {
+        impact.nodeIds.forEach((id) => bumpState(nodeStates, id, appliedState));
+        impact.edgeIds.forEach((id) => bumpState(edgeStates, id, appliedState));
+        impact.homeIds.forEach((id) => bumpState(homeStates, id, appliedState));
+      } else {
+        // Relief transitions previously faulted downstream load back to healthy
+        // energized state; load telemetry is overlaid in telemetry_panel.js.
+        impact.nodeIds.forEach((id) => {
+          if (nodeStates.get(id) === 'brownout' || nodeStates.get(id) === 'fault') {
+            nodeStates.delete(id);
+          }
+        });
+        impact.edgeIds.forEach((id) => {
+          if (edgeStates.get(id) === 'brownout' || edgeStates.get(id) === 'fault') {
+            edgeStates.delete(id);
+          }
+        });
+        impact.homeIds.forEach((id) => {
+          if (homeStates.get(id) === 'brownout' || homeStates.get(id) === 'fault') {
+            homeStates.delete(id);
+          }
+        });
+      }
       const coords = record.coordinates || nodeCoordinates(record.targetId);
-      if (coords) {
+      if (coords && !(restored || relieved)) {
         beacons.push({
           id: `BEACON-${record.targetId}`,
           assetId: record.targetId,
@@ -1108,16 +1152,42 @@
           coordinates: [coords[0], coords[1]]
         });
       }
+      if (mit && coords) {
+        mitigationMarkers.push({
+          targetId: record.targetId,
+          mode: mitMode,
+          tieId: mit.highlight_tie_id || mit.tie_id || mit.flisr_tie_id || null,
+          workOrderId: mit.work_order_id || null,
+          reliefScale: Number.isFinite(Number(mit.relief_scale)) ? Number(mit.relief_scale) : 1,
+          coordinates: [coords[0], coords[1]]
+        });
+      }
       faults.push({
         targetId: record.targetId,
         toolId: record.toolId,
         label: record.label,
-        mode: record.mode,
+        mode: restored ? 'flisr_restored' : record.mode,
+        mitigation: mitMode || null,
         phase: record.phase,
         tripped: record.tripped,
         affectedNodes: impact.nodeIds.size,
         affectedEdges: impact.edgeIds.size,
         affectedHomes: impact.homeIds.size
+      });
+    });
+
+    state.mitigations.forEach((mit, targetId) => {
+      if (!mit || typeof mit !== 'object') return;
+      if (mitigationMarkers.some((item) => item.targetId === targetId)) return;
+      const record = state.activeFaults.get(targetId);
+      const coords = (record && record.coordinates) || nodeCoordinates(targetId);
+      mitigationMarkers.push({
+        targetId,
+        mode: String(mit.mode || ''),
+        tieId: mit.highlight_tie_id || mit.tie_id || mit.flisr_tie_id || null,
+        workOrderId: mit.work_order_id || null,
+        reliefScale: Number.isFinite(Number(mit.relief_scale)) ? Number(mit.relief_scale) : 1,
+        coordinates: coords ? [coords[0], coords[1]] : null
       });
     });
 
@@ -1159,6 +1229,7 @@
       homes: Object.fromEntries(homeStates),
       beacons,
       shockwaves,
+      mitigations: mitigationMarkers.filter((item) => item && (item.coordinates || item.tieId)),
       clearShockwaves: false,
       summary
     };
@@ -1260,6 +1331,7 @@
         console.warn('[GRIDMIND] cascade map transition failed', error);
       }
     }
+    emitChaosEvent('transition', record.targetId);
   }
 
   function trigger(toolId, targetAssetId) {
@@ -1283,6 +1355,14 @@
     }
 
     const telem = TELEM();
+    state.mitigations.delete(targetId);
+    if (telem && typeof telem.clearMitigation === 'function') {
+      try {
+        telem.clearMitigation(targetId);
+      } catch (error) {
+        // Best-effort mitigation reset before applying the new fault.
+      }
+    }
     if (telem && typeof telem.clearOverrides === 'function') {
       try {
         telem.clearOverrides(targetId);
@@ -1339,6 +1419,7 @@
     state.lastSummary = preAggregate.summary;
     const shockwaves = shockwavesForRecord(record);
     const summary = pushToMap({ shockwaves });
+    emitChaosEvent('trigger', targetId);
 
     return {
       ok: true,
@@ -1382,11 +1463,16 @@
         state.activeFaults.delete(targetId);
         restored = true;
       }
+      state.mitigations.delete(targetId);
+      if (telem && typeof telem.clearMitigation === 'function') {
+        telem.clearMitigation(targetId);
+      }
       if (telem && typeof telem.clearOverrides === 'function') {
         telem.clearOverrides(targetId);
       }
     }
     const summary = pushToMap({ clearShockwaves: false });
+    emitChaosEvent('restore', targetId || null);
     return {
       ok: true,
       restored,
@@ -1401,7 +1487,15 @@
   function restoreAll() {
     state.activeFaults.forEach((record) => clearRecordTimers(record));
     state.activeFaults.clear();
+    state.mitigations.clear();
     const telem = TELEM();
+    if (telem && typeof telem.clearMitigation === 'function') {
+      try {
+        telem.clearMitigation();
+      } catch (error) {
+        // Best-effort mitigation reset.
+      }
+    }
     if (telem && typeof telem.clearOverrides === 'function') {
       try {
         telem.clearOverrides();
@@ -1410,6 +1504,7 @@
       }
     }
     const summary = pushToMap({ clearShockwaves: true });
+    emitChaosEvent('restore', null);
     return {
       ok: true,
       restored: true,
@@ -1418,6 +1513,126 @@
       blackedOutEdges: summary.blackedOutEdgeCount,
       blackedOutHomes: summary.blackedOutHomeCount
     };
+  }
+
+  function applyFlisrRestoration(targetId, effect) {
+    const id = String(targetId || '');
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    if (!id) return { ok: false, error: 'no target asset' };
+    const tieId = String(
+      mapEffect.highlight_tie_id || mapEffect.tie_id || eff.flisr_tie_id || 'TIE-11'
+    );
+    const record = state.activeFaults.get(id);
+    if (record) {
+      clearRecordTimers(record);
+      record.phase = 'restored';
+      record.tripped = false;
+      record.mode = 'flisr_restored';
+    }
+    const mitigation = {
+      mode: 'flisr_restored',
+      highlight_tie_id: tieId,
+      tie_id: tieId,
+      relief_scale: 1,
+      work_order_id: eff.work_order_id || null
+    };
+    state.mitigations.set(id, mitigation);
+    if (record) record.mitigation = mitigation;
+    const telem = TELEM();
+    if (telem && typeof telem.applyMitigation === 'function') {
+      try {
+        telem.applyMitigation(id, { mode: 'flisr_restored', relief_scale: 1, highlight_tie_id: tieId });
+      } catch (error) {
+        console.warn('[GRIDMIND] FLISR telemetry overlay failed', error);
+      }
+    }
+    const summary = pushToMap({});
+    emitChaosEvent('mitigation', id);
+    return { ok: true, mode: 'flisr_restored', targetId: id, tieId, summary };
+  }
+
+  function applyBessRelief(targetId, effect) {
+    const id = String(targetId || '');
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    if (!id) return { ok: false, error: 'no target asset' };
+    const mode = String(mapEffect.mode || (eff.action_type === 'M1_PREEMPTIVE_RELIEF' ? 'thermal_relief' : 'bess_relief'));
+    const rawScale = Number(mapEffect.relief_scale);
+    const reliefScale = Number.isFinite(rawScale)
+      ? clampNum(rawScale, 0, 1)
+      : (mode === 'thermal_relief' ? 0.78 : 0.72);
+    const record = state.activeFaults.get(id);
+    if (record) {
+      clearRecordTimers(record);
+      record.phase = 'relief';
+      record.tripped = false;
+    }
+    const mitigation = {
+      mode,
+      relief_scale: reliefScale,
+      work_order_id: eff.work_order_id || null
+    };
+    state.mitigations.set(id, mitigation);
+    if (record) record.mitigation = mitigation;
+    const telem = TELEM();
+    if (telem && typeof telem.applyMitigation === 'function') {
+      try {
+        telem.applyMitigation(id, { mode, relief_scale: reliefScale });
+      } catch (error) {
+        console.warn('[GRIDMIND] relief telemetry overlay failed', error);
+      }
+    }
+    const summary = pushToMap({});
+    emitChaosEvent('mitigation', id);
+    return { ok: true, mode, targetId: id, reliefScale, summary };
+  }
+
+  function markNtlInspection(targetId, effect) {
+    const id = String(targetId || '');
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    if (!id) return { ok: false, error: 'no target asset' };
+    const mitigation = {
+      mode: 'ntl_inspection',
+      inspection_flag: true,
+      work_order_id: eff.work_order_id || null
+    };
+    state.mitigations.set(id, mitigation);
+    const record = state.activeFaults.get(id);
+    if (record) record.mitigation = mitigation;
+    const telem = TELEM();
+    if (telem && typeof telem.applyMitigation === 'function') {
+      try {
+        telem.applyMitigation(id, { mode: 'ntl_inspection', inspection_flag: true, work_order_id: mitigation.work_order_id });
+      } catch (error) {
+        console.warn('[GRIDMIND] NTL inspection overlay failed', error);
+      }
+    }
+    const summary = pushToMap({});
+    emitChaosEvent('mitigation', id);
+    return { ok: true, mode: 'ntl_inspection', targetId: id, workOrderId: mitigation.work_order_id, summary };
+  }
+
+  function markAdvisory(targetId, effect) {
+    const id = String(targetId || '');
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    if (!id) return { ok: false, error: 'no target asset' };
+    const mitigation = {
+      mode: 'm4_advisory',
+      inspection_flag: false,
+      work_order_id: eff.work_order_id || null
+    };
+    state.mitigations.set(id, mitigation);
+    const record = state.activeFaults.get(id);
+    if (record) record.mitigation = mitigation;
+    const summary = pushToMap({});
+    emitChaosEvent('mitigation', id);
+    return { ok: true, mode: 'm4_advisory', targetId: id, summary };
+  }
+
+  function clampNum(value, lo, hi) {
+    return Math.max(lo, Math.min(hi, value));
   }
 
   function getDamageState() {
@@ -1442,7 +1657,13 @@
         phase: r.phase,
         tripped: r.tripped
       })),
-      faults: summary.faults || []
+      faults: summary.faults || [],
+      mitigations: Array.from(state.mitigations.entries()).map(([targetId, mit]) => ({
+        targetId,
+        mode: mit && mit.mode ? mit.mode : null,
+        tieId: mit && (mit.highlight_tie_id || mit.tie_id) ? (mit.highlight_tie_id || mit.tie_id) : null,
+        workOrderId: mit && mit.work_order_id ? mit.work_order_id : null
+      }))
     };
   }
 
@@ -1613,6 +1834,17 @@
     openForSelection,
     closeDock,
     refreshImpact,
+    applyFlisrRestoration,
+    applyBessRelief,
+    markNtlInspection,
+    markAdvisory,
+    getMitigationState: () =>
+      Array.from(state.mitigations.entries()).map(([targetId, mit]) => ({
+        targetId,
+        mode: mit && mit.mode ? mit.mode : null,
+        tieId: mit && (mit.highlight_tie_id || mit.tie_id) ? (mit.highlight_tie_id || mit.tie_id) : null,
+        workOrderId: mit && mit.work_order_id ? mit.work_order_id : null
+      })),
     isDockOpen: () => state.dockOpen
   };
 
