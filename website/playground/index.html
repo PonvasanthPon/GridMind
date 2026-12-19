@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#e9eff5">
-  <title>Greater Chennai Power Grid · GRIDMIND</title>
-  <meta name="description" content="Interactive 3D Greater Chennai power distribution map — generation, bulk substations, distribution yards, feeders, DER sites and FLISR backup ties.">
+  <title>Greater Chennai 6-Tier Power Grid · GRIDMIND</title>
+  <meta name="description" content="Interactive 3D Greater Chennai 6-tier power distribution map — 400 kV generation and backbone, 230/110 kV hubs, 33/11 kV distribution, 427 Ward DTs, 415 V street mains and live building service drops.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -16,7 +16,7 @@
   <a class="skip-link" href="#map">Skip to map</a>
 
   <main class="stage">
-    <div id="map" class="map" role="application" tabindex="0" aria-label="Interactive 3D map of the Greater Chennai power grid"></div>
+    <div id="map" class="map" role="application" tabindex="0" aria-label="Interactive 3D map of the Greater Chennai six-tier power grid"></div>
 
     <!-- Left layer & camera dock -->
     <div class="left-dock" id="leftDock">
@@ -30,7 +30,7 @@
         </svg>
       </button>
 
-      <aside class="sidebar" id="sidebar" aria-label="Map layers, camera presets and network key">
+      <aside class="sidebar" id="sidebar" aria-label="Map layers, camera presets and network inventory">
         <header class="sidebar__header">
           <div class="brand">
             <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
@@ -42,7 +42,7 @@
             </svg>
             <div class="brand__copy">
               <p class="brand__name">GRIDMIND</p>
-              <p class="brand__sub">Chennai Grid Atlas</p>
+              <p class="brand__sub">Chennai 6-Tier Grid Atlas</p>
             </div>
           </div>
           <span class="version-chip" title="GRIDMIND desktop release">v6.2</span>
@@ -65,24 +65,29 @@
                 <span class="layer-row__label">Chennai Isolation Mask</span>
                 <span class="switch" aria-hidden="true"></span>
               </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="plants" title="Toggle Power Plants (230 kV)">
+              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="eht" title="Toggle 400 / 230 kV EHT &amp; Power Plants">
                 <span class="glyph glyph--plants" aria-hidden="true"></span>
-                <span class="layer-row__label">Power Plants (230 kV)</span>
+                <span class="layer-row__label">400 / 230 kV EHT &amp; Power Plants</span>
                 <span class="switch" aria-hidden="true"></span>
               </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="bulk" title="Toggle Bulk Substations (110 kV)">
+              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="ring110" title="Toggle 110 kV Sub-Transmission Ring">
                 <span class="glyph glyph--bulk" aria-hidden="true"></span>
-                <span class="layer-row__label">Bulk Substations (110 kV)</span>
+                <span class="layer-row__label">110 kV Sub-Transmission Ring</span>
                 <span class="switch" aria-hidden="true"></span>
               </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="distribution" title="Toggle Distribution XFMs (33/11 kV)">
+              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="feeders33" title="Toggle 33 kV Primary Feeders">
                 <span class="glyph glyph--xfm" aria-hidden="true"></span>
-                <span class="layer-row__label">Distribution XFMs (33/11 kV)</span>
+                <span class="layer-row__label">33 kV Primary Feeders</span>
                 <span class="switch" aria-hidden="true"></span>
               </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="feeders" title="Toggle Feeders & Animated Flow">
+              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="mesh11" title="Toggle 11 kV Urban Mesh &amp; Ward DTs">
                 <span class="glyph glyph--lines" aria-hidden="true"></span>
-                <span class="layer-row__label">Feeders &amp; Animated Flow</span>
+                <span class="layer-row__label">11 kV Urban Mesh &amp; Ward DTs (z12.6+)</span>
+                <span class="switch" aria-hidden="true"></span>
+              </button>
+              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="drops415" title="Toggle 415 V Street Mains &amp; Building Drops">
+                <span class="glyph glyph--der" aria-hidden="true"></span>
+                <span class="layer-row__label">415 V Street Mains &amp; Building Drops (z14+)</span>
                 <span class="switch" aria-hidden="true"></span>
               </button>
               <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="ties" title="Toggle FLISR Backup Ties">
@@ -112,42 +117,56 @@
               <button class="preset-btn" type="button" data-preset="overview">
                 <span class="preset-btn__copy">
                   <span class="preset-btn__title">Greater Chennai Overview</span>
-                  <span class="preset-btn__sub">Full metropolitan boundary</span>
+                  <span class="preset-btn__sub">400 kV → 110 kV metro grid · z11.5</span>
                 </span>
                 <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
               </button>
               <button class="preset-btn" type="button" data-preset="ennore">
                 <span class="preset-btn__copy">
-                  <span class="preset-btn__title">Ennore Power Plant (3D)</span>
-                  <span class="preset-btn__sub">NCTPS stacks · Coastal wind</span>
+                  <span class="preset-btn__title">Ennore &amp; Vallur Power Plants (3D)</span>
+                  <span class="preset-btn__sub">NCTPS stacks · 400 kV switchyard</span>
+                </span>
+                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
+              </button>
+              <button class="preset-btn" type="button" data-preset="pulianthope">
+                <span class="preset-btn__copy">
+                  <span class="preset-btn__title">Pulianthope 400kV GIS &amp; Basin Bridge</span>
+                  <span class="preset-btn__sub">Central 400 kV GIS · gas turbine plant</span>
+                </span>
+                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
+              </button>
+              <button class="preset-btn" type="button" data-preset="annanagar">
+                <span class="preset-btn__copy">
+                  <span class="preset-btn__title">Anna Nagar Street Grid (Every Home Wired)</span>
+                  <span class="preset-btn__sub">z16.2 · 415 V mains + live building drops</span>
+                </span>
+                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
+              </button>
+              <button class="preset-btn" type="button" data-preset="tnagar">
+                <span class="preset-btn__copy">
+                  <span class="preset-btn__title">T. Nagar Commercial Density (z16.2)</span>
+                  <span class="preset-btn__sub">Dense offices &amp; shops wired at 415 V</span>
+                </span>
+                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
+              </button>
+              <button class="preset-btn" type="button" data-preset="omr">
+                <span class="preset-btn__copy">
+                  <span class="preset-btn__title">OMR Tidel &amp; Sholinganallur 400kV</span>
+                  <span class="preset-btn__sub">IT corridor · solar + BESS + 400 kV</span>
                 </span>
                 <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
               </button>
               <button class="preset-btn" type="button" data-preset="ambattur">
                 <span class="preset-btn__copy">
-                  <span class="preset-btn__title">Ambattur Industrial Hub</span>
-                  <span class="preset-btn__sub">230 kV hub · XFM yards</span>
+                  <span class="preset-btn__title">Ambattur Industrial Corridor</span>
+                  <span class="preset-btn__sub">Heavy factories · 230 kV hub · BESS</span>
                 </span>
                 <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
               </button>
               <button class="preset-btn" type="button" data-preset="guindy">
                 <span class="preset-btn__copy">
                   <span class="preset-btn__title">Guindy &amp; MAA Airport</span>
-                  <span class="preset-btn__sub">230 kV hub · Runway corridor</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
-              <button class="preset-btn" type="button" data-preset="omr">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">OMR IT Corridor</span>
-                  <span class="preset-btn__sub">Tidel Park · Taramani 110 kV</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
-              <button class="preset-btn" type="button" data-preset="egmore">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">Egmore Medical Corridor</span>
-                  <span class="preset-btn__sub">Hospitals · 110/33 kV ring</span>
+                  <span class="preset-btn__sub">Airport · solar · 230 kV hub</span>
                 </span>
                 <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
               </button>
@@ -157,21 +176,26 @@
           <section class="panel-section panel-section--legend" aria-labelledby="legendTitle">
             <div class="section-heading">
               <h2 id="legendTitle">Network key</h2>
-              <span class="section-hint">Voltage class</span>
+              <span class="section-hint">6-tier voltage</span>
             </div>
             <ul class="legend-grid">
+              <li class="legend-item"><span class="legend-line legend-line--400" aria-hidden="true"></span>400 kV backbone</li>
               <li class="legend-item"><span class="legend-line legend-line--230" aria-hidden="true"></span>230 kV trunk</li>
               <li class="legend-item"><span class="legend-line legend-line--110" aria-hidden="true"></span>110 kV ring</li>
               <li class="legend-item"><span class="legend-line legend-line--33" aria-hidden="true"></span>33 kV feeder</li>
-              <li class="legend-item"><span class="legend-line legend-line--11" aria-hidden="true"></span>11 kV feeder</li>
-              <li class="legend-item legend-item--wide"><span class="legend-line legend-line--tie" aria-hidden="true"></span>Normally-open backup tie</li>
+              <li class="legend-item"><span class="legend-line legend-line--11" aria-hidden="true"></span>11 kV DT mesh</li>
+              <li class="legend-item"><span class="legend-line legend-line--415" aria-hidden="true"></span>415 V street main</li>
+              <li class="legend-item legend-item--wide"><span class="legend-line legend-line--tie" aria-hidden="true"></span>Normally-open FLISR backup tie</li>
             </ul>
           </section>
         </div>
 
-        <footer class="sidebar__footer">
-          <span>Click any asset to inspect</span>
-          <span class="sidebar__step">Step 01.5</span>
+        <footer class="sidebar__footer sidebar__footer--inventory">
+          <div class="inventory-card" id="inventoryCard" data-buildings-wired="0" data-metered="0" data-unmetered="0">
+            <p class="inventory-card__title">Live network inventory <span class="sidebar__step">Step 02</span></p>
+            <p class="inventory-card__counts" id="inventoryCounts">Loading grid counts…</p>
+            <p class="inventory-card__live" id="inventoryWired">Live Viewport Buildings Wired: 0</p>
+          </div>
         </footer>
       </aside>
 
@@ -196,7 +220,7 @@
           </svg>
           <span>CAD</span>
         </button>
-        <button class="segmented__btn" type="button" data-theme-btn="night" aria-pressed="false" title="Night maritime basemap">
+        <button class="segmented__btn" type="button" data-theme-btn="night" aria-pressed="false" title="Night jet-black obsidian basemap">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M13.4 9.7A5.6 5.6 0 0 1 6.3 2.6a5.7 5.7 0 1 0 7.1 7.1Z"></path>
           </svg>
@@ -259,16 +283,19 @@
 
     <div class="map-status" id="mapStatus" role="status" aria-live="polite">
       <span class="status-dot" aria-hidden="true"></span>
-      <span id="statusText">Loading Greater Chennai basemap…</span>
+      <span id="statusText">Loading Greater Chennai 6-tier grid…</span>
     </div>
 
     <noscript>
-      <div class="noscript">JavaScript is required to render the 3D Greater Chennai power grid map.</div>
+      <div class="noscript">JavaScript is required to render the 3D Greater Chennai 6-tier power grid map.</div>
     </noscript>
   </main>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="chennai_grid_data.js"></script>
+  <script src="chennai_distribution_data.js"></script>
+  <script src="topology_engine.js"></script>
+  <script src="building_connector.js"></script>
   <script src="map.js"></script>
 </body>
 </html>

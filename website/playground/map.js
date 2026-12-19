@@ -1,30 +1,39 @@
 /*
- * GRIDMIND · Greater Chennai Power Grid Atlas
- * Step 01.5 — isolated 3-skin MapLibre GL JS map controller.
+ * GRIDMIND · Greater Chennai 6-Tier Power Grid Atlas
+ * Step 02 — full-city multi-tier MapLibre GL JS controller.
  *
  * Public integration hook: window.GRIDMIND_MAP
  *   .map                         MapLibre Map instance
- *   .data                        Static GeoJSON data contract
- *   .assets                      Flattened asset metadata (including tie switches)
+ *   .data                        Static grid + boundary contract
+ *   .distribution                Full 6-tier distribution dataset
+ *   .topology                    Topology engine
+ *   .connector                   415 V building-drop connector
+ *   .assets                      Flattened asset metadata
  *   .getAsset(id)                Look up an asset by ID
  *   .selectAsset(id, options?)   Highlight + open the asset card ({ fly = false })
- *   .closePopup()                Close the detail card and clear selection
- *   .on(event, handler)          Subscribe: ready, assetselect, popupclose, layerchange, themechange, camerapreset
+ *   .closePopup()                Close the detail card and clear selection/trace
+ *   .on(event, handler)          Subscribe to map events
  *   .off(event, handler)         Unsubscribe
  *   .setLayerVisibility(key, on) Toggle a named layer group
  *   .showAllLayers()             Turn every layer group on
  *   .setTheme('day' | 'cad' | 'night')  Switch OpenFreeMap basemap skin
- *   .flyToPreset(key)            overview | ennore | ambattur | guindy | omr | egmore
+ *   .flyToPreset(key)            Fly to a named camera preset
  *   .fitGreaterChennai()         Fit the full metropolitan mask in view
  *   .setSidebarCollapsed(bool)   Collapse / expand the left layer dock
+ *   .setAssetState(id, status)   Step-3 hook: normal | fault | overload | outage
+ *   .setEdgeState(id, status)    Step-3 hook: edge health state
+ *   .traceUpstream(nodeId)       Trace 415 V → 400 kV upstream supply chain
+ *   .clearTrace()                Clear the upstream path highlight
+ *   .getNetworkStats()           Live network + viewport building stats
  *   .getState() / .getCamera()   Introspection helpers
- *
- * DOM events are mirrored on window as `gridmind:<event>`.
  */
 (function () {
   'use strict';
 
   const data = window.GRIDMIND_CHENNAI_DATA;
+  const dist = window.GRIDMIND_CHENNAI_DISTRIBUTION;
+  const topology = window.GRIDMIND_TOPOLOGY;
+  const connector = window.GRIDMIND_BUILDING_CONNECTOR;
   const statusEl = document.getElementById('mapStatus');
   const statusText = document.getElementById('statusText');
 
@@ -41,7 +50,7 @@
     window.setTimeout(() => statusEl.classList.add('is-hidden'), delayMs || 0);
   }
 
-  if (!data) {
+  if (!data || !dist || !topology || !connector) {
     setStatus('Map data failed to load. Reload the page to try again.', { error: true });
     return;
   }
@@ -88,205 +97,116 @@
 
   const PRESETS = {
     overview: { fit: true, duration: 1400 },
-    ennore: { center: [80.3225, 13.2070], zoom: 14.05, pitch: 58, bearing: -28, duration: 1650 },
-    ambattur: { center: [80.1510, 13.1000], zoom: 13.85, pitch: 53, bearing: -18, duration: 1600 },
-    guindy: { center: [80.1850, 12.9850], zoom: 13.18, pitch: 52, bearing: -18, duration: 1600 },
-    omr: { center: [80.2320, 12.9500], zoom: 13.4, pitch: 52, bearing: 12, duration: 1600 },
-    egmore: { center: [80.2640, 13.0760], zoom: 13.05, pitch: 50, bearing: -20, duration: 1550 }
-  };
-
-  const LAYER_GROUPS = {
-    buildings: ['gm-real-buildings-3d'],
-    mask: ['gm-isolation-fill', 'gm-isolation-edge', 'gm-isolation-outline'],
-    plants: ['gm-footprints-plants', 'gm-plants-icons', 'gm-plants-labels'],
-    bulk: ['gm-footprints-bulk', 'gm-bulk-icons', 'gm-bulk-labels'],
-    distribution: ['gm-footprints-distribution', 'gm-dist-icons', 'gm-dist-labels'],
-    feeders: [
-      'gm-line-11-casing',
-      'gm-line-11',
-      'gm-line-33-casing',
-      'gm-line-33',
-      'gm-line-110-casing',
-      'gm-line-110',
-      'gm-line-230-casing',
-      'gm-line-230',
-      'gm-pulse-halo',
-      'gm-pulse-core'
-    ],
-    ties: ['gm-tie-lines-casing', 'gm-tie-lines', 'gm-tie-labels'],
-    der: ['gm-footprints-der', 'gm-der-icons', 'gm-der-labels'],
-    landmarks: ['gm-landmarks-icons', 'gm-landmarks-labels']
-  };
-
-  const INTERACTIVE_LAYERS = [
-    'gm-tie-labels',
-    'gm-plants-icons',
-    'gm-bulk-icons',
-    'gm-dist-icons',
-    'gm-der-icons',
-    'gm-landmarks-icons',
-    'gm-plants-labels',
-    'gm-bulk-labels',
-    'gm-dist-labels',
-    'gm-der-labels',
-    'gm-landmarks-labels',
-    'gm-footprints-plants',
-    'gm-footprints-bulk',
-    'gm-footprints-distribution',
-    'gm-footprints-der'
-  ];
-
-  const VOLTAGE_META = {
-    '230': {
-      colorKey: 'line230',
-      coreWidth: [10.8, 2.2, 12.2, 2.9, 14.2, 3.5],
-      casingWidth: [10.8, 5.2, 12.2, 6.4, 14.2, 7.8],
-      casingOpacity: 0.93,
-      coreOpacity: 1
-    },
-    '110': {
-      colorKey: 'line110',
-      coreWidth: [10.8, 1.7, 12.2, 2.25, 14.2, 2.8],
-      casingWidth: [10.8, 4.2, 12.2, 5.1, 14.2, 6.3],
-      casingOpacity: 0.9,
-      coreOpacity: 1
-    },
-    '33': {
-      colorKey: 'line33',
-      coreWidth: [10.8, 1.3, 12.2, 1.75, 14.2, 2.2],
-      casingWidth: [10.8, 3.4, 12.2, 4.15, 14.2, 5.1],
-      casingOpacity: 0.86,
-      coreOpacity: 0.98
-    },
-    '11': {
-      colorKey: 'line11',
-      coreWidth: [10.8, 0.85, 12.2, 1.15, 14.2, 1.5],
-      casingWidth: [10.8, 2.4, 12.2, 3.0, 14.2, 3.8],
-      casingOpacity: 0.75,
-      coreOpacity: 0.84
-    }
-  };
-
-  const ASSET_LAYER_META = {
-    distribution: {
-      prefix: 'gm-dist',
-      iconSize: [10.8, 0.62, 12.2, 0.72, 13.6, 0.84, 15.2, 0.94],
-      labelMinZoom: 11.15,
-      labelSize: [10.8, 8.9, 12.2, 9.5, 13.8, 10.2],
-      labelOffset: 1.56,
-      bold: false
-    },
-    der: {
-      prefix: 'gm-der',
-      iconSize: [10.8, 0.64, 12.2, 0.74, 13.6, 0.86, 15.2, 0.96],
-      labelMinZoom: 11.0,
-      labelSize: [10.8, 9.3, 12.2, 10.0, 13.8, 10.8],
-      labelOffset: 1.68,
-      bold: false
-    },
-    landmarks: {
-      prefix: 'gm-landmarks',
-      iconSize: [10.8, 0.64, 12.2, 0.74, 13.6, 0.86, 15.2, 0.96],
-      labelMinZoom: 11.35,
-      labelSize: [10.8, 9.3, 12.2, 10.0, 13.8, 10.8],
-      labelOffset: 1.7,
-      bold: false
-    },
-    bulk: {
-      prefix: 'gm-bulk',
-      iconSize: [10.8, 0.76, 12.2, 0.86, 13.6, 0.98, 15.2, 1.08],
-      labelMinZoom: 0,
-      labelSize: [10.8, 10.6, 12.2, 11.4, 13.8, 12.3],
-      labelOffset: 1.34,
-      bold: true
-    },
-    plants: {
-      prefix: 'gm-plants',
-      iconSize: [10.8, 0.86, 12.2, 0.96, 13.6, 1.08, 15.2, 1.18],
-      labelMinZoom: 0,
-      labelSize: [10.8, 11.2, 12.2, 12.0, 13.8, 13.0],
-      labelOffset: 1.3,
-      bold: true
-    }
+    ennore: { center: [80.315, 13.203], zoom: 14.2, pitch: 56, bearing: -26, duration: 1650 },
+    pulianthope: { center: [80.263, 13.096], zoom: 14.5, pitch: 54, bearing: -16, duration: 1600 },
+    annanagar: { center: [80.2078, 13.0891], zoom: 16.2, pitch: 56, bearing: -18, duration: 1700 },
+    tnagar: { center: [80.2350, 13.0412], zoom: 16.2, pitch: 56, bearing: 14, duration: 1700 },
+    omr: { center: [80.2390, 12.9270], zoom: 15.6, pitch: 54, bearing: 16, duration: 1700 },
+    ambattur: { center: [80.1560, 13.0930], zoom: 14.6, pitch: 54, bearing: -16, duration: 1600 },
+    guindy: { center: [80.1770, 12.9950], zoom: 14.4, pitch: 54, bearing: -22, duration: 1600 }
   };
 
   const PALETTES = {
     day: {
       maskFill: '#dce8f2',
-      maskEdge: '#123e6b',
-      maskEdgeOpacity: 0.2,
       maskLine: '#1565c0',
-      casing: '#fcfdfe',
-      line230: '#1d4ed8',
-      line110: '#0b7c86',
+      casing: '#ffffff',
+      line400: '#dc2626',
+      line230: '#1565c0',
+      line110: '#0d9488',
       line33: '#c26919',
       line11: '#546b80',
       tie: '#b23a2e',
+      street415: '#16a34a',
+      street415Opacity: ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.0, 0.55, 16.5, 0.78],
+      street415Width: ['interpolate', ['linear'], ['zoom'], 13.8, 0.7, 16.5, 1.6],
+      dropMetered: '#0284c7',
+      dropUnmetered: '#16a34a',
+      meterMetered: '#0ea5e9',
+      meterUnmetered: '#16a34a',
+      dtMetered: '#0284c7',
+      dtUnmetered: '#16a34a',
+      trace: '#00b8d9',
       buildings: '#d4dde8',
       buildingsOpacity: 0.84,
       footprints: {
         plants: '#263a4a',
-        bulk: '#2d5a82',
-        distribution: '#a06122',
+        eht: '#2d5a82',
+        sub110: '#0d7f83',
+        dist33: '#a06122',
         der: '#2f6f5b'
       },
-      footprintSelected: '#e89b12',
       footprintOpacity: 0.95,
       labelColor: '#13283b',
       labelHalo: '#f7fafd',
-      pulseHaloOpacity: 0.26,
-      selection: '#c27c0a'
+      selection: '#e89b12'
     },
     cad: {
       maskFill: '#e8eef5',
-      maskEdge: '#123e6b',
-      maskEdgeOpacity: 0.18,
       maskLine: '#1565c0',
       casing: '#ffffff',
-      line230: '#1148d8',
-      line110: '#007e8a',
+      line400: '#dc2626',
+      line230: '#1565c0',
+      line110: '#0d9488',
       line33: '#bf5a0e',
       line11: '#3f5872',
       tie: '#b3332a',
+      street415: '#0284c7',
+      street415Opacity: ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.5, 0.65, 16.5, 0.78],
+      street415Width: ['interpolate', ['linear'], ['zoom'], 13.8, 0.8, 16.5, 1.8],
+      dropMetered: '#0284c7',
+      dropUnmetered: '#0284c7',
+      meterMetered: '#0ea5e9',
+      meterUnmetered: '#0284c7',
+      dtMetered: '#0284c7',
+      dtUnmetered: '#0d9488',
+      trace: '#00a8e8',
       buildings: '#d9e2ec',
       buildingsOpacity: 0.86,
       footprints: {
         plants: '#23384d',
-        bulk: '#275a8e',
-        distribution: '#9c5d1e',
+        eht: '#275a8e',
+        sub110: '#0a6e78',
+        dist33: '#9c5d1e',
         der: '#2a6f61'
       },
-      footprintSelected: '#d88c00',
       footprintOpacity: 0.95,
       labelColor: '#0f2438',
       labelHalo: '#f7fafd',
-      pulseHaloOpacity: 0.24,
-      selection: '#b87400'
+      selection: '#d88c00'
     },
     night: {
       maskFill: '#050608',
-      maskEdge: '#38bdf8',
-      maskEdgeOpacity: 0.22,
       maskLine: '#38bdf8',
       casing: '#050608',
-      line230: '#6ea8ff',
-      line110: '#43d3dc',
+      line400: '#f97316',
+      line230: '#3b82f6',
+      line110: '#14b8a6',
       line33: '#ff9f4a',
       line11: '#a9bdd0',
       tie: '#ff8274',
-      buildings: '#1b1f26',
+      street415: '#22c55e',
+      street415Opacity: ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.0, 0.55, 16.5, 0.8],
+      street415Width: ['interpolate', ['linear'], ['zoom'], 13.8, 0.8, 16.5, 1.8],
+      dropMetered: '#38bdf8',
+      dropUnmetered: '#22c55e',
+      meterMetered: '#38bdf8',
+      meterUnmetered: '#22c55e',
+      dtMetered: '#38bdf8',
+      dtUnmetered: '#22c55e',
+      trace: '#00e5ff',
+      buildings: '#151820',
       buildingsOpacity: 0.92,
       footprints: {
         plants: '#4a5566',
-        bulk: '#3f6a94',
-        distribution: '#8d6748',
+        eht: '#3f6a94',
+        sub110: '#2f8f93',
+        dist33: '#8d6748',
         der: '#3d7b6f'
       },
-      footprintSelected: '#ffd166',
       footprintOpacity: 0.94,
       labelColor: '#e9edf2',
       labelHalo: '#07090c',
-      pulseHaloOpacity: 0.34,
       selection: '#ffd166'
     }
   };
@@ -295,6 +215,7 @@
     power_plant: 'var(--gold)',
     bulk_substation: 'var(--cobalt)',
     distribution_xfm: 'var(--amber)',
+    ward_dt: 'var(--amber)',
     der: 'var(--green)',
     landmark: 'var(--ink-soft)',
     tie_switch: 'var(--danger)'
@@ -302,156 +223,181 @@
 
   const EMPTY_FC = { type: 'FeatureCollection', features: [] };
   const STATIC_PULSE_TIME = 4.2;
+  const MINOR_SECONDARY_CLASSES = ['minor', 'service', 'tertiary', 'secondary', 'primary', 'trunk'];
 
   // ───────────────────────────────────────────────────────────────────────────
   // Flattened asset index
   // ───────────────────────────────────────────────────────────────────────────
-  const featureSource = [...data.assets.features, ...data.tieAssets.features];
-  const ASSET_LIST = featureSource.map((feature) => {
+  function featureToAsset(feature) {
     const properties = feature.properties || {};
-    const coordinates = [feature.geometry.coordinates[0], feature.geometry.coordinates[1]];
+    const geometry = feature.geometry || {};
+    const coords = geometry.type === 'Point'
+      ? geometry.coordinates
+      : [properties.lng ?? 0, properties.lat ?? 0];
+    const id = String(properties.id || properties.assetId || feature.id);
     return {
       ...properties,
-      id: properties.id || properties.assetId,
-      coordinates,
-      lng: coordinates[0],
-      lat: coordinates[1]
+      id,
+      assetId: properties.assetId || id,
+      coordinates: [coords[0], coords[1]],
+      lng: coords[0],
+      lat: coords[1]
     };
+  }
+
+  const LANDMARK_FEATURES = (data.assets.features || []).filter(
+    (feature) => (feature.properties || {}).group === 'landmarks'
+  );
+  const LEGACY_FEATURES = [
+    ...(data.assets.features || []).filter(
+      (feature) => (feature.properties || {}).group !== 'landmarks'
+    ),
+    ...((data.tieAssets && data.tieAssets.features) || [])
+  ];
+
+  const ASSET_LIST = [];
+  const assetById = new Map();
+  [
+    ...(dist.nodes.features || []),
+    ...(dist.dts.features || []),
+    ...(dist.ties.features || []),
+    ...LANDMARK_FEATURES,
+    ...LEGACY_FEATURES
+  ].forEach((feature) => {
+    const asset = featureToAsset(feature);
+    if (!asset.id || assetById.has(asset.id)) return;
+    ASSET_LIST.push(asset);
+    assetById.set(asset.id, asset);
   });
-  const assetById = new Map(ASSET_LIST.map((asset) => [asset.id, asset]));
-
-  const footprintIdsByAsset = new Map();
-  data.footprints.features.forEach((feature) => {
-    const assetId = feature.properties.assetId;
-    if (!footprintIdsByAsset.has(assetId)) footprintIdsByAsset.set(assetId, []);
-    footprintIdsByAsset.get(assetId).push(feature.id);
-  });
 
   // ───────────────────────────────────────────────────────────────────────────
-  // State & DOM references
+  // Combined network node source (substations, plants, DTs, DER, landmarks, ties)
   // ───────────────────────────────────────────────────────────────────────────
-  const state = {
-    theme: THEME_MODES.includes(document.body.dataset.theme) ? document.body.dataset.theme : 'day',
-    layers: {
-      buildings: true,
-      mask: true,
-      plants: true,
-      bulk: true,
-      distribution: true,
-      feeders: true,
-      ties: true,
-      der: true,
-      landmarks: true
-    },
-    sidebarCollapsed: false,
-    activePreset: null,
-    selectedAssetId: null,
-    mapReady: false,
-    styleReady: false
-  };
-
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-  const sidebarEl = document.getElementById('sidebar');
-  const sidebarToggle = document.getElementById('sidebarToggle');
-  const sidebarReopen = document.getElementById('sidebarReopen');
-  const layersBtn = document.getElementById('layersBtn');
-  const resetLayersBtn = document.getElementById('resetLayers');
-  const layerButtons = Array.from(document.querySelectorAll('.layer-row[data-layer]'));
-  const presetButtons = Array.from(document.querySelectorAll('.preset-btn[data-preset]'));
-  const themeButtons = Array.from(document.querySelectorAll('[data-theme-btn]'));
-  const tiltToggle = document.getElementById('tiltToggle');
-  const compassBtn = document.getElementById('compassBtn');
-  const compassNeedle = document.getElementById('compassNeedle');
-  const zoomInBtn = document.getElementById('zoomInBtn');
-  const zoomOutBtn = document.getElementById('zoomOutBtn');
-  const fitBtn = document.getElementById('fitBtn');
-  const readoutLat = document.getElementById('readoutLat');
-  const readoutLng = document.getElementById('readoutLng');
-  const readoutZoom = document.getElementById('readoutZoom');
-  const readoutView = document.getElementById('readoutView');
-
-  let map = null;
-  let activePopup = null;
-  let previousSelectedFootprintIds = [];
-  let lastIs3D = null;
-  let readoutRaf = 0;
-  let hoverRaf = 0;
-  let hoverPoint = null;
-  let loadTimeout = 0;
-
-  function motionDuration(ms) {
-    return reduceMotion.matches ? 0 : ms;
-  }
-
-  function currentPalette() {
-    return PALETTES[state.theme] || PALETTES.day;
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Event bus
-  // ───────────────────────────────────────────────────────────────────────────
-  const listeners = new Map();
-
-  function on(event, handler) {
-    if (typeof handler !== 'function') return () => {};
-    if (!listeners.has(event)) listeners.set(event, new Set());
-    listeners.get(event).add(handler);
-    return () => off(event, handler);
-  }
-
-  function off(event, handler) {
-    const set = listeners.get(event);
-    if (set) set.delete(handler);
-  }
-
-  function emit(event, detail) {
-    const set = listeners.get(event);
-    if (set) {
-      Array.from(set).forEach((handler) => {
-        try {
-          handler(detail);
-        } catch (error) {
-          console.error(`[GRIDMIND] listener failed for "${event}"`, error);
-        }
-      });
-    }
-    try {
-      window.dispatchEvent(new CustomEvent(`gridmind:${event}`, { detail }));
-    } catch (error) {
-      // CustomEvent can fail in very old browsers; the local API still works.
-    }
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Pulse routes · animated power-flow dots along active 230 / 110 / 33 kV lines
-  // ───────────────────────────────────────────────────────────────────────────
-  const flowRoutes = data.lines.features
-    .filter((feature) => ['230', '110', '33'].includes(String(feature.properties.voltage)))
-    .map((feature) => {
-      const points = feature.geometry.coordinates;
-      const segmentLengths = [];
-      let totalMeters = 0;
-      for (let i = 1; i < points.length; i += 1) {
-        const dx = (points[i][0] - points[i - 1][0]) * 111320 * Math.cos((13.07 * Math.PI) / 180);
-        const dy = (points[i][1] - points[i - 1][1]) * 110700;
-        const length = Math.hypot(dx, dy);
-        segmentLengths.push(length);
-        totalMeters += length;
+  function buildNetworkNodeFeatures() {
+    const features = [];
+    let plantRank = 1;
+    let eht400Rank = 20;
+    let eht230Rank = 30;
+    let sub110Rank = 60;
+    let dist33Rank = 120;
+    let derRank = 100;
+    let landmarkRank = 200;
+    let tieRank = 260;
+    (dist.nodes.features || []).forEach((feature) => {
+      const props = { ...(feature.properties || {}) };
+      if (props.group === 'plants') {
+        props.rank = plantRank;
+        plantRank += 1;
+        props.bold = true;
+      } else if (props.kind === 'substation_400') {
+        props.rank = eht400Rank;
+        eht400Rank += 1;
+        props.bold = true;
+      } else if (props.kind === 'substation_230') {
+        props.rank = eht230Rank;
+        eht230Rank += 1;
+        props.bold = true;
+      } else if (props.group === 'sub110') {
+        props.rank = sub110Rank;
+        sub110Rank += 1;
+        props.bold = false;
+      } else if (props.group === 'dist33') {
+        props.rank = dist33Rank;
+        dist33Rank += 1;
+        props.bold = false;
+      } else if (props.group === 'der') {
+        props.rank = derRank;
+        derRank += 1;
+        props.bold = false;
+      } else {
+        props.rank = 180;
+        props.bold = false;
       }
-      return {
-        id: feature.properties.id,
-        voltage: String(feature.properties.voltage),
-        points,
-        segmentLengths,
-        totalMeters,
-        duration: Math.max(7, Math.min(28, totalMeters / 1000 / 0.8))
-      };
+      features.push({
+        type: 'Feature',
+        id: props.id,
+        properties: props,
+        geometry: feature.geometry
+      });
     });
+    (dist.dts.features || []).forEach((feature) => {
+      const props = { ...(feature.properties || {}), bold: false, rank: 500 };
+      features.push({
+        type: 'Feature',
+        id: props.id,
+        properties: props,
+        geometry: feature.geometry
+      });
+    });
+    LANDMARK_FEATURES.forEach((feature) => {
+      const props = { ...(feature.properties || {}) };
+      props.kind = 'landmark';
+      props.graphTier = 6;
+      props.group = 'landmarks';
+      props.bold = false;
+      props.rank = landmarkRank;
+      landmarkRank += 1;
+      features.push({
+        type: 'Feature',
+        id: props.id,
+        properties: props,
+        geometry: feature.geometry
+      });
+    });
+    (dist.ties.features || []).forEach((feature) => {
+      const props = { ...(feature.properties || {}) };
+      props.kind = 'tie_switch';
+      props.group = 'ties';
+      props.code = props.code || props.label || props.id;
+      props.bold = false;
+      props.rank = tieRank;
+      tieRank += 1;
+      features.push({
+        type: 'Feature',
+        id: props.id,
+        properties: props,
+        geometry: feature.geometry
+      });
+    });
+    return { type: 'FeatureCollection', features };
+  }
 
+  const NETWORK_NODE_FC = buildNetworkNodeFeatures();
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Animated flow pulses along 400 / 230 / 110 / 33 kV trunks
+  // ───────────────────────────────────────────────────────────────────────────
+  function safeFlowRoutes() {
+    return (dist.edges.features || [])
+      .filter((feature) => feature.properties && feature.properties.flow)
+      .map((feature) => {
+        const points = (feature.geometry && feature.geometry.coordinates) || [];
+        if (points.length < 2) return null;
+        const segmentLengths = [];
+        let totalMeters = 0;
+        for (let i = 1; i < points.length; i += 1) {
+          const dx = (points[i][0] - points[i - 1][0]) * 111320 * Math.cos((13.07 * Math.PI) / 180);
+          const dy = (points[i][1] - points[i - 1][1]) * 110700;
+          const length = Math.hypot(dx, dy);
+          segmentLengths.push(length);
+          totalMeters += length;
+        }
+        return {
+          id: feature.properties.id,
+          voltage: String(feature.properties.voltage),
+          points,
+          segmentLengths,
+          totalMeters,
+          duration: Math.max(7, Math.min(30, totalMeters / 1000 / 0.75))
+        };
+      })
+      .filter(Boolean);
+  }
+
+  const flowRoutes = safeFlowRoutes();
   const pulseItems = [];
   flowRoutes.forEach((route, routeIndex) => {
-    const count = route.voltage === '230' ? 2 : 1;
+    const count = route.voltage === '400' || route.voltage === '230' ? 2 : 1;
     for (let i = 0; i < count; i += 1) {
       pulseItems.push({
         route,
@@ -500,13 +446,17 @@
   let lastPulsePaint = -Infinity;
 
   function setPulseData(timeSeconds) {
-    const source = map && map.getSource('gm-pulses');
+    const source = map && map.getSource('grid-flow');
     if (source) source.setData(buildPulseCollection(timeSeconds));
+  }
+
+  function flowLayersVisible() {
+    return state.layers.eht || state.layers.ring110 || state.layers.feeders33;
   }
 
   function pulseTick(now) {
     pulseRaf = 0;
-    if (!map || !state.mapReady || !state.layers.feeders || !map.getSource('gm-pulses')) return;
+    if (!map || !state.mapReady || !flowLayersVisible() || !map.getSource('grid-flow')) return;
     if (now - lastPulsePaint >= 33) {
       lastPulsePaint = now;
       setPulseData(now / 1000);
@@ -519,12 +469,12 @@
       window.cancelAnimationFrame(pulseRaf);
       pulseRaf = 0;
     }
-    if (!map || !map.getSource('gm-pulses')) return;
+    if (!map || !map.getSource('grid-flow')) return;
     if (reduceMotion.matches) {
       setPulseData(STATIC_PULSE_TIME);
       return;
     }
-    if (state.mapReady && state.layers.feeders) {
+    if (state.mapReady && flowLayersVisible()) {
       lastPulsePaint = -Infinity;
       setPulseData(performance.now() / 1000);
       pulseRaf = window.requestAnimationFrame(pulseTick);
@@ -534,6 +484,111 @@
   }
 
   // ───────────────────────────────────────────────────────────────────────────
+  // State & DOM references
+  // ───────────────────────────────────────────────────────────────────────────
+  const state = {
+    theme: THEME_MODES.includes(document.body.dataset.theme) ? document.body.dataset.theme : 'day',
+    layers: {
+      buildings: true,
+      mask: true,
+      eht: true,
+      ring110: true,
+      feeders33: true,
+      mesh11: true,
+      drops415: true,
+      ties: true,
+      der: true,
+      landmarks: true
+    },
+    sidebarCollapsed: false,
+    activePreset: null,
+    selectedAssetId: null,
+    selectedBuildingId: null,
+    tracedNodeId: null,
+    tracedBuildingId: null,
+    lastTrace: null,
+    assetStates: new Map(),
+    edgeStates: new Map(),
+    liveBuildingStats: connector.getStats(),
+    mapReady: false,
+    styleReady: false
+  };
+
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  const sidebarEl = document.getElementById('sidebar');
+  const sidebarToggle = document.getElementById('sidebarToggle');
+  const sidebarReopen = document.getElementById('sidebarReopen');
+  const layersBtn = document.getElementById('layersBtn');
+  const resetLayersBtn = document.getElementById('resetLayers');
+  const layerButtons = Array.from(document.querySelectorAll('.layer-row[data-layer]'));
+  const presetButtons = Array.from(document.querySelectorAll('.preset-btn[data-preset]'));
+  const themeButtons = Array.from(document.querySelectorAll('[data-theme-btn]'));
+  const tiltToggle = document.getElementById('tiltToggle');
+  const compassBtn = document.getElementById('compassBtn');
+  const compassNeedle = document.getElementById('compassNeedle');
+  const zoomInBtn = document.getElementById('zoomInBtn');
+  const zoomOutBtn = document.getElementById('zoomOutBtn');
+  const fitBtn = document.getElementById('fitBtn');
+  const readoutLat = document.getElementById('readoutLat');
+  const readoutLng = document.getElementById('readoutLng');
+  const readoutZoom = document.getElementById('readoutZoom');
+  const readoutView = document.getElementById('readoutView');
+  const inventoryCountsEl = document.getElementById('inventoryCounts');
+  const inventoryWiredEl = document.getElementById('inventoryWired');
+
+  let map = null;
+  let activePopup = null;
+  let lastIs3D = null;
+  let readoutRaf = 0;
+  let hoverRaf = 0;
+  let hoverPoint = null;
+  let loadTimeout = 0;
+
+  function motionDuration(ms) {
+    return reduceMotion.matches ? 0 : ms;
+  }
+
+  function currentPalette() {
+    return PALETTES[state.theme] || PALETTES.day;
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Event bus
+  // ───────────────────────────────────────────────────────────────────────────
+  const listeners = new Map();
+
+  function on(event, handler) {
+    if (typeof handler !== 'function') return () => {};
+    if (!listeners.has(event)) listeners.set(event, new Set());
+    listeners.get(event).add(handler);
+    return () => off(event, handler);
+  }
+
+  function off(event, handler) {
+    const set = listeners.get(event);
+    if (set) set.delete(handler);
+  }
+
+  function emit(event, detail) {
+    const set = listeners.get(event);
+    if (set) {
+      Array.from(set).forEach((handler) => {
+        try {
+          handler(detail);
+        } catch (error) {
+          console.error(`[GRIDMIND] listener failed for "${event}"`, error);
+        }
+      });
+    }
+    try {
+      window.dispatchEvent(new CustomEvent(`gridmind:${event}`, { detail }));
+    } catch (error) {
+      // CustomEvent unavailable; ignore.
+    }
+  }
+
+    // ───────────────────────────────────────────────────────────────────────────
   // Canvas marker artwork · crisp 2× symbols registered as MapLibre images
   // ───────────────────────────────────────────────────────────────────────────
   const MARKER_SCALE = 2;
@@ -549,7 +604,11 @@
     { name: 'gm-hospital', shape: 'circle', fill: '#f9fbfa', stroke: '#bf4a42', glyph: 'hospital' },
     { name: 'gm-industry', shape: 'square', fill: '#f9fbfa', stroke: '#4a6070', glyph: 'industry' },
     { name: 'gm-it', shape: 'square', fill: '#f9fbfa', stroke: '#5358a6', glyph: 'it' },
-    { name: 'gm-airport', shape: 'circle', fill: '#f9fbfa', stroke: '#4a6070', glyph: 'airport' }
+    { name: 'gm-airport', shape: 'circle', fill: '#f9fbfa', stroke: '#4a6070', glyph: 'airport' },
+    { name: 'gm-sub400', shape: 'circle', fill: '#f9fbfa', stroke: '#dc2626', glyph: 'bulk' },
+    { name: 'gm-sub230', shape: 'square', fill: '#f9fbfa', stroke: '#1565c0', glyph: 'bulk' },
+    { name: 'gm-sub110', shape: 'diamond', fill: '#f9fbfa', stroke: '#0d9488', glyph: 'bulk' },
+    { name: 'gm-dist33', shape: 'square', fill: '#f9fbfa', stroke: '#c26919', glyph: 'xfm' }
   ];
 
   function roundRectPath(ctx, x, y, width, height, radius) {
@@ -838,10 +897,7 @@
     if (!map.hasImage('gm-tie-badge')) registerCanvasImage('gm-tie-badge', renderTieBadge());
   }
 
-  // ───────────────────────────────────────────────────────────────────────────
-  // Layer builders
-  // ───────────────────────────────────────────────────────────────────────────
-  function widthExpression(values) {
+    function widthExpression(values) {
     return ['interpolate', ['linear'], ['zoom'], ...values];
   }
 
@@ -1216,9 +1272,12 @@
     else if (state.theme === 'night') applyPaintOverrides(NIGHT_BASE_OVERRIDES);
   }
 
+  // ───────────────────────────────────────────────────────────────────────────
+  // Layer builders
+  // ───────────────────────────────────────────────────────────────────────────
   function buildRealBuildingsLayer(palette) {
     return {
-      id: 'gm-real-buildings-3d',
+      id: '3d-city-buildings',
       type: 'fill-extrusion',
       source: 'openmaptiles',
       'source-layer': 'building',
@@ -1238,18 +1297,157 @@
     };
   }
 
-  function buildFootprintLayer(group, palette) {
+  function buildStreetMainsLayer(palette, glow) {
+    const base = {
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 13.8,
+      filter: ['in', ['get', 'class'], ['literal', MINOR_SECONDARY_CLASSES]],
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round'
+      }
+    };
+    if (glow) {
+      return {
+        ...base,
+        id: 'grid-415v-street-mains-glow',
+        layout: { visibility: state.theme === 'night' ? 'visible' : 'none', ...base.layout },
+        paint: {
+          'line-color': palette.street415,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 2.2, 16.5, 4.4],
+          'line-blur': 3,
+          'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.2, 0.24, 16.5, 0.32]
+        }
+      };
+    }
     return {
-      id: `gm-footprints-${group}`,
+      ...base,
+      id: 'grid-415v-street-mains',
+      paint: {
+        'line-color': palette.street415,
+        'line-width': palette.street415Width,
+        'line-opacity': palette.street415Opacity
+      }
+    };
+  }
+
+  function buildMaskFillLayer(palette) {
+    return {
+      id: 'chennai-isolation-mask',
+      type: 'fill',
+      source: 'grid-isolation',
+      filter: ['==', ['geometry-type'], 'Polygon'],
+      paint: {
+        'fill-color': palette.maskFill,
+        'fill-opacity': 1.0,
+        'fill-antialias': true
+      }
+    };
+  }
+
+  function buildMaskOutlineLayer(palette) {
+    return {
+      id: 'chennai-perimeter-outline',
+      type: 'line',
+      source: 'grid-isolation',
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round'
+      },
+      paint: {
+        'line-color': palette.maskLine,
+        'line-width': widthExpression([10.8, 1.5, 12.4, 1.8, 14.2, 2.2]),
+        'line-opacity': 1
+      }
+    };
+  }
+
+  function stateLineColor(baseColor) {
+    return [
+      'case',
+      ['==', ['feature-state', 'status'], 'fault'],
+      '#ef4444',
+      ['==', ['feature-state', 'status'], 'overload'],
+      '#f59e0b',
+      ['==', ['feature-state', 'status'], 'outage'],
+      '#6b7280',
+      baseColor
+    ];
+  }
+
+  function stateLineOpacity(baseOpacity) {
+    return [
+      'case',
+      ['==', ['feature-state', 'status'], 'outage'],
+      0.25,
+      ['==', ['feature-state', 'status'], 'fault'],
+      1,
+      baseOpacity
+    ];
+  }
+
+  function buildGridEdgeLayer(id, voltage, palette, options) {
+    const opts = options || {};
+    const filter = opts.tie
+      ? ['==', ['get', 'kind'], 'tie']
+      : [
+          'all',
+          ['==', ['get', 'voltage'], voltage],
+          ['!=', ['get', 'kind'], 'tie']
+        ];
+    const layer = {
+      id,
+      type: 'line',
+      source: 'grid-edges',
+      filter,
+      minzoom: opts.minzoom || 0,
+      layout: {
+        'line-cap': opts.tie ? 'butt' : 'round',
+        'line-join': 'round'
+      },
+      paint: {
+        'line-color': opts.tie ? palette.tie : stateLineColor(palette[opts.colorKey]),
+        'line-width': opts.width,
+        'line-opacity': opts.tie ? 0.96 : stateLineOpacity(opts.opacity === undefined ? 0.95 : opts.opacity)
+      }
+    };
+    if (opts.tie) {
+      layer.paint['line-color'] = [
+        'case',
+        ['==', ['feature-state', 'status'], 'fault'],
+        '#ef4444',
+        ['==', ['feature-state', 'status'], 'outage'],
+        '#6b7280',
+        palette.tie
+      ];
+      layer.paint['line-dasharray'] = [2.4, 1.7];
+    }
+    return layer;
+  }
+
+  function buildPowerStructuresLayer(palette) {
+    return {
+      id: 'grid-3d-power-structures',
       type: 'fill-extrusion',
-      source: 'gm-footprints',
-      filter: ['==', ['get', 'group'], group],
+      source: 'grid-structures',
       paint: {
         'fill-extrusion-color': [
-          'case',
-          ['boolean', ['feature-state', 'selected'], false],
-          palette.footprintSelected,
-          palette.footprints[group]
+          'match',
+          ['get', 'group'],
+          'plants',
+          palette.footprints.plants,
+          'eht',
+          palette.footprints.eht,
+          'sub110',
+          palette.footprints.sub110,
+          'dist33',
+          palette.footprints.dist33,
+          'der',
+          palette.footprints.der,
+          palette.footprints.eht
         ],
         'fill-extrusion-height': ['get', 'height'],
         'fill-extrusion-base': ['get', 'base'],
@@ -1259,174 +1457,137 @@
     };
   }
 
-  function buildLineCasingLayer(voltage, palette) {
-    const meta = VOLTAGE_META[voltage];
+  function buildTraceLayer(palette) {
     return {
-      id: `gm-line-${voltage}-casing`,
+      id: 'grid-trace-highlight',
       type: 'line',
-      source: 'gm-lines',
-      filter: ['==', ['get', 'voltage'], voltage],
+      source: 'grid-trace',
       layout: {
         'line-cap': 'round',
         'line-join': 'round'
       },
       paint: {
-        'line-color': palette.casing,
-        'line-width': widthExpression(meta.casingWidth),
-        'line-opacity': meta.casingOpacity
+        'line-color': palette.trace,
+        'line-width': widthExpression([10.8, 3.2, 13, 4.6, 15, 6.4]),
+        'line-opacity': 0.92,
+        'line-blur': 0.8
       }
     };
   }
 
-  function buildLineLayer(voltage, palette) {
-    const meta = VOLTAGE_META[voltage];
+  function buildFlowLayer(palette) {
     return {
-      id: `gm-line-${voltage}`,
-      type: 'line',
-      source: 'gm-lines',
-      filter: ['==', ['get', 'voltage'], voltage],
-      layout: {
-        'line-cap': 'round',
-        'line-join': 'round'
-      },
-      paint: {
-        'line-color': palette[meta.colorKey],
-        'line-width': widthExpression(meta.coreWidth),
-        'line-opacity': meta.coreOpacity
-      }
-    };
-  }
-
-  function buildTieCasingLayer(palette) {
-    return {
-      id: 'gm-tie-lines-casing',
-      type: 'line',
-      source: 'gm-ties',
-      filter: ['==', ['get', 'kind'], 'tie'],
-      layout: {
-        'line-cap': 'butt',
-        'line-join': 'round'
-      },
-      paint: {
-        'line-color': palette.casing,
-        'line-width': widthExpression([10.8, 3.2, 12.2, 4.0, 14.2, 4.8]),
-        'line-opacity': 0.78
-      }
-    };
-  }
-
-  function buildTieLinesLayer(palette) {
-    return {
-      id: 'gm-tie-lines',
-      type: 'line',
-      source: 'gm-ties',
-      filter: ['==', ['get', 'kind'], 'tie'],
-      layout: {
-        'line-cap': 'butt',
-        'line-join': 'round'
-      },
-      paint: {
-        'line-color': palette.tie,
-        'line-width': widthExpression([10.8, 1.5, 12.2, 1.8, 14.2, 2.1]),
-        'line-dasharray': [2.4, 1.7],
-        'line-opacity': 0.98
-      }
-    };
-  }
-
-  function buildTieLabelsLayer() {
-    return {
-      id: 'gm-tie-labels',
-      type: 'symbol',
-      source: 'gm-ties',
-      filter: ['==', ['geometry-type'], 'Point'],
-      layout: {
-        'icon-image': 'gm-tie-badge',
-        'icon-text-fit': 'both',
-        'icon-text-fit-padding': [3, 6, 3, 6],
-        'icon-allow-overlap': true,
-        'icon-ignore-placement': true,
-        'text-field': ['get', 'code'],
-        'text-font': ['Noto Sans Bold'],
-        'text-size': ['interpolate', ['linear'], ['zoom'], 10.8, 8.2, 13, 9.4, 15, 10.2],
-        'text-letter-spacing': 0.02,
-        'text-anchor': 'center',
-        'text-allow-overlap': true,
-        'text-ignore-placement': true,
-        'text-pitch-alignment': 'viewport',
-        'text-rotation-alignment': 'viewport'
-      },
-      paint: {
-        'text-color': '#ffffff'
-      }
-    };
-  }
-
-  function buildPulseHaloLayer(palette) {
-    return {
-      id: 'gm-pulse-halo',
+      id: 'grid-animated-flow',
       type: 'circle',
-      source: 'gm-pulses',
+      source: 'grid-flow',
       paint: {
         'circle-color': [
           'match',
           ['get', 'voltage'],
+          '400',
+          palette.line400,
           '230',
           palette.line230,
           '110',
           palette.line110,
           '33',
           palette.line33,
-          '#8a9ba6'
+          palette.line11
         ],
-        'circle-radius': widthExpression([10.8, 4.8, 12.4, 6.4, 14.2, 8.2]),
-        'circle-blur': 0.55,
-        'circle-opacity': palette.pulseHaloOpacity,
-        'circle-pitch-alignment': 'viewport'
-      }
-    };
-  }
-
-  function buildPulseCoreLayer(palette) {
-    return {
-      id: 'gm-pulse-core',
-      type: 'circle',
-      source: 'gm-pulses',
-      paint: {
-        'circle-color': [
-          'match',
-          ['get', 'voltage'],
-          '230',
-          palette.line230,
-          '110',
-          palette.line110,
-          '33',
-          palette.line33,
-          '#8a9ba6'
-        ],
-        'circle-radius': widthExpression([10.8, 1.9, 12.4, 2.5, 14.2, 3.2]),
+        'circle-radius': widthExpression([10.8, 1.7, 12.4, 2.2, 14.2, 2.8, 16, 3.2]),
         'circle-stroke-color': palette.casing,
-        'circle-stroke-width': widthExpression([10.8, 0.7, 12.4, 0.9, 14.2, 1.1]),
-        'circle-opacity': 0.98,
+        'circle-stroke-width': 0.7,
+        'circle-opacity': 0.96,
         'circle-pitch-alignment': 'viewport'
       }
     };
   }
 
-  function buildAssetIconLayer(group, palette) {
-    const meta = ASSET_LAYER_META[group];
+  function buildBuildingDropsLayer(palette) {
     return {
-      id: `${meta.prefix}-icons`,
+      id: 'grid-building-drops',
+      type: 'line',
+      source: 'grid-building-drops',
+      minzoom: 15.0,
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round'
+      },
+      paint: {
+        'line-color': [
+          'case',
+          ['get', 'metered'],
+          palette.dropMetered,
+          palette.dropUnmetered
+        ],
+        'line-width': widthExpression([15.0, 0.9, 16.2, 1.3, 17.5, 1.6]),
+        'line-opacity': 0.9
+      }
+    };
+  }
+
+  function buildBuildingMetersLayer(palette) {
+    return {
+      id: 'grid-building-meters',
+      type: 'circle',
+      source: 'grid-building-meters',
+      minzoom: 15.0,
+      paint: {
+        'circle-color': [
+          'case',
+          ['get', 'metered'],
+          palette.meterMetered,
+          palette.meterUnmetered
+        ],
+        'circle-radius': widthExpression([15.0, 2.2, 16.2, 2.9, 17.5, 3.4]),
+        'circle-stroke-color': palette.casing,
+        'circle-stroke-width': 0.9,
+        'circle-opacity': 1
+      }
+    };
+  }
+
+  function buildDtNodesLayer(palette) {
+    return {
+      id: 'grid-dt-nodes',
+      type: 'circle',
+      source: 'grid-network-nodes',
+      filter: ['==', ['get', 'kind'], 'ward_dt'],
+      minzoom: 12.6,
+      paint: {
+        'circle-color': [
+          'case',
+          ['==', ['feature-state', 'status'], 'fault'],
+          '#ef4444',
+          ['==', ['feature-state', 'status'], 'overload'],
+          '#f59e0b',
+          ['==', ['feature-state', 'status'], 'outage'],
+          '#6b7280',
+          ['get', 'metered'],
+          palette.dtMetered,
+          palette.dtUnmetered
+        ],
+        'circle-radius': widthExpression([12.6, 1.5, 14.0, 2.4, 16.0, 3.2, 17.0, 3.8]),
+        'circle-stroke-color': palette.casing,
+        'circle-stroke-width': widthExpression([12.6, 0.45, 14.0, 0.7, 16.0, 0.9]),
+        'circle-opacity': 0.95,
+        'circle-pitch-alignment': 'viewport'
+      }
+    };
+  }
+
+  function buildAssetMarkersLayer(palette) {
+    return {
+      id: 'grid-asset-markers',
       type: 'symbol',
-      source: 'gm-assets',
-      filter: ['==', ['get', 'group'], group],
+      source: 'grid-network-nodes',
+      filter: ['in', ['get', 'group'], ['literal', ['plants', 'eht', 'sub110', 'dist33', 'der', 'landmarks']]],
       layout: {
         'icon-image': ['get', 'icon'],
-        'icon-size': widthExpression(meta.iconSize),
-        'icon-allow-overlap': true,
-        'icon-ignore-placement': true,
+        'icon-size': widthExpression([10.8, 0.58, 12.4, 0.68, 14.2, 0.78, 16.2, 0.9]),
+        'icon-allow-overlap': false,
+        'icon-ignore-placement': false,
         'icon-pitch-alignment': 'viewport',
-        'icon-rotation-alignment': 'viewport',
         'symbol-sort-key': ['get', 'rank']
       },
       paint: {
@@ -1435,22 +1596,20 @@
     };
   }
 
-  function buildAssetLabelLayer(group) {
-    const meta = ASSET_LAYER_META[group];
-    const palette = currentPalette();
+  function buildAssetLabelsLayer(palette) {
     return {
-      id: `${meta.prefix}-labels`,
+      id: 'grid-asset-labels',
       type: 'symbol',
-      source: 'gm-assets',
-      filter: ['==', ['get', 'group'], group],
-      minzoom: meta.labelMinZoom,
+      source: 'grid-network-nodes',
+      filter: ['in', ['get', 'group'], ['literal', ['plants', 'eht', 'sub110', 'dist33', 'der', 'landmarks']]],
+      minzoom: 10.8,
       layout: {
         'text-field': ['get', 'label'],
-        'text-font': [meta.bold ? 'Noto Sans Bold' : 'Noto Sans Regular'],
-        'text-size': ['interpolate', ['linear'], ['zoom'], ...meta.labelSize],
-        'text-offset': [0, meta.labelOffset],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': widthExpression([10.8, 8.8, 12.4, 9.8, 14.0, 10.8, 16.0, 11.8]),
+        'text-offset': [0, 1.45],
         'text-anchor': 'top',
-        'text-max-width': 10,
+        'text-max-width': 11,
         'text-padding': 2,
         'text-allow-overlap': false,
         'text-ignore-placement': false,
@@ -1469,62 +1628,40 @@
     };
   }
 
-  function buildMaskFillLayer(palette) {
+  function buildTieLabelsLayer() {
     return {
-      id: 'gm-isolation-fill',
-      type: 'fill',
-      source: 'gm-isolation',
-      filter: ['==', ['geometry-type'], 'Polygon'],
-      paint: {
-        'fill-color': palette.maskFill,
-        'fill-opacity': 1.0,
-        'fill-antialias': true
-      }
-    };
-  }
-
-  function buildMaskEdgeLayer(palette) {
-    return {
-      id: 'gm-isolation-edge',
-      type: 'line',
-      source: 'gm-isolation',
-      filter: ['==', ['geometry-type'], 'LineString'],
+      id: 'grid-tie-labels',
+      type: 'symbol',
+      source: 'grid-network-nodes',
+      filter: ['==', ['get', 'kind'], 'tie_switch'],
+      minzoom: 11.2,
       layout: {
-        'line-cap': 'round',
-        'line-join': 'round'
+        'icon-image': 'gm-tie-badge',
+        'icon-text-fit': 'both',
+        'icon-text-fit-padding': [3, 6, 3, 6],
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'text-field': ['get', 'code'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 10.8, 8.2, 13, 9.4, 15, 10.2],
+        'text-letter-spacing': 0.02,
+        'text-anchor': 'center',
+        'text-allow-overlap': true,
+        'text-ignore-placement': true,
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport'
       },
       paint: {
-        'line-color': palette.maskEdge,
-        'line-width': widthExpression([10.8, 7, 14.2, 12]),
-        'line-blur': 3,
-        'line-opacity': palette.maskEdgeOpacity
-      }
-    };
-  }
-
-  function buildMaskOutlineLayer(palette) {
-    return {
-      id: 'gm-isolation-outline',
-      type: 'line',
-      source: 'gm-isolation',
-      filter: ['==', ['geometry-type'], 'LineString'],
-      layout: {
-        'line-cap': 'round',
-        'line-join': 'round'
-      },
-      paint: {
-        'line-color': palette.maskLine,
-        'line-width': widthExpression([10.8, 1.5, 12.4, 1.8, 14.2, 2.2]),
-        'line-opacity': 1
+        'text-color': '#ffffff'
       }
     };
   }
 
   function buildSelectionGlowLayer(palette) {
     return {
-      id: 'gm-selection-glow',
+      id: 'grid-selection-glow',
       type: 'circle',
-      source: 'gm-selection',
+      source: 'grid-selection',
       paint: {
         'circle-color': palette.selection,
         'circle-opacity': 0,
@@ -1539,9 +1676,9 @@
 
   function buildSelectionRingLayer(palette) {
     return {
-      id: 'gm-selection-ring',
+      id: 'grid-selection-ring',
       type: 'circle',
-      source: 'gm-selection',
+      source: 'grid-selection',
       paint: {
         'circle-color': palette.selection,
         'circle-opacity': 0,
@@ -1555,7 +1692,7 @@
   }
 
   // ───────────────────────────────────────────────────────────────────────────
-  // Style load: attach real 3D buildings + all custom sources & layers
+  // Style load: attach layers in the exact six-tier Z-order
   // ───────────────────────────────────────────────────────────────────────────
   function ensureSource(id, spec) {
     if (!map.getSource(id)) map.addSource(id, spec);
@@ -1565,104 +1702,196 @@
     if (!map) return;
     const style = map.getStyle();
     if (!style || !style.layers) return;
-    if (map.getSource('gm-lines') && map.getLayer('gm-isolation-fill')) {
+    if (map.getSource('grid-edges') && map.getLayer('chennai-isolation-mask')) {
       state.styleReady = true;
       applyLayerVisibility();
       restoreSelectionVisuals();
       syncPulseAnimation();
+      if (connector) connector.forceRefresh();
       return;
     }
 
     ensureMarkerImages();
 
-    const styleLayers = style.layers || [];
-    const firstSymbol = styleLayers.find((layer) => layer.type === 'symbol');
-    const underId = firstSymbol ? firstSymbol.id : undefined;
-
-    // Our managed extrusion layer supersedes the stock 3D layer.
     if (map.getLayer('building-3d')) {
       map.setLayoutProperty('building-3d', 'visibility', 'none');
     }
-
     applyBaseSkinTuning();
-
     const palette = currentPalette();
 
-    ensureSource('gm-isolation', { type: 'geojson', data: data.isolation, tolerance: 0.5 });
-    ensureSource('gm-footprints', { type: 'geojson', data: data.footprints });
-    ensureSource('gm-lines', { type: 'geojson', data: data.lines });
-    ensureSource('gm-ties', { type: 'geojson', data: data.ties });
-    ensureSource('gm-assets', { type: 'geojson', data: data.assets });
-    ensureSource('gm-pulses', {
+    ensureSource('grid-isolation', { type: 'geojson', data: data.isolation, tolerance: 0.5 });
+    ensureSource('grid-edges', {
       type: 'geojson',
-      data: buildPulseCollection(STATIC_PULSE_TIME)
+      data: dist.edges,
+      promoteId: 'id',
+      tolerance: 0.4
     });
-    ensureSource('gm-selection', { type: 'geojson', data: EMPTY_FC });
-
-    function addUnder(layer) {
-      if (underId) {
-        map.addLayer(layer, underId);
-      } else {
-        map.addLayer(layer);
-      }
-    }
+    ensureSource('grid-network-nodes', {
+      type: 'geojson',
+      data: NETWORK_NODE_FC,
+      promoteId: 'id',
+      tolerance: 0.4
+    });
+    ensureSource('grid-structures', {
+      type: 'geojson',
+      data: dist.structures,
+      promoteId: 'id',
+      tolerance: 0.5
+    });
+    ensureSource('grid-trace', { type: 'geojson', data: EMPTY_FC, tolerance: 0.4 });
+    ensureSource('grid-flow', { type: 'geojson', data: buildPulseCollection(STATIC_PULSE_TIME) });
+    ensureSource('grid-selection', { type: 'geojson', data: EMPTY_FC });
+    ensureSource('grid-building-drops', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
+    ensureSource('grid-building-meters', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
 
     function addTop(layer) {
       map.addLayer(layer);
     }
 
-    // 1. Real OpenFreeMap buildings sit above base polygons but under base labels
-    //    and under the isolation fill, so nothing leaks outside Chennai.
-    addUnder(buildRealBuildingsLayer(palette));
-
-    // 2. 100% opaque isolation mask: ABOVE every base-map layer (roads, water,
-    //    labels, symbols) and BELOW all GRIDMIND power-grid layers.
+    // 1. 3D buildings above base layers
+    addTop(buildRealBuildingsLayer(palette));
+    // 2–3. 415 V street mains (Night glow + mains), still BELOW the isolation mask
+    addTop(buildStreetMainsLayer(palette, true));
+    addTop(buildStreetMainsLayer(palette, false));
+    // 4–5. 100% opaque isolation mask + crisp perimeter outline
     addTop(buildMaskFillLayer(palette));
-
-    // 3. GRIDMIND custom Chennai power-grid layers — always above the mask.
-    ['distribution', 'der', 'bulk', 'plants'].forEach((group) => {
-      addTop(buildFootprintLayer(group, palette));
-    });
-    ['11', '33', '110', '230'].forEach((voltage) => {
-      addTop(buildLineCasingLayer(voltage, palette));
-      addTop(buildLineLayer(voltage, palette));
-    });
-    addTop(buildTieCasingLayer(palette));
-    addTop(buildTieLinesLayer(palette));
-    addTop(buildPulseHaloLayer(palette));
-    addTop(buildPulseCoreLayer(palette));
-    ['distribution', 'der', 'landmarks', 'bulk', 'plants'].forEach((group) => {
-      addTop(buildAssetIconLayer(group, palette));
-      addTop(buildAssetLabelLayer(group));
-    });
+    addTop(buildMaskOutlineLayer(palette));
+    // 6. Live 415 V building service drops + meters
+    addTop(buildBuildingDropsLayer(palette));
+    addTop(buildBuildingMetersLayer(palette));
+    // 7. 11 kV urban mesh + 300+ Ward DTs
+    addTop(
+      buildGridEdgeLayer('grid-11kv-feeders', '11', palette, {
+        colorKey: 'line11',
+        minzoom: 12.6,
+        width: widthExpression([12.6, 0.75, 14.0, 1.15, 16.0, 1.7]),
+        opacity: 0.8
+      })
+    );
+    addTop(buildDtNodesLayer(palette));
+    // 8. 33 kV primary feeders + FLISR backup ties
+    addTop(
+      buildGridEdgeLayer('grid-33kv-feeders', '33', palette, {
+        colorKey: 'line33',
+        minzoom: 11.2,
+        width: widthExpression([11.2, 1.05, 13.0, 1.5, 15.0, 2.2]),
+        opacity: 0.9
+      })
+    );
+    addTop(
+      buildGridEdgeLayer('grid-flisr-ties', '33', palette, {
+        tie: true,
+        minzoom: 11.2,
+        width: widthExpression([11.2, 1.3, 13.0, 1.7, 15.0, 2.2])
+      })
+    );
+    // 9. 110 / 230 / 400 kV hierarchy
+    addTop(
+      buildGridEdgeLayer('grid-110kv-ring', '110', palette, {
+        colorKey: 'line110',
+        width: widthExpression([10.8, 1.35, 12.4, 1.9, 14.4, 2.5]),
+        opacity: 0.92
+      })
+    );
+    addTop(
+      buildGridEdgeLayer('grid-230kv-trunks', '230', palette, {
+        colorKey: 'line230',
+        width: widthExpression([10.8, 2.0, 12.4, 2.8, 14.4, 3.6]),
+        opacity: 0.95
+      })
+    );
+    addTop(
+      buildGridEdgeLayer('grid-400kv-backbone', '400', palette, {
+        colorKey: 'line400',
+        width: widthExpression([10.8, 2.8, 12.4, 3.8, 14.4, 4.8]),
+        opacity: 0.96
+      })
+    );
+    // 10. 3D power structures
+    addTop(buildPowerStructuresLayer(palette));
+    // 11. Upstream trace highlight
+    addTop(buildTraceLayer(palette));
+    // 12. Animated power flow pulses
+    addTop(buildFlowLayer(palette));
+    // 13. Selection halo + ring
     addTop(buildSelectionGlowLayer(palette));
     addTop(buildSelectionRingLayer(palette));
+    // 14. Asset markers & labels
+    addTop(buildAssetMarkersLayer(palette));
+    addTop(buildAssetLabelsLayer(palette));
+    // 15. FLISR tie badges
     addTop(buildTieLabelsLayer());
-
-    // 4. Soft drop-edge + crisp perimeter line frame the isolated city on top.
-    addTop(buildMaskEdgeLayer(palette));
-    addTop(buildMaskOutlineLayer(palette));
 
     state.styleReady = true;
     applyLayerVisibility();
     restoreSelectionVisuals();
     syncPulseAnimation();
+    if (connector) connector.forceRefresh();
   }
 
   // ───────────────────────────────────────────────────────────────────────────
-  // Layer visibility & selection
+  // Layer visibility & filters
   // ───────────────────────────────────────────────────────────────────────────
+  function allowedMarkerGroups() {
+    const groups = [];
+    if (state.layers.eht) groups.push('plants', 'eht');
+    if (state.layers.ring110) groups.push('sub110');
+    if (state.layers.feeders33) groups.push('dist33');
+    if (state.layers.der) groups.push('der');
+    if (state.layers.landmarks) groups.push('landmarks');
+    return groups;
+  }
+
+  function groupFilter(groups) {
+    if (!groups.length) return ['==', ['get', 'group'], '__none__'];
+    return ['in', ['get', 'group'], ['literal', groups]];
+  }
+
   function applyLayerVisibility() {
     if (!map) return;
-    Object.entries(LAYER_GROUPS).forEach(([group, layerIds]) => {
-      const visibility = state.layers[group] ? 'visible' : 'none';
-      layerIds.forEach((layerId) => {
-        if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', visibility);
-      });
-    });
+    const setVisibility = (layerId, visible) => {
+      if (!map.getLayer(layerId)) return;
+      map.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
+    };
+    setVisibility('3d-city-buildings', state.layers.buildings);
+    setVisibility('chennai-isolation-mask', state.layers.mask);
+    setVisibility('chennai-perimeter-outline', state.layers.mask);
+    setVisibility('grid-415v-street-mains', state.layers.drops415);
+    setVisibility('grid-415v-street-mains-glow', state.layers.drops415 && state.theme === 'night');
+    setVisibility('grid-building-drops', state.layers.drops415);
+    setVisibility('grid-building-meters', state.layers.drops415);
+    setVisibility('grid-11kv-feeders', state.layers.mesh11);
+    setVisibility('grid-dt-nodes', state.layers.mesh11);
+    setVisibility('grid-33kv-feeders', state.layers.feeders33);
+    setVisibility('grid-flisr-ties', state.layers.ties);
+    setVisibility('grid-tie-labels', state.layers.ties);
+    setVisibility('grid-110kv-ring', state.layers.ring110);
+    setVisibility('grid-230kv-trunks', state.layers.eht);
+    setVisibility('grid-400kv-backbone', state.layers.eht);
+    setVisibility('grid-animated-flow', flowLayersVisible());
+    setVisibility('grid-trace-highlight', true);
+
+    const groups = allowedMarkerGroups();
+    const markerFilter = groupFilter(groups);
+    if (map.getLayer('grid-asset-markers')) {
+      map.setFilter('grid-asset-markers', markerFilter);
+      setVisibility('grid-asset-markers', groups.length > 0);
+    }
+    if (map.getLayer('grid-asset-labels')) {
+      map.setFilter('grid-asset-labels', markerFilter);
+      setVisibility('grid-asset-labels', groups.length > 0);
+    }
+    const structureGroups = groups.filter((g) =>
+      ['plants', 'eht', 'sub110', 'dist33', 'der'].includes(g)
+    );
+    if (map.getLayer('grid-3d-power-structures')) {
+      map.setFilter('grid-3d-power-structures', groupFilter(structureGroups));
+      setVisibility('grid-3d-power-structures', structureGroups.length > 0);
+    }
     if (map.getLayer('building-3d')) {
       map.setLayoutProperty('building-3d', 'visibility', 'none');
     }
+    if (connector) connector.setEnabled(state.layers.drops415);
   }
 
   function syncLayerUI() {
@@ -1681,7 +1910,8 @@
     state.layers[key] = next;
     applyLayerVisibility();
     syncLayerUI();
-    if (key === 'feeders') syncPulseAnimation();
+    if (key === 'eht' || key === 'ring110' || key === 'feeders33') syncPulseAnimation();
+    if (key === 'buildings' && connector) connector.schedule();
     if (!next && map) map.getCanvas().style.cursor = '';
     emit('layerchange', { layer: key, visible: next, layers: { ...state.layers } });
     return true;
@@ -1697,6 +1927,7 @@
       applyLayerVisibility();
       syncLayerUI();
       syncPulseAnimation();
+      if (connector) connector.schedule();
       if (map) map.getCanvas().style.cursor = '';
       emit('layerchange', {
         layer: 'all',
@@ -1707,47 +1938,36 @@
     return changed;
   }
 
-  function setFootprintSelection(assetId) {
-    if (!map || !map.getSource('gm-footprints')) {
-      previousSelectedFootprintIds = [];
-      return;
+  // ───────────────────────────────────────────────────────────────────────────
+  // Selection & trace visuals
+  // ───────────────────────────────────────────────────────────────────────────
+  function setSelectionPoint(coordinates) {
+    const selectionSource = map && map.getSource('grid-selection');
+    if (!selectionSource) return;
+    if (coordinates) {
+      selectionSource.setData({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Point', coordinates }
+      });
+    } else {
+      selectionSource.setData(EMPTY_FC);
     }
-    previousSelectedFootprintIds.forEach((id) => {
-      try {
-        map.setFeatureState({ source: 'gm-footprints', id }, { selected: false });
-      } catch (error) {
-        // Feature state is best-effort cosmetic highlighting.
-      }
-    });
-    previousSelectedFootprintIds = assetId ? [...(footprintIdsByAsset.get(assetId) || [])] : [];
-    previousSelectedFootprintIds.forEach((id) => {
-      try {
-        map.setFeatureState({ source: 'gm-footprints', id }, { selected: true });
-      } catch (error) {
-        // Feature state is best-effort cosmetic highlighting.
-      }
-    });
   }
 
   function applySelectionVisuals(assetId) {
     state.selectedAssetId = assetId || null;
     const asset = assetId ? assetById.get(assetId) : null;
-    setFootprintSelection(asset ? asset.id : null);
-    const selectionSource = map && map.getSource('gm-selection');
-    if (selectionSource) {
-      if (asset && asset.group !== 'ties') {
-        selectionSource.setData({
-          type: 'Feature',
-          properties: { assetId: asset.id },
-          geometry: { type: 'Point', coordinates: asset.coordinates }
-        });
-      } else {
-        selectionSource.setData(EMPTY_FC);
-      }
-    }
+    if (asset) setSelectionPoint(asset.coordinates);
+    else if (!state.selectedBuildingId) setSelectionPoint(null);
   }
 
   function restoreSelectionVisuals() {
+    if (state.selectedBuildingId) {
+      const info = connector.getBuildingInfoById(state.selectedBuildingId);
+      if (info) setSelectionPoint(info.coordinates);
+      return;
+    }
     if (state.selectedAssetId && assetById.has(state.selectedAssetId)) {
       applySelectionVisuals(state.selectedAssetId);
     } else {
@@ -1755,10 +1975,156 @@
     }
   }
 
+  function setTraceSource(featureCollection) {
+    const source = map && map.getSource('grid-trace');
+    if (source) source.setData(featureCollection || EMPTY_FC);
+  }
+
+  function clearTraceVisuals() {
+    setTraceSource(EMPTY_FC);
+    state.tracedNodeId = null;
+    state.tracedBuildingId = null;
+    state.lastTrace = null;
+  }
+
+  function traceUpstream(nodeId) {
+    if (!nodeId) return null;
+    const trace = topology.traceUpstream(nodeId);
+    if (!trace) return null;
+    setTraceSource(trace.segments);
+    state.tracedNodeId = trace.nodeId;
+    state.tracedBuildingId = null;
+    state.lastTrace = trace;
+    const result = {
+      nodeId: trace.nodeId,
+      requestedId: nodeId,
+      hops: trace.hopsCount,
+      segments: trace.segments.features.length,
+      chain: trace.chain.slice(),
+      chainNodes: trace.chainNodes,
+      rootId: trace.rootId,
+      rootName: trace.rootName,
+      reachesBulk400kV: trace.reachesBulk400kV,
+      hopsDetail: trace.hops
+    };
+    emit('trace', { ...result });
+    return result;
+  }
+
+  function clearTrace(options) {
+    clearTraceVisuals();
+    if (options && options.closePopup) closePopup();
+    else emit('traceclear', {});
+    return true;
+  }
+
   // ───────────────────────────────────────────────────────────────────────────
-  // Asset card & popup
+  // Inspector cards
   // ───────────────────────────────────────────────────────────────────────────
-  function createAssetCard(asset) {
+  function chainRoleLabel(node) {
+    if (!node) return 'Grid Asset';
+    switch (node.kind) {
+      case 'ward_dt':
+        return 'Ward Distribution Transformer';
+      case 'distribution_33':
+        return '33/11 kV Distribution Substation';
+      case 'substation_110':
+        return '110 kV Sub-Transmission Hub';
+      case 'substation_230':
+        return '230 kV Bulk Metro Hub';
+      case 'substation_400':
+        return '400 kV EHT Super-Grid Hub';
+      case 'power_plant':
+        return 'Power Plant Generation';
+      case 'eht_gate':
+        return '400 kV Grid Infeed Gate';
+      case 'der_solar':
+      case 'der_wind':
+      case 'der_bess':
+        return 'DER / Storage';
+      default:
+        return String(node.kind || 'Grid Asset').replace(/_/g, ' ');
+    }
+  }
+
+  function appendTraceSection(card, trace, options) {
+    if (!trace) return;
+    const opts = options || {};
+    const section = document.createElement('section');
+    section.className = 'trace-chain-block';
+    const head = document.createElement('div');
+    head.className = 'trace-chain-head';
+    const title = document.createElement('h3');
+    title.textContent = opts.title || '6-Tier Upstream Supply Chain';
+    const meta = document.createElement('span');
+    meta.textContent = `${trace.hopsCount || 0} hops → ${trace.rootName || 'source'}`;
+    head.append(title, meta);
+    const list = document.createElement('ol');
+    list.className = 'trace-chain';
+    const addItem = (tierLabel, role, name, detail, kindClass) => {
+      const item = document.createElement('li');
+      item.className = `trace-chain__item ${kindClass || ''}`.trim();
+      const tier = document.createElement('span');
+      tier.className = 'trace-chain__tier';
+      tier.textContent = tierLabel;
+      const body = document.createElement('span');
+      body.className = 'trace-chain__body';
+      const strong = document.createElement('strong');
+      strong.textContent = name;
+      const em = document.createElement('em');
+      em.textContent = detail ? `${role} · ${detail}` : role;
+      body.append(strong, em);
+      item.append(tier, body);
+      list.appendChild(item);
+    };
+    if (opts.dropLabel) {
+      addItem('T6', opts.dropLabel.role, opts.dropLabel.name, opts.dropLabel.detail, 'is-drop');
+    }
+    const nodes = (trace.chainNodes || []).slice();
+    if (opts.leafFirst === false) nodes.reverse();
+    nodes.forEach((node) => {
+      addItem(
+        `T${Math.max(1, Number(node.tier || 1))}`,
+        chainRoleLabel(node),
+        node.name,
+        node.voltage || '',
+        Number(node.tier) === 1 ? 'is-root' : ''
+      );
+    });
+    section.append(head, list);
+    card.appendChild(section);
+  }
+
+  function makeClearButton() {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'trace-clear-btn';
+    button.textContent = 'Clear Path Trace';
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      clearTrace({ closePopup: true });
+    });
+    return button;
+  }
+
+  function choosePopupAnchor(coordinates) {
+    if (!map) return 'top';
+    const pt = map.project(coordinates);
+    const w = map.getCanvas().clientWidth || window.innerWidth;
+    const h = map.getCanvas().clientHeight || window.innerHeight;
+    const rx = pt.x / Math.max(1, w);
+    const ry = pt.y / Math.max(1, h);
+    if (w <= 760) {
+      const vertical = ry > 0.5 ? 'bottom' : 'top';
+      const px = rx * w;
+      if (px < 160) return `${vertical}-left`;
+      if (px > w - 160) return `${vertical}-right`;
+      return vertical;
+    }
+    return ry > 0.5 ? 'bottom' : 'top';
+  }
+
+  function createAssetCard(asset, trace) {
     const card = document.createElement('article');
     card.className = 'asset-card';
     card.style.setProperty('--tone', TONE_BY_CATEGORY[asset.category] || 'var(--accent)');
@@ -1768,11 +2134,11 @@
 
     const kicker = document.createElement('p');
     kicker.className = 'asset-card__kicker';
-    kicker.textContent = asset.kindLabel;
+    kicker.textContent = asset.kindLabel || asset.category || 'Grid Asset';
 
     const title = document.createElement('h2');
     title.className = 'asset-card__title';
-    title.textContent = asset.name;
+    title.textContent = asset.name || asset.id;
 
     head.append(kicker, title);
 
@@ -1786,19 +2152,18 @@
       term.textContent = label;
       const detail = document.createElement('dd');
       if (options && options.mono) detail.classList.add('is-mono');
-      if (value instanceof Node) {
-        detail.appendChild(value);
-      } else {
-        detail.textContent = value;
-      }
+      if (value instanceof Node) detail.appendChild(value);
+      else detail.textContent = value;
       row.append(term, detail);
       rows.appendChild(row);
     }
 
     addRow('Asset ID', asset.id, { mono: true });
-    addRow('Type', asset.kindLabel);
-    addRow('Voltage Class', asset.voltage);
-    addRow('Rated Capacity', asset.capacity);
+    addRow('Type', asset.kindLabel || asset.category || 'Grid asset');
+    addRow('Voltage Class', asset.voltage || '—');
+    addRow('Rated Capacity', asset.capacity || '—');
+    if (asset.zoneName) addRow('GCC Zone', `${asset.zoneId || ''} · ${asset.zoneName}`.trim());
+    if (asset.operator) addRow('Operator', asset.operator);
 
     const sensor = document.createElement('span');
     const metered = String(asset.sensorStatus || '').startsWith('Metered');
@@ -1806,74 +2171,209 @@
     const dot = document.createElement('span');
     dot.className = 'sensor-pill__dot';
     dot.setAttribute('aria-hidden', 'true');
-    sensor.append(dot, document.createTextNode(asset.sensorStatus));
+    sensor.append(dot, document.createTextNode(asset.sensorStatus || 'Unmetered — M4 WLS'));
     addRow('Sensor Status', sensor);
 
     addRow(
       'Coordinates',
-      `${asset.lat.toFixed(4)}° N, ${asset.lng.toFixed(4)}° E`,
+      `${Number(asset.lat).toFixed(4)}° N, ${Number(asset.lng).toFixed(4)}° E`,
       { mono: true }
     );
+    if (asset.osmName || asset.osm) {
+      addRow('OSM Record', `${asset.osmId || 'OpenStreetMap'} · ${asset.osmName || asset.name}`);
+    }
+
+    card.append(head, rows);
+    if (trace && (trace.chainNodes || []).length) {
+      appendTraceSection(card, trace, {
+        title: 'Upstream Supply Chain',
+        leafFirst: false
+      });
+    }
 
     const foot = document.createElement('footer');
     foot.className = 'asset-card__foot';
     const status = document.createElement('span');
     status.textContent = asset.status || 'Mapped asset';
-    const datum = document.createElement('span');
-    datum.textContent = 'WGS 84';
-    foot.append(status, datum);
-
-    card.append(head, rows, foot);
+    if (trace) {
+      foot.append(status, makeClearButton());
+    } else {
+      const datum = document.createElement('span');
+      datum.textContent = 'WGS 84';
+      foot.append(status, datum);
+    }
+    card.appendChild(foot);
     return card;
   }
 
-  function closePopup() {
+  function createBuildingCard(info) {
+    const card = document.createElement('article');
+    card.className = 'asset-card asset-card--building';
+    card.style.setProperty('--tone', info.metered ? 'var(--cobalt)' : 'var(--green)');
+
+    const head = document.createElement('header');
+    head.className = 'asset-card__head';
+    const kicker = document.createElement('p');
+    kicker.className = 'asset-card__kicker';
+    kicker.textContent = 'Building · 415 V Service Drop';
+    const title = document.createElement('h2');
+    title.className = 'asset-card__title';
+    title.textContent = info.classification;
+    head.append(kicker, title);
+
+    const rows = document.createElement('dl');
+    rows.className = 'asset-card__rows';
+    function addRow(label, value, options) {
+      const row = document.createElement('div');
+      row.className = 'asset-row';
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const detail = document.createElement('dd');
+      if (options && options.mono) detail.classList.add('is-mono');
+      if (value instanceof Node) detail.appendChild(value);
+      else detail.textContent = value;
+      row.append(term, detail);
+      rows.appendChild(row);
+    }
+
+    addRow('Building ID', info.id, { mono: true });
+    addRow(
+      'Footprint Area',
+      `${Number(info.areaM2).toLocaleString()} m² · ${info.heightM} m (${info.floors} fl)`
+    );
+    addRow('Estimated Load', `${info.loadKw} kW`);
+
+    const sensor = document.createElement('span');
+    sensor.className = `sensor-pill ${info.metered ? 'is-metered' : 'is-unmetered'}`;
+    const dot = document.createElement('span');
+    dot.className = 'sensor-pill__dot';
+    dot.setAttribute('aria-hidden', 'true');
+    sensor.append(dot, document.createTextNode(info.meterStatus));
+    addRow('Meter Tier', sensor);
+
+    addRow(
+      'Serving Ward DT',
+      `${info.dtId || '—'} · ${info.dtZone || ''} (${info.dtDistanceM} m)`
+    );
+    addRow('415 V Connection', info.connection || '415 V street main');
+
+    card.append(head, rows);
+    appendTraceSection(card, info.trace, {
+      title: '6-Tier Upstream Supply Chain',
+      dropLabel: {
+        role: 'Service Drop',
+        name: '415 V Building Drop',
+        detail: `${info.connection || '415 V street main'} · ${info.loadKw} kW`
+      },
+      leafFirst: true
+    });
+
+    const foot = document.createElement('footer');
+    foot.className = 'asset-card__foot';
+    const status = document.createElement('span');
+    status.textContent = `Path traced · ${info.trace ? info.trace.hopsCount : 0} hops`;
+    foot.append(status, makeClearButton());
+    card.appendChild(foot);
+    return card;
+  }
+
+  function dismissPopup() {
     if (activePopup) {
       const popup = activePopup;
       activePopup = null;
       popup.remove();
-      applySelectionVisuals(null);
-      return;
     }
-    if (state.selectedAssetId) applySelectionVisuals(null);
+    applySelectionVisuals(null);
+    clearTraceVisuals();
+  }
+
+  function closePopup() {
+    clearTraceVisuals();
+    const hadPopup = Boolean(activePopup);
+    if (activePopup) {
+      const popup = activePopup;
+      activePopup = null;
+      popup.remove();
+    }
+    state.selectedBuildingId = null;
+    applySelectionVisuals(null);
+    setSelectionPoint(null);
+    if (hadPopup) emit('popupclose', {});
   }
 
   function openAssetPopup(asset) {
     if (!asset || !map) return;
-    if (activePopup) {
-      const previous = activePopup;
-      activePopup = null;
-      previous.remove();
-    }
-    applySelectionVisuals(null);
+    dismissPopup();
     closePopup();
+    state.selectedAssetId = asset.id;
     applySelectionVisuals(asset.id);
+    let traceResult = null;
+    if (topology.nodes.has(asset.id) || topology.ties.has(asset.id)) {
+      traceResult = traceUpstream(asset.id);
+    }
 
     const popup = new maplibregl.Popup({
-      offset: 23,
+      offset: 12,
+      anchor: choosePopupAnchor(asset.coordinates),
       closeButton: true,
       className: 'gm-popup',
-      maxWidth: '332px',
+      maxWidth: '342px',
       focusAfterOpen: false
     });
-
-    popup.setLngLat(asset.coordinates).setDOMContent(createAssetCard(asset)).addTo(map);
+    popup.setLngLat(asset.coordinates).setDOMContent(createAssetCard(asset, traceResult)).addTo(map);
     activePopup = popup;
-
     popup.on('close', () => {
       if (activePopup === popup) {
         activePopup = null;
         applySelectionVisuals(null);
+        clearTraceVisuals();
         emit('popupclose', { assetId: asset.id, asset });
       }
     });
+    emit('assetselect', { assetId: asset.id, asset, trace: traceResult });
+  }
 
-    emit('assetselect', { assetId: asset.id, asset });
+  function openBuildingPopup(info) {
+    if (!info || !map) return;
+    dismissPopup();
+    closePopup();
+    state.selectedBuildingId = info.id;
+    state.tracedBuildingId = info.id;
+    state.tracedNodeId = info.dtId;
+    setSelectionPoint(info.coordinates);
+    setTraceSource(connector.getBuildingTrace(info));
+    state.lastTrace = info.trace;
+
+    const popup = new maplibregl.Popup({
+      offset: 12,
+      anchor: choosePopupAnchor(info.coordinates),
+      closeButton: true,
+      className: 'gm-popup gm-popup--building',
+      maxWidth: '352px',
+      focusAfterOpen: false
+    });
+    popup.setLngLat(info.coordinates).setDOMContent(createBuildingCard(info)).addTo(map);
+    activePopup = popup;
+    popup.on('close', () => {
+      if (activePopup === popup) {
+        activePopup = null;
+        state.selectedBuildingId = null;
+        setSelectionPoint(null);
+        clearTraceVisuals();
+        emit('popupclose', { buildingId: info.id, building: info });
+      }
+    });
+    emit('buildingselect', { buildingId: info.id, building: info, trace: info.trace });
   }
 
   function queryAssetAt(point) {
     if (!map) return null;
-    const layers = INTERACTIVE_LAYERS.filter((layerId) => map.getLayer(layerId));
+    const layers = [
+      'grid-tie-labels',
+      'grid-asset-markers',
+      'grid-dt-nodes',
+      'grid-asset-labels'
+    ].filter((layerId) => map.getLayer(layerId));
     if (!layers.length) return null;
     let hits = [];
     try {
@@ -1883,7 +2383,7 @@
     }
     for (let i = 0; i < hits.length; i += 1) {
       const properties = hits[i].properties || {};
-      const id = properties.assetId || properties.id;
+      const id = String(properties.assetId || properties.id || '');
       const asset = assetById.get(id);
       if (asset) return asset;
     }
@@ -1909,7 +2409,6 @@
       setActivePreset(null);
       closePopup();
     }
-
     const narrow = window.innerWidth <= 760;
     const padding = narrow
       ? { top: 72, right: 16, bottom: 124, left: 16 }
@@ -1919,14 +2418,12 @@
           bottom: 104,
           left: state.sidebarCollapsed ? 30 : 356
         };
-
     let target = null;
     try {
       target = map.cameraForBounds(CHENNAI_VIEW_BOUNDS, { padding });
     } catch (error) {
       target = null;
     }
-
     const camera = {
       center: target && target.center ? target.center : CAMERA.center,
       zoom: target && typeof target.zoom === 'number' ? target.zoom - 0.05 : CAMERA.zoom,
@@ -1934,26 +2431,21 @@
       bearing: narrow ? 7 : 9,
       essential: true
     };
-
-    if (reduceMotion.matches) {
-      map.jumpTo(camera);
-    } else {
-      map.easeTo({ ...camera, duration: 1350 });
-    }
+    if (reduceMotion.matches) map.jumpTo(camera);
+    else map.easeTo({ ...camera, duration: 1350 });
     return true;
   }
 
   function goToPreset(key) {
     const preset = PRESETS[key];
     if (!preset || !map) return false;
-    if (key === 'overview') {
+    if (key === 'overview' || preset.fit) {
       setActivePreset('overview');
       closePopup();
       fitGreaterChennai({ keepPreset: true });
       emit('camerapreset', { preset: key });
       return true;
     }
-
     setActivePreset(key);
     closePopup();
     const camera = {
@@ -1963,11 +2455,8 @@
       bearing: preset.bearing,
       essential: true
     };
-    if (reduceMotion.matches) {
-      map.jumpTo(camera);
-    } else {
-      map.flyTo({ ...camera, duration: preset.duration });
-    }
+    if (reduceMotion.matches) map.jumpTo(camera);
+    else map.flyTo({ ...camera, duration: preset.duration });
     emit('camerapreset', { preset: key });
     return true;
   }
@@ -1977,21 +2466,23 @@
     if (!asset || !map || !state.mapReady) return false;
     const opts = options || {};
     if (opts.fly) {
-      const detailZoom = ['distribution_xfm', 'landmark'].includes(asset.category) ? 14.25 : 14.0;
+      const detailZoom = ['ward_dt', 'distribution_xfm'].includes(asset.category) ? 15.6 : 14.4;
       const camera = {
         center: asset.coordinates,
-        zoom: Math.min(15.1, Math.max(map.getZoom(), detailZoom)),
+        zoom: Math.min(16.2, Math.max(map.getZoom(), detailZoom)),
         pitch: Math.max(map.getPitch(), 42),
         bearing: map.getBearing(),
         essential: true
       };
-      if (reduceMotion.matches) {
-        map.jumpTo(camera);
-      } else {
-        map.easeTo({ ...camera, duration: 850 });
-      }
+      if (reduceMotion.matches) map.jumpTo(camera);
+      else map.easeTo({ ...camera, duration: 850 });
     }
-    if (opts.openPopup !== false) openAssetPopup(asset);
+    if (opts.openPopup !== false) {
+      openAssetPopup(asset);
+    } else {
+      applySelectionVisuals(asset.id);
+      if (topology.nodes.has(asset.id)) traceUpstream(asset.id);
+    }
     return true;
   }
 
@@ -2001,12 +2492,14 @@
   function updateReadout() {
     if (!map) return;
     const center = map.getCenter();
-    readoutLat.textContent = `${Math.abs(center.lat).toFixed(4)}° N`;
-    readoutLng.textContent = `${Math.abs(center.lng).toFixed(4)}° E`;
-    readoutZoom.textContent = map.getZoom().toFixed(2);
-    const pitch = Math.round(map.getPitch()) || 0;
-    const bearing = Math.round(map.getBearing()) || 0;
-    readoutView.textContent = `${pitch > 8 ? '3D' : '2D'} · ${pitch}° · ${bearing >= 0 ? '+' : ''}${bearing}°`;
+    if (readoutLat) readoutLat.textContent = `${Math.abs(center.lat).toFixed(4)}° N`;
+    if (readoutLng) readoutLng.textContent = `${Math.abs(center.lng).toFixed(4)}° E`;
+    if (readoutZoom) readoutZoom.textContent = map.getZoom().toFixed(2);
+    if (readoutView) {
+      const pitch = Math.round(map.getPitch()) || 0;
+      const bearing = Math.round(map.getBearing()) || 0;
+      readoutView.textContent = `${pitch > 8 ? '3D' : '2D'} · ${pitch}° · ${bearing >= 0 ? '+' : ''}${bearing}°`;
+    }
   }
 
   function syncCompass() {
@@ -2075,7 +2568,6 @@
     const opts = options || { manageFocus: true };
     state.sidebarCollapsed = value;
     document.body.classList.toggle('sidebar-collapsed', value);
-
     if (sidebarEl) sidebarEl.inert = value;
     if (sidebarToggle) {
       sidebarToggle.setAttribute('aria-expanded', String(!value));
@@ -2087,29 +2579,148 @@
       sidebarReopen.tabIndex = value ? 0 : -1;
       sidebarReopen.setAttribute('aria-hidden', String(!value));
     }
-
     if (opts.manageFocus !== false) {
       if (value) {
-        if (sidebarEl && sidebarEl.contains(document.activeElement)) {
+        if (sidebarEl && sidebarEl.contains(document.activeElement) && sidebarToggle) {
           sidebarToggle.focus({ preventScroll: true });
         }
-      } else if (document.activeElement === sidebarReopen) {
-        if (sidebarToggle) sidebarToggle.focus({ preventScroll: true });
+      } else if (document.activeElement === sidebarReopen && sidebarToggle) {
+        sidebarToggle.focus({ preventScroll: true });
       }
     }
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Inventory card
+  // ───────────────────────────────────────────────────────────────────────────
+  function updateInventoryCard() {
+    const stats = (data && data.network6Tier) || dist.stats || {};
+    if (inventoryCountsEl) {
+      const feeders = Math.max(0, Number(stats.edges || 0) - Number(stats.ties || 0));
+      inventoryCountsEl.textContent = `${stats.plants || 0} Plants · ${stats.substations || 0} Substations · ${stats.wardDts || 0} Ward DTs · ${feeders} Feeders`;
+    }
+    const live = connector.getStats();
+    state.liveBuildingStats = live;
+    if (inventoryWiredEl) {
+      inventoryWiredEl.textContent = `Live Viewport Buildings Wired: ${live.viewportBuildingsWired || 0}`;
+    }
+    const card = document.getElementById('inventoryCard');
+    if (card) {
+      card.dataset.buildingsWired = String(live.viewportBuildingsWired || 0);
+      card.dataset.metered = String(live.meteredCount || 0);
+      card.dataset.unmetered = String(live.unmeteredCount || 0);
+    }
+    if (data) data.liveBuildingDrops = live.viewportBuildingsWired || 0;
+  }
+
+  function handleBuildingsUpdate(stats) {
+    state.liveBuildingStats = stats;
+    updateInventoryCard();
+    emit('buildingswired', stats);
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Step-3 programmatic state hooks
+  // ───────────────────────────────────────────────────────────────────────────
+  function normaliseStatus(status) {
+    const value = String(status || 'normal').toLowerCase();
+    if (['normal', 'ok', 'clear', 'energized'].includes(value)) return 'normal';
+    if (['fault', 'trip', 'tripped', 'alert'].includes(value)) return 'fault';
+    if (['overload', 'warning', 'overloaded'].includes(value)) return 'overload';
+    if (['outage', 'offline', 'deenergized', 'blackout'].includes(value)) return 'outage';
+    return value;
+  }
+
+  function setAssetState(id, status) {
+    if (!id) return false;
+    const assetId = String(id);
+    if (!topology.nodes.has(assetId) && !topology.ties.has(assetId)) return false;
+    const normalised = normaliseStatus(status);
+    if (normalised === 'normal') state.assetStates.delete(assetId);
+    else state.assetStates.set(assetId, normalised);
+    if (map && map.getSource('grid-network-nodes')) {
+      try {
+        map.setFeatureState(
+          { source: 'grid-network-nodes', id: assetId },
+          { status: normalised === 'normal' ? null : normalised }
+        );
+      } catch (error) {
+        console.warn('[GRIDMIND] setAssetState feature-state failed', error);
+      }
+    }
+    emit('assetstate', { id: assetId, status: normalised });
+    return true;
+  }
+
+  function setEdgeState(id, status) {
+    if (!id) return false;
+    const edgeId = String(id);
+    if (!topology.edges.has(edgeId)) return false;
+    const normalised = normaliseStatus(status);
+    if (normalised === 'normal') state.edgeStates.delete(edgeId);
+    else state.edgeStates.set(edgeId, normalised);
+    if (map && map.getSource('grid-edges')) {
+      try {
+        map.setFeatureState(
+          { source: 'grid-edges', id: edgeId },
+          { status: normalised === 'normal' ? null : normalised }
+        );
+      } catch (error) {
+        console.warn('[GRIDMIND] setEdgeState feature-state failed', error);
+      }
+    }
+    emit('edgestate', { id: edgeId, status: normalised });
+    return true;
+  }
+
+  function getNetworkStats() {
+    const network = topology.getNetworkStats();
+    const live = connector.getStats();
+    return {
+      ...network,
+      inventory: {
+        plants: network.plants,
+        substations: network.substations,
+        wardDts: network.wardDts,
+        feeders: network.feeders,
+        edges: network.edges,
+        ties: network.ties,
+        zones: network.zones
+      },
+      liveBuildings: live,
+      viewportBuildingsWired: live.viewportBuildingsWired,
+      meteredBuildingMeters: live.meteredCount,
+      unmeteredBuildingMeters: live.unmeteredCount,
+      meterSplitPercent: {
+        metered: live.meteredPercent,
+        unmetered: Math.round((100 - live.meteredPercent) * 10) / 10
+      },
+      trace: {
+        nodeId: state.tracedNodeId,
+        buildingId: state.tracedBuildingId,
+        hops: state.lastTrace ? state.lastTrace.hopsCount : 0,
+        segments: state.lastTrace ? state.lastTrace.segments.features.length : 0
+      },
+      assetStates: Object.fromEntries(state.assetStates),
+      edgeStates: Object.fromEntries(state.edgeStates)
+    };
   }
 
   // ───────────────────────────────────────────────────────────────────────────
   // Public API
   // ───────────────────────────────────────────────────────────────────────────
   const api = {
-    version: '6.2-step01.5',
+    version: '6.2-step02',
     map: null,
     data,
+    distribution: dist,
+    topology,
+    connector,
     assets: ASSET_LIST,
     getAsset: (id) => assetById.get(id) || null,
     selectAsset,
     closePopup,
+    openBuildingPopup,
     on,
     off,
     emit,
@@ -2124,13 +2735,23 @@
       setSidebarCollapsed(collapsed, { manageFocus: false });
       return state.sidebarCollapsed;
     },
+    setAssetState,
+    setEdgeState,
+    traceUpstream,
+    clearTrace,
+    getNetworkStats,
     getState: () => ({
       theme: state.theme,
       layers: { ...state.layers },
       sidebarCollapsed: state.sidebarCollapsed,
       activePreset: state.activePreset,
       selectedAssetId: state.selectedAssetId,
-      mapReady: state.mapReady
+      selectedBuildingId: state.selectedBuildingId,
+      tracedNodeId: state.tracedNodeId,
+      tracedBuildingId: state.tracedBuildingId,
+      liveBuildingStats: connector.getStats(),
+      mapReady: state.mapReady,
+      styleReady: state.styleReady
     }),
     getCamera: () => {
       if (!map) return null;
@@ -2153,40 +2774,27 @@
     themeButtons.forEach((button) => {
       button.addEventListener('click', () => applyTheme(button.dataset.themeBtn));
     });
-
     layerButtons.forEach((button) => {
       button.addEventListener('click', () => {
         const key = button.dataset.layer;
         setLayerVisible(key, !state.layers[key]);
       });
     });
-
     if (resetLayersBtn) {
       resetLayersBtn.addEventListener('click', () => setAllLayersVisible(true));
     }
-
     presetButtons.forEach((button) => {
       button.addEventListener('click', () => goToPreset(button.dataset.preset));
     });
-
     if (sidebarToggle) {
-      sidebarToggle.addEventListener('click', () => {
-        setSidebarCollapsed(!state.sidebarCollapsed);
-      });
+      sidebarToggle.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
     }
-
     if (sidebarReopen) {
-      sidebarReopen.addEventListener('click', () => {
-        setSidebarCollapsed(false);
-      });
+      sidebarReopen.addEventListener('click', () => setSidebarCollapsed(false));
     }
-
     if (layersBtn) {
-      layersBtn.addEventListener('click', () => {
-        setSidebarCollapsed(!state.sidebarCollapsed);
-      });
+      layersBtn.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
     }
-
     if (compassBtn) {
       compassBtn.addEventListener('click', () => {
         if (!map) return;
@@ -2194,7 +2802,6 @@
         map.easeTo({ bearing: 0, duration: motionDuration(450), essential: true });
       });
     }
-
     if (tiltToggle) {
       tiltToggle.addEventListener('click', () => {
         if (!map) return;
@@ -2208,7 +2815,6 @@
         });
       });
     }
-
     if (zoomInBtn) {
       zoomInBtn.addEventListener('click', () => {
         if (!map) return;
@@ -2220,7 +2826,6 @@
         });
       });
     }
-
     if (zoomOutBtn) {
       zoomOutBtn.addEventListener('click', () => {
         if (!map) return;
@@ -2232,18 +2837,16 @@
         });
       });
     }
-
     if (fitBtn) {
       fitBtn.addEventListener('click', () => fitGreaterChennai({ keepPreset: false }));
     }
-
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && activePopup) closePopup();
     });
-
     syncLayerUI();
     syncThemeButtons();
     setSidebarCollapsed(window.innerWidth <= 760, { manageFocus: false });
+    updateInventoryCard();
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -2268,14 +2871,15 @@
         refreshExpiredTiles: true
       });
     } catch (error) {
-      setStatus('WebGL could not start, so the 3D map is unavailable in this browser.', { error: true });
+      setStatus('WebGL could not start, so the 3D map is unavailable in this browser.', {
+        error: true
+      });
       console.error('[GRIDMIND] Map initialisation failed', error);
       return false;
     }
 
     api.map = map;
 
-    // OpenFreeMap's dark style references a sprite image not shipped in its sprite sheet.
     map.on('styleimagemissing', (event) => {
       if (!event || !event.id || map.hasImage(event.id)) return;
       map.addImage(event.id, { width: 1, height: 1, data: new Uint8Array(4) }, { pixelRatio: 1 });
@@ -2296,12 +2900,14 @@
       updateReadout();
       syncCompass();
       syncTiltButton();
+      updateInventoryCard();
       emit('ready', api);
     });
 
     map.on('error', (event) => {
       if (!state.mapReady) {
-        const message = event && event.error && event.error.message ? event.error.message : 'unknown map error';
+        const message =
+          event && event.error && event.error.message ? event.error.message : 'unknown map error';
         console.warn('[GRIDMIND] Basemap warning:', message);
       }
     });
@@ -2309,7 +2915,6 @@
     map.on('move', scheduleReadout);
     map.on('pitchend', syncTiltButton);
     map.on('moveend', syncTiltButton);
-
     map.on('dragstart', () => setActivePreset(null));
     map.on('zoomstart', (event) => {
       if (event && event.originalEvent) setActivePreset(null);
@@ -2324,7 +2929,12 @@
 
     map.on('click', (event) => {
       const asset = queryAssetAt(event.point);
-      if (asset) openAssetPopup(asset);
+      if (asset) {
+        openAssetPopup(asset);
+        return;
+      }
+      const building = connector.getBuildingAtPoint(event.point);
+      if (building) openBuildingPopup(building);
     });
 
     map.on('mousemove', (event) => {
@@ -2345,6 +2955,8 @@
       reduceMotion.addEventListener('change', syncPulseAnimation);
     }
 
+    connector.attach(map, { onUpdate: handleBuildingsUpdate });
+
     loadTimeout = window.setTimeout(() => {
       if (!state.mapReady) {
         setStatus('OpenFreeMap tiles are taking longer than expected. Check your network connection.', {
@@ -2359,7 +2971,6 @@
   // Boot
   bindInterface();
   if (initMap()) {
-    // Keep the status message quiet on slow screens while tiles settle.
     updateReadout();
   }
 })();
