@@ -3015,6 +3015,29 @@
     );
   }
 
+  function closeTelemetryPanel() {
+    const telemetry = window.GRIDMIND_TELEMETRY;
+    if (telemetry && typeof telemetry.close === 'function') {
+      try {
+        telemetry.close();
+      } catch (error) {
+        console.warn('[GRIDMIND] telemetry close failed', error);
+      }
+    }
+  }
+
+  function openTelemetryForSelection() {
+    const telemetry = window.GRIDMIND_TELEMETRY;
+    if (!telemetry || typeof telemetry.open !== 'function') return;
+    const selection = getSelectedAsset();
+    if (!selection) return;
+    try {
+      telemetry.open(selection);
+    } catch (error) {
+      console.warn('[GRIDMIND] telemetry open failed', error);
+    }
+  }
+
   function clearTrace(options) {
     clearTraceVisuals();
     selectedContext = null;
@@ -3023,6 +3046,7 @@
     applySelectionVisuals(null);
     setSelectionPoint(null);
     restoreDefaultMaxBounds();
+    closeTelemetryPanel();
     if (options && options.closePopup) emit('popupclose', {});
     else emit('traceclear', {});
     return true;
@@ -3413,6 +3437,7 @@
       traceCollection,
       routeFeatures
     };
+    openTelemetryForSelection();
     emit('assetselect', { assetId: asset.id, asset, trace: traceWithStages });
   }
 
@@ -3455,6 +3480,7 @@
       traceCollection: traceFC,
       routeFeatures
     };
+    openTelemetryForSelection();
     emit('buildingselect', {
       buildingId: enriched.id,
       building: enriched,
@@ -3667,9 +3693,27 @@
     if (!Number.isFinite(minLng)) return null;
     const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
     const sidebarOpen = !state.sidebarCollapsed;
-    const pad = narrow
-      ? { top: 48, bottom: 48, left: 24, right: 24 }
-      : { top: 48, bottom: 48, left: sidebarOpen ? 336 : 48, right: 48 };
+    let pad;
+    if (narrow) {
+      pad = { top: 48, bottom: 48, left: 24, right: 24 };
+    } else {
+      const telemetry = window.GRIDMIND_TELEMETRY;
+      const telemetryOpen = Boolean(
+        telemetry && typeof telemetry.isOpen === 'function' && telemetry.isOpen()
+      );
+      let panelWidth = 0;
+      if (telemetryOpen) {
+        const panelEl = document.getElementById('telemetryPanel');
+        const rect = panelEl ? panelEl.getBoundingClientRect() : null;
+        panelWidth = rect && rect.width > 0 ? rect.width : 448;
+      }
+      pad = {
+        top: 48,
+        bottom: 48,
+        left: sidebarOpen ? 336 : 48,
+        right: telemetryOpen ? panelWidth + 24 : 48
+      };
+    }
     expandJourneyMaxBounds(minLng, minLat, maxLng, maxLat);
     const span = Math.max(maxLng - minLng, maxLat - minLat);
     state.journeyFitting = true;
@@ -3895,6 +3939,14 @@
     if (state.theme === mode) return false;
     state.theme = mode;
     document.body.dataset.theme = mode;
+    const telemetry = window.GRIDMIND_TELEMETRY;
+    if (telemetry && typeof telemetry.setTheme === 'function') {
+      try {
+        telemetry.setTheme(mode);
+      } catch (error) {
+        console.warn('[GRIDMIND] telemetry theme sync failed', error);
+      }
+    }
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) themeMeta.setAttribute('content', THEME_META_COLORS[mode] || '#e9eff5');
     syncThemeButtons();
@@ -4282,7 +4334,10 @@
       fitBtn.addEventListener('click', () => fitGreaterChennai({ keepPreset: false }));
     }
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && hasActiveSelection()) clearTrace();
+      if (event.key !== 'Escape') return;
+      const telemetry = window.GRIDMIND_TELEMETRY;
+      if (hasActiveSelection()) clearTrace();
+      else if (telemetry && typeof telemetry.isOpen === 'function' && telemetry.isOpen()) closeTelemetryPanel();
     });
     syncLayerUI();
     syncThemeButtons();
@@ -4394,6 +4449,7 @@
         return;
       }
       if (hasActiveSelection()) clearTrace();
+      else closeTelemetryPanel();
     });
 
     map.on('mousemove', (event) => {
