@@ -539,6 +539,7 @@
     dom.card.dataset.state = 'mitigated';
     dom.card.dataset.evaluationId = String(execution.evaluation_id || evaluation.evaluation_id || '');
     dom.card.dataset.workOrder = String(execution.work_order_id || '');
+    dom.card.dataset.lockout = execution.action_type === 'M4_FDI_LOCKOUT_HOLD' ? 'true' : 'false';
 
     const head = el('div', 'gridmind-card__head');
     head.appendChild(el('span', 'gridmind-sev', 'MITIGATED'));
@@ -632,6 +633,16 @@
     try {
       if (mode === 'flisr_restored' && typeof chaos.applyFlisrRestoration === 'function') {
         chaos.applyFlisrRestoration(assetId, response);
+      } else if (mode === 'hif_isolated' && typeof chaos.applyHifIsolation === 'function') {
+        chaos.applyHifIsolation(assetId, response);
+      } else if (mode === 'harmonic_damped' && typeof chaos.applyHarmonicDamping === 'function') {
+        chaos.applyHarmonicDamping(assetId, response);
+      } else if (mode === 'ffr_stabilized' && typeof chaos.applyFastFreqResponse === 'function') {
+        chaos.applyFastFreqResponse(assetId, response);
+      } else if (mode === 'volt_var_boosted' && typeof chaos.applyVoltVarBoost === 'function') {
+        chaos.applyVoltVarBoost(assetId, response);
+      } else if (mode === 'fdi_lockout' && typeof chaos.applyFdiLockout === 'function') {
+        chaos.applyFdiLockout(assetId, response);
       } else if ((mode === 'bess_relief' || mode === 'thermal_relief') && typeof chaos.applyBessRelief === 'function') {
         chaos.applyBessRelief(assetId, response);
       } else if ((mode === 'ntl_inspection' || actionType === 'M5_NTL_INSPECTION_TICKET') && typeof chaos.markNtlInspection === 'function') {

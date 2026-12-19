@@ -2666,6 +2666,8 @@
         'circle-color': [
           'match',
           ['get', 'mode'],
+          'fdi_lockout',
+          '#f59e0b',
           'ntl_inspection',
           '#f59e0b',
           'm4_advisory',
@@ -2691,6 +2693,8 @@
         'circle-stroke-color': [
           'match',
           ['get', 'mode'],
+          'fdi_lockout',
+          '#dc2626',
           'ntl_inspection',
           '#f59e0b',
           'm4_advisory',
@@ -2701,6 +2705,36 @@
         'circle-stroke-opacity': 0.94,
         'circle-opacity': 0,
         'circle-pitch-alignment': 'viewport'
+      }
+    };
+  }
+
+  function buildMitigationLabelLayer() {
+    return {
+      id: 'grid-mitigation-label',
+      type: 'symbol',
+      source: 'grid-mitigation-markers',
+      layout: {
+        'text-field': ['get', 'label'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 10.5,
+        'text-offset': [0, 1.9],
+        'text-anchor': 'top',
+        'text-allow-overlap': true,
+        'text-ignore-placement': true,
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport'
+      },
+      paint: {
+        'text-color': [
+          'match',
+          ['get', 'mode'],
+          'fdi_lockout',
+          '#b91c1c',
+          '#0E0E10'
+        ],
+        'text-halo-color': 'rgba(255, 255, 255, 0.9)',
+        'text-halo-width': 1.4
       }
     };
   }
@@ -3034,23 +3068,40 @@
     const tieSource = map.getSource('grid-mitigation-ties');
     const list = Array.isArray(chaos.mitigations) ? chaos.mitigations : [];
     if (markerSource) {
+      const labels = {
+        flisr_restored: 'FLISR RESTORED',
+        hif_isolated: 'HIF ISOLATED',
+        harmonic_damped: 'HARMONIC DAMPED',
+        ffr_stabilized: 'FFR ACTIVE',
+        volt_var_boosted: 'VOLT-VAR BOOST',
+        fdi_lockout: 'FLISR LOCKED · CYBER FDI',
+        ntl_inspection: 'NTL INSPECTION',
+        thermal_relief: 'THERMAL RELIEF',
+        bess_relief: 'BESS RELIEF',
+        m4_advisory: 'M4 ADVISORY'
+      };
       const features = list
         .filter((item) => item && Array.isArray(item.coordinates) && item.coordinates.length >= 2)
-        .map((item) => ({
-          type: 'Feature',
-          id: `MIT-${item.targetId || item.coordinates[0]}`,
-          properties: {
-            id: String(item.targetId || ''),
-            assetId: String(item.targetId || ''),
-            mode: String(item.mode || 'bess_relief'),
-            workOrderId: item.workOrderId ? String(item.workOrderId) : '',
-            reliefScale: Number.isFinite(Number(item.reliefScale)) ? Number(item.reliefScale) : 1
-          },
-          geometry: {
-            type: 'Point',
-            coordinates: [Number(item.coordinates[0]), Number(item.coordinates[1])]
-          }
-        }));
+        .map((item) => {
+          const itemMode = String(item.mode || 'bess_relief');
+          return {
+            type: 'Feature',
+            id: `MIT-${item.targetId || item.coordinates[0]}`,
+            properties: {
+              id: String(item.targetId || ''),
+              assetId: String(item.targetId || ''),
+              mode: itemMode,
+              label: labels[itemMode] || 'MITIGATION ACTIVE',
+              workOrderId: item.workOrderId ? String(item.workOrderId) : '',
+              lockoutReason: item.lockoutReason ? String(item.lockoutReason) : '',
+              reliefScale: Number.isFinite(Number(item.reliefScale)) ? Number(item.reliefScale) : 1
+            },
+            geometry: {
+              type: 'Point',
+              coordinates: [Number(item.coordinates[0]), Number(item.coordinates[1])]
+            }
+          };
+        });
       try {
         markerSource.setData({ type: 'FeatureCollection', features });
       } catch (error) {
@@ -3524,6 +3575,7 @@
     addTop(buildMitigationTieLayer());
     addTop(buildMitigationHaloLayer());
     addTop(buildMitigationRingLayer());
+    addTop(buildMitigationLabelLayer());
     addTop(buildMitigationTieBadgeLayer());
 
     flowAnim.sparksPopulated = false;

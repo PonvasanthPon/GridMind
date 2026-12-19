@@ -1,0 +1,865 @@
+"""Gap-closure unit and bridge integration coverage for protection analytics.
+
+Covers all five fundamental upgrades:
+1. M4 cyber FDI lockout interlock over M2 FLISR;
+2. M2 high-impedance arc fault detection;
+3. IEEE 519-2022 harmonic storm damping;
+4. CEA/IEGC frequency stability and fast-frequency response;
+5. coherent three-phase undervoltage discrimination and Volt-VAR support.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
+
+from gridmind import protection_analytics as pa
+from gridmind.protection_analytics import (
+    FDI_INTERLOCK_REASON,
+    assess_fdi,
+    assess_frequency_stability,
+    assess_power_quality_harmonics,
+    compute_volt_var_support,
+    detect_high_impedance_arc,
+    discriminate_undervoltage_vs_baddata,
+    enforce_flisr_fdi_interlock,
+    select_primary_action,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_bridge_module() -> ModuleType:
+    script = ROOT / "scripts" / "playground_gridmind_bridge.py"
+    spec = importlib.util.spec_from_file_location("playground_gridmind_bridge_test", script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("unable to load playground bridge module")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _request_json(
+    base_url: str,
+    path: str,
+    payload: dict[str, Any],
+    *,
+    method: str = "POST",
+) -> tuple[int, dict[str, Any]]:
+    request = urllib.request.Request(
+        f"{base_url}{path}",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            body = response.read().decode("utf-8")
+            return int(response.status), cast(dict[str, Any], json.loads(body))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8")
+        return int(exc.code), cast(dict[str, Any], json.loads(body))
+
+
+@pytest.fixture(scope="module")
+def bridge_server() -> Iterator[str]:
+    module = _load_bridge_module()
+    engine = module.RealGridMindEngine(ROOT)
+    server = module.BridgeHTTPServer(
+        ("127.0.0.1", 0), module.BridgeHandler, engine, quiet=True
+    )
+    port = int(server.server_address[1])
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5.0)
+
+
+def _base_metrics() -> dict[str, Any]:
+    return {
+        "v_pu": 1.0,
+        "v_r_pu": 1.0,
+        "v_y_pu": 1.0,
+        "v_b_pu": 1.0,
+        "i_r_a": 400.0,
+        "i_y_a": 395.0,
+        "i_b_a": 390.0,
+        "i_n_a": 12.0,
+        "p_mw": 0.5,
+        "q_mvar": 0.15,
+        "s_mva": 0.52,
+        "loading_pct": 50.0,
+        "pf": 0.96,
+        "freq_hz": 50.0,
+        "thd_v_pct": 2.0,
+        "thd_i_pct": 3.5,
+        "imbalance_pct": 2.0,
+        "hotspot_c": 58.0,
+        "oil_c": 45.0,
+        "ambient_c": 34.0,
+        "tech_loss_pct": 3.2,
+        "ntl_pct": 1.2,
+        "breaker_open": False,
+        "tap_pos": 0.0,
+    }
+
+
+def _payload(
+    asset_id: str,
+    suite: str,
+    rated_mva: float,
+    nominal_kv: float,
+    metrics: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "asset_id": asset_id,
+        "suite": suite,
+        "rated_mva": rated_mva,
+        "nominal_kv": nominal_kv,
+        "timestamp_ms": int(time.time() * 1000),
+        "metrics": metrics,
+        "topology": {
+            "downstream_nodes": 10,
+            "downstream_edges": 12,
+            "downstream_homes": 5,
+            "affected_homes_dark": 0,
+            "candidate_ties": ["TIE-04", "TIE-11"],
+        },
+        "history": {},
+    }
+
+
+def _nominal_payloads() -> dict[str, dict[str, Any]]:
+    substation = _base_metrics()
+    substation.update(
+        {
+            "v_r_pu": 1.0,
+            "v_y_pu": 0.999,
+            "v_b_pu": 0.999,
+            "i_r_a": 1140.0,
+            "i_y_a": 1116.0,
+            "i_b_a": 1109.0,
+            "i_n_a": 28.0,
+            "p_mw": 202.9,
+            "q_mvar": 67.2,
+            "s_mva": 213.7,
+            "loading_pct": 67.9,
+            "pf": 0.949,
+            "thd_v_pct": 3.6,
+            "thd_i_pct": 4.1,
+            "imbalance_pct": 3.0,
+            "hotspot_c": 65.4,
+            "oil_c": 47.4,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 1.0,
+            "current_base_kv": 110.0,
+        }
+    )
+    dt = _base_metrics()
+    dt.update(
+        {
+            "v_pu": 0.99,
+            "v_r_pu": 0.99,
+            "v_y_pu": 0.99,
+            "v_b_pu": 0.99,
+            "i_r_a": 450.0,
+            "i_y_a": 445.0,
+            "i_b_a": 440.0,
+            "i_n_a": 15.0,
+            "p_mw": 0.28,
+            "q_mvar": 0.09,
+            "s_mva": 0.295,
+            "loading_pct": 59.0,
+            "pf": 0.95,
+            "thd_v_pct": 2.5,
+            "thd_i_pct": 4.5,
+            "imbalance_pct": 3.0,
+            "hotspot_c": 60.0,
+            "oil_c": 48.0,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 4.0,
+            "current_base_kv": 0.415,
+        }
+    )
+    building = _base_metrics()
+    building.update(
+        {
+            "v_pu": 0.99,
+            "v_r_pu": 0.99,
+            "v_y_pu": 0.99,
+            "v_b_pu": 0.99,
+            "i_r_a": 25.0,
+            "i_y_a": 24.5,
+            "i_b_a": 24.0,
+            "i_n_a": 3.0,
+            "p_mw": 0.018,
+            "q_mvar": 0.006,
+            "s_mva": 0.019,
+            "loading_pct": 55.0,
+            "pf": 0.95,
+            "thd_v_pct": 2.0,
+            "thd_i_pct": 5.0,
+            "imbalance_pct": 2.0,
+            "hotspot_c": 45.0,
+            "oil_c": 38.0,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 1.5,
+            "current_base_kv": 0.23,
+        }
+    )
+    der = _base_metrics()
+    der.update(
+        {
+            "i_r_a": 50.0,
+            "i_y_a": 49.0,
+            "i_b_a": 48.0,
+            "i_n_a": 3.0,
+            "p_mw": 2.0,
+            "q_mvar": 0.3,
+            "s_mva": 2.02,
+            "loading_pct": 40.0,
+            "pf": 0.95,
+            "thd_v_pct": 2.0,
+            "thd_i_pct": 3.0,
+            "imbalance_pct": 2.0,
+            "hotspot_c": 55.0,
+            "oil_c": 45.0,
+            "tech_loss_pct": 2.0,
+            "ntl_pct": 1.0,
+            "soc_pct": 65.0,
+            "der_output_mw": 2.0,
+            "curtailment_mw": 0.0,
+            "current_base_kv": 33.0,
+        }
+    )
+    plant = _base_metrics()
+    plant.update(
+        {
+            "i_r_a": 1200.0,
+            "i_y_a": 1195.0,
+            "i_b_a": 1190.0,
+            "i_n_a": 20.0,
+            "p_mw": 750.0,
+            "q_mvar": 150.0,
+            "s_mva": 765.0,
+            "loading_pct": 75.0,
+            "pf": 0.97,
+            "thd_v_pct": 1.5,
+            "thd_i_pct": 2.5,
+            "imbalance_pct": 2.0,
+            "hotspot_c": 58.0,
+            "oil_c": 46.0,
+            "tech_loss_pct": 3.0,
+            "ntl_pct": 1.0,
+            "current_base_kv": 400.0,
+        }
+    )
+    return {
+        "substation": _payload("GM-230-03", "substation", 315.0, 230.0, substation),
+        "dt": _payload("DT-TEST-01", "dt", 0.5, 0.415, dt),
+        "building": _payload("BLD-TEST-01", "building", 0.05, 0.23, building),
+        "der": _payload("DER-TEST-01", "der", 5.0, 33.0, der),
+        "plant": _payload("PLANT-TEST-01", "plant", 1000.0, 400.0, plant),
+    }
+
+
+def _cyber_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 1.0,
+            "v_r_pu": 1.0,
+            "v_y_pu": 1.0,
+            "v_b_pu": 1.0,
+            "i_r_a": 2678.57,
+            "i_y_a": 2332.54,
+            "i_b_a": 2258.39,
+            "i_n_a": 447.3,
+            "p_mw": 273.05,
+            "q_mvar": 93.28,
+            "s_mva": 288.55,
+            "loading_pct": 91.6,
+            "pf": 0.946,
+            "freq_hz": 49.4,
+            "thd_v_pct": 11.5,
+            "thd_i_pct": 19.5,
+            "imbalance_pct": 17.0,
+            "hotspot_c": 58.0,
+            "oil_c": 46.0,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 0.0,
+            "breaker_open": False,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
+def _arc_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 0.96,
+            "v_r_pu": 0.96,
+            "v_y_pu": 0.96,
+            "v_b_pu": 0.96,
+            "i_r_a": 25.0,
+            "i_y_a": 1.25,
+            "i_b_a": 1.0,
+            "i_n_a": 23.5,
+            "p_mw": 181.63,
+            "q_mvar": 62.05,
+            "s_mva": 191.94,
+            "loading_pct": 60.9,
+            "pf": 0.946,
+            "thd_v_pct": 7.5,
+            "thd_i_pct": 22.0,
+            "imbalance_pct": 8.0,
+            "hotspot_c": 48.0,
+            "oil_c": 47.9,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 0.0,
+            "breaker_open": False,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
+def _harmonic_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 0.96,
+            "v_r_pu": 0.97,
+            "v_y_pu": 0.95,
+            "v_b_pu": 0.96,
+            "i_r_a": 1514.8,
+            "i_y_a": 1383.77,
+            "i_b_a": 1355.69,
+            "i_n_a": 169.4,
+            "p_mw": 216.67,
+            "q_mvar": 74.02,
+            "s_mva": 228.97,
+            "loading_pct": 72.69,
+            "pf": 0.946,
+            "thd_v_pct": 24.0,
+            "thd_i_pct": 24.0,
+            "imbalance_pct": 11.0,
+            "hotspot_c": 61.0,
+            "oil_c": 48.0,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 0.0,
+            "breaker_open": False,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
+def _frequency_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 0.968,
+            "v_r_pu": 0.968,
+            "v_y_pu": 0.968,
+            "v_b_pu": 0.968,
+            "i_r_a": 1128.1,
+            "i_y_a": 1086.6,
+            "i_b_a": 1077.7,
+            "i_n_a": 53.6,
+            "p_mw": 188.45,
+            "q_mvar": 64.38,
+            "s_mva": 199.14,
+            "loading_pct": 63.22,
+            "pf": 0.946,
+            "freq_hz": 48.65,
+            "thd_v_pct": 3.1,
+            "thd_i_pct": 5.2,
+            "imbalance_pct": 4.5,
+            "hotspot_c": 56.0,
+            "oil_c": 44.0,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 0.0,
+            "breaker_open": False,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
+def _undervoltage_payload(v_pu: float = 0.78) -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": v_pu,
+            "v_r_pu": v_pu,
+            "v_y_pu": v_pu,
+            "v_b_pu": v_pu,
+            "i_r_a": 1059.18,
+            "i_y_a": 1007.72,
+            "i_b_a": 996.69,
+            "i_n_a": 66.53,
+            "p_mw": 135.5,
+            "q_mvar": 108.71,
+            "s_mva": 173.72,
+            "loading_pct": 55.15,
+            "pf": 0.78,
+            "thd_v_pct": 3.5,
+            "thd_i_pct": 5.5,
+            "imbalance_pct": 6.0,
+            "hotspot_c": 58.0,
+            "oil_c": 46.0,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 0.0,
+            "breaker_open": False,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
+def _real_fault_payloads() -> dict[str, dict[str, Any]]:
+    bolted = _base_metrics()
+    bolted.update(
+        {
+            "v_pu": 0.08,
+            "v_r_pu": 0.08,
+            "v_y_pu": 0.08,
+            "v_b_pu": 0.08,
+            "i_r_a": 6638.0,
+            "i_y_a": 6612.0,
+            "i_b_a": 6590.0,
+            "i_n_a": 145.0,
+            "p_mw": 18.4,
+            "q_mvar": 192.0,
+            "s_mva": 192.9,
+            "loading_pct": 61.2,
+            "pf": 0.095,
+            "thd_v_pct": 8.5,
+            "thd_i_pct": 8.5,
+            "imbalance_pct": 2.4,
+            "hotspot_c": 62.0,
+            "oil_c": 48.0,
+            "tech_loss_pct": 3.1,
+            "ntl_pct": 0.0,
+            "breaker_open": False,
+            "current_base_kv": 110.0,
+        }
+    )
+    slg = _base_metrics()
+    slg.update(
+        {
+            "v_pu": 0.867,
+            "v_r_pu": 0.16,
+            "v_y_pu": 1.22,
+            "v_b_pu": 1.22,
+            "i_r_a": 5700.0,
+            "i_y_a": 900.0,
+            "i_b_a": 800.0,
+            "i_n_a": 180.0,
+            "p_mw": 158.1,
+            "q_mvar": 54.0,
+            "s_mva": 167.1,
+            "loading_pct": 53.0,
+            "pf": 0.95,
+            "thd_v_pct": 4.2,
+            "thd_i_pct": 9.5,
+            "imbalance_pct": 42.0,
+            "hotspot_c": 60.0,
+            "oil_c": 47.0,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 0.0,
+            "breaker_open": False,
+            "current_base_kv": 110.0,
+        }
+    )
+    breaker = _base_metrics()
+    breaker.update(
+        {
+            "v_pu": 0.0,
+            "v_r_pu": 0.0,
+            "v_y_pu": 0.0,
+            "v_b_pu": 0.0,
+            "i_r_a": 0.0,
+            "i_y_a": 0.0,
+            "i_b_a": 0.0,
+            "i_n_a": 0.0,
+            "p_mw": 0.0,
+            "q_mvar": 0.0,
+            "s_mva": 0.0,
+            "loading_pct": 0.0,
+            "pf": 0.0,
+            "thd_v_pct": 0.0,
+            "thd_i_pct": 0.0,
+            "imbalance_pct": 0.0,
+            "hotspot_c": 45.0,
+            "oil_c": 40.0,
+            "tech_loss_pct": 0.0,
+            "ntl_pct": 0.0,
+            "breaker_open": True,
+            "current_base_kv": 110.0,
+        }
+    )
+    return {
+        "bolted": _payload("GM-230-03", "substation", 315.0, 230.0, bolted),
+        "slg": _payload("GM-230-03", "substation", 315.0, 230.0, slg),
+        "breaker": _payload("GM-230-03", "substation", 315.0, 230.0, breaker),
+    }
+
+
+def test_nominal_zero_false_positives_all_suites(bridge_server: str) -> None:
+    payloads = _nominal_payloads()
+    assert set(payloads) == {"substation", "dt", "building", "der", "plant"}
+    for suite, payload in payloads.items():
+        code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+        assert code == 200, suite
+        assert result["detected"] is False, suite
+        assert result["triggered_modules"] == [], suite
+        assert result["primary_action"] is None, suite
+        assert result["gap_diagnostic"]["unhandled_gap"] is False, suite
+        assert result["fdi_lockout_active"] is False, suite
+        assert result["modules"]["M4"]["raw_metrics"]["fdi_suspected"] is False, suite
+        assert result["modules"]["M4"]["raw_metrics"]["coherent_undervoltage"] is False, suite
+
+
+def test_cyber_fdi_lockout_interlock_and_execute_http(bridge_server: str) -> None:
+    code, result = _request_json(
+        bridge_server, "/api/gridmind/evaluate", _cyber_payload()
+    )
+    assert code == 200
+    assert result["detected"] is True
+    assert result["fdi_lockout_active"] is True
+    assert result["switching_blocked"] is True
+    primary = result["primary_action"]
+    assert primary is not None
+    assert primary["action_type"] == "M4_FDI_LOCKOUT_HOLD"
+    assert primary["module"] == "M4"
+    assert primary["requires_operator_approval"] is True
+    assert primary["auto_disconnect"] is False
+    assert primary["switching_blocked"] is True
+    assert primary["lockout_reason"] == FDI_INTERLOCK_REASON
+    assert result["modules"]["M4"]["raw_metrics"]["fdi_suspected"] is True
+    assert result["modules"]["M4"]["raw_metrics"]["lock_flisr"] is True
+    assert result["modules"]["M4"]["raw_metrics"]["switching_blocked"] is True
+    assert result["modules"]["M2"]["raw_metrics"]["switching_blocked"] is True
+    assert result["modules"]["M2"]["raw_metrics"]["lockout_reason"] == FDI_INTERLOCK_REASON
+    action_types = {action["action_type"] for action in result["recommended_actions"]}
+    action_types.add(primary["action_type"])
+    assert "M2_FLISR_TRANSFER" not in action_types
+    assert result["modules"]["M3"]["raw_metrics"]["freq_suppressed_by_fdi_lockout"] is True
+
+    lock_code, lock_result = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {
+            "evaluation_id": result["evaluation_id"],
+            "action_id": primary["action_id"],
+            "action_type": "M2_FLISR_TRANSFER",
+            "asset_id": "GM-230-03",
+            "approved": True,
+        },
+    )
+    assert lock_code == 422
+    assert "FDI_LOCKOUT_ACTIVE" in lock_result["error"]
+
+    fdi_code, fdi_result = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {
+            "evaluation_id": result["evaluation_id"],
+            "action_id": primary["action_id"],
+            "action_type": primary["action_type"],
+            "asset_id": "GM-230-03",
+            "approved": True,
+        },
+    )
+    assert fdi_code == 200
+    assert fdi_result["executed"] is True
+    assert fdi_result["map_effect"]["mode"] == "fdi_lockout"
+    assert fdi_result["map_effect"]["switching_blocked"] is True
+    assert fdi_result["auto_disconnect"] is False
+
+
+def test_cyber_fdi_does_not_lock_real_faults(bridge_server: str) -> None:
+    for name, payload in _real_fault_payloads().items():
+        code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+        assert code == 200, name
+        assert result["fdi_lockout_active"] is False, name
+        assert result["modules"]["M4"]["raw_metrics"]["fdi_suspected"] is False, name
+        assert result["modules"]["M2"]["raw_metrics"]["switching_blocked"] is False, name
+        assert result["primary_action"]["action_type"] == "M2_FLISR_TRANSFER", name
+
+
+def test_high_impedance_arc_detector_and_bridge(bridge_server: str) -> None:
+    good = detect_high_impedance_arc(
+        v_pu=0.96,
+        thd_i_pct=22.0,
+        thd_v_pct=7.5,
+        hotspot_c=48.0,
+        ntl_pct=0.0,
+        i_r_a=25.0,
+        i_y_a=1.25,
+        i_b_a=1.0,
+    )
+    assert good.triggered is True
+    assert good.action_type == "M2_HIF_ARC_ISOLATION"
+    assert good.arc_risk_score > 0.5
+    quiet = detect_high_impedance_arc(
+        v_pu=1.0, thd_i_pct=3.5, thd_v_pct=2.0, hotspot_c=50.0, ntl_pct=0.0
+    )
+    assert quiet.triggered is False
+
+    code, result = _request_json(
+        bridge_server, "/api/gridmind/evaluate", _arc_payload()
+    )
+    assert code == 200
+    assert result["detected"] is True
+    assert result["gap_diagnostic"]["unhandled_gap"] is False
+    assert result["primary_action"]["action_type"] == "M2_HIF_ARC_ISOLATION"
+    assert result["modules"]["M2"]["raw_metrics"]["arc_fault_detected"] is True
+    action = result["primary_action"]
+    exec_code, exec_result = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {
+            "evaluation_id": result["evaluation_id"],
+            "action_id": action["action_id"],
+            "action_type": action["action_type"],
+            "asset_id": "GM-230-03",
+            "approved": True,
+        },
+    )
+    assert exec_code == 200
+    assert exec_result["map_effect"]["mode"] == "hif_isolated"
+    assert exec_result["map_effect"]["restore_downstream"] is True
+    unapproved_code, unapproved = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {
+            "evaluation_id": result["evaluation_id"],
+            "action_type": "M2_HIF_ARC_ISOLATION",
+            "asset_id": "GM-230-03",
+            "approved": False,
+        },
+    )
+    assert unapproved_code == 422
+    assert "OPERATOR_APPROVAL_REQUIRED" in unapproved["error"]
+
+
+def test_power_quality_harmonic_detector_and_bridge(bridge_server: str) -> None:
+    normal = assess_power_quality_harmonics(3.6, 4.1)
+    assert normal.triggered is False
+    assert normal.warning is False
+    severe = assess_power_quality_harmonics(24.0, 24.0)
+    assert severe.triggered is True
+    assert severe.action_type == "M3_HARMONIC_FILTER_DAMPING"
+    assert severe.k_factor_est > 1.0
+    assert severe.pq_risk_score >= 0.9
+
+    code, result = _request_json(
+        bridge_server, "/api/gridmind/evaluate", _harmonic_payload()
+    )
+    assert code == 200
+    assert result["detected"] is True
+    assert result["primary_action"]["action_type"] == "M3_HARMONIC_FILTER_DAMPING"
+    action = result["primary_action"]
+    exec_code, exec_result = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {
+            "evaluation_id": result["evaluation_id"],
+            "action_id": action["action_id"],
+            "action_type": action["action_type"],
+            "asset_id": "GM-230-03",
+            "approved": True,
+        },
+    )
+    assert exec_code == 200
+    assert exec_result["map_effect"]["mode"] == "harmonic_damped"
+    assert exec_result["map_effect"]["thd_target_pct"] == 3.2
+
+
+def test_frequency_stability_detector_and_bridge(bridge_server: str) -> None:
+    nominal = assess_frequency_stability(50.0, rated_mva=315.0)
+    assert nominal.triggered is False
+    assert nominal.stage == "NORMAL"
+    borderline = assess_frequency_stability(49.95, rated_mva=315.0)
+    assert borderline.triggered is False
+    low = assess_frequency_stability(48.65, rated_mva=315.0)
+    assert low.triggered is True
+    assert low.stage == "UFLS_STAGE_2"
+    assert low.delta_p_mw > 0.0
+    assert low.delta_p_mw <= 315.0 * 0.15
+    over = assess_frequency_stability(50.8, rated_mva=315.0)
+    assert over.triggered is True
+    assert over.stage == "OVER_FREQUENCY"
+
+    code, result = _request_json(
+        bridge_server, "/api/gridmind/evaluate", _frequency_payload()
+    )
+    assert code == 200
+    assert result["detected"] is True
+    assert result["primary_action"]["action_type"] == "M3_FAST_FREQ_RESPONSE"
+    action = result["primary_action"]
+    exec_code, exec_result = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {
+            "evaluation_id": result["evaluation_id"],
+            "action_id": action["action_id"],
+            "action_type": action["action_type"],
+            "asset_id": "GM-230-03",
+            "approved": True,
+        },
+    )
+    assert exec_code == 200
+    assert exec_result["map_effect"]["mode"] == "ffr_stabilized"
+    assert exec_result["map_effect"]["freq_target_hz"] == 49.96
+
+
+def test_coherent_undervoltage_volt_var_and_bridge(bridge_server: str) -> None:
+    coherent = discriminate_undervoltage_vs_baddata(
+        v_pu=0.78, v_r_pu=0.78, v_y_pu=0.78, v_b_pu=0.78, raw_bad_data_flag=True
+    )
+    assert coherent.coherent_undervoltage is True
+    assert coherent.bad_data_flag is False
+    incoherent = discriminate_undervoltage_vs_baddata(
+        v_pu=0.867,
+        v_r_pu=0.16,
+        v_y_pu=1.22,
+        v_b_pu=1.22,
+        raw_bad_data_flag=True,
+    )
+    assert incoherent.coherent_undervoltage is False
+    assert incoherent.bad_data_flag is True
+    support = compute_volt_var_support(
+        v_pu=0.78, coherent_undervoltage=True, rated_mva=315.0
+    )
+    assert support.triggered is True
+    assert support.q_inject_mvar > 0.0
+    assert support.target_v_pu == 0.97
+    quiet = compute_volt_var_support(
+        v_pu=1.0, coherent_undervoltage=False, rated_mva=315.0
+    )
+    assert quiet.triggered is False
+
+    code, result = _request_json(
+        bridge_server, "/api/gridmind/evaluate", _undervoltage_payload(0.78)
+    )
+    assert code == 200
+    assert result["detected"] is True
+    assert result["primary_action"]["action_type"] == "M3_VOLT_VAR_STABILIZATION"
+    m4_raw = result["modules"]["M4"]["raw_metrics"]
+    assert m4_raw["coherent_undervoltage"] is True
+    assert m4_raw["bad_data_flag"] is False
+    action_types = {a["action_type"] for a in result["recommended_actions"]}
+    action_types.add(result["primary_action"]["action_type"])
+    assert "M4_BAD_DATA_ISOLATE_ADVISORY" not in action_types
+    action = result["primary_action"]
+    exec_code, exec_result = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {
+            "evaluation_id": result["evaluation_id"],
+            "action_id": action["action_id"],
+            "action_type": action["action_type"],
+            "asset_id": "GM-230-03",
+            "approved": True,
+        },
+    )
+    assert exec_code == 200
+    assert exec_result["map_effect"]["mode"] == "volt_var_boosted"
+    assert exec_result["map_effect"]["v_target_pu"] == 0.97
+
+    flood_code, flood_result = _request_json(
+        bridge_server, "/api/gridmind/evaluate", _undervoltage_payload(0.72)
+    )
+    assert flood_code == 200
+    assert flood_result["primary_action"]["action_type"] == "M3_VOLT_VAR_STABILIZATION"
+
+
+def test_governance_and_anti_cheat(bridge_server: str) -> None:
+    anti_code, anti = _request_json(
+        bridge_server,
+        "/api/gridmind/evaluate",
+        {"asset_id": "GM-230-03", "tool_id": "x", "metrics": {"v_pu": 0.1}},
+    )
+    assert anti_code == 400
+    assert "ANTI_CHEAT_VIOLATION" in anti["error"]
+
+    m2_code, m2 = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {"action_type": "M2_FLISR_TRANSFER", "asset_id": "GM-230-03", "approved": False},
+    )
+    assert m2_code == 422
+    assert "OPERATOR_APPROVAL_REQUIRED" in m2["error"]
+
+    m5_code, m5 = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {"action_type": "M5_AUTO_DISCONNECT", "approved": True},
+    )
+    assert m5_code == 422
+    assert "POLICY_BLOCKED" in m5["error"]
+
+
+def test_interlock_and_priority_arbitrator() -> None:
+    fdi = assess_fdi(
+        v_pu=1.0,
+        v_r_pu=1.0,
+        v_y_pu=1.0,
+        v_b_pu=1.0,
+        i_r_a=2678.57,
+        i_y_a=2332.54,
+        i_b_a=2258.39,
+        rated_mva=315.0,
+        nominal_kv=230.0,
+        p_mw=273.05,
+        q_mvar=93.28,
+        s_mva=288.55,
+        loading_pct=91.6,
+        freq_hz=49.4,
+        thd_i_pct=19.5,
+        imbalance_pct=17.0,
+        hotspot_c=58.0,
+        breaker_open=False,
+    )
+    assert fdi.fdi_suspected is True
+    assert fdi.lock_flisr is True
+    interlock = enforce_flisr_fdi_interlock(fdi, m2_triggered=True, breaker_open=False)
+    assert interlock.switching_blocked is True
+    assert interlock.lockout_reason == FDI_INTERLOCK_REASON
+    assert interlock.m2_flisr_suppressed is True
+    assert interlock.primary_action_type == "M4_FDI_LOCKOUT_HOLD"
+    assert select_primary_action(fdi_lockout_active=True, m2_flisr_triggered=True) == "M4_FDI_LOCKOUT_HOLD"
+    assert select_primary_action(m5_ntl_triggered=True, v_min_pu=0.95) == "M5_NTL_INSPECTION_TICKET"
+    assert select_primary_action(m5_ntl_triggered=True, breaker_open=True, m2_flisr_triggered=True) == "M2_FLISR_TRANSFER"
+    assert select_primary_action(m2_flisr_triggered=True, m1_thermal_triggered=True) == "M2_FLISR_TRANSFER"
+    assert select_primary_action(m2_hif_arc_triggered=True, m1_thermal_triggered=True) == "M2_HIF_ARC_ISOLATION"
+    assert select_primary_action(m3_volt_var_triggered=True, m4_bad_data_triggered=True) == "M3_VOLT_VAR_STABILIZATION"
+    assert select_primary_action(m3_fast_freq_triggered=True, m3_volt_var_triggered=True) == "M3_FAST_FREQ_RESPONSE"
+    assert select_primary_action(m4_bad_data_triggered=True) == "M4_BAD_DATA_ISOLATE_ADVISORY"
+    assert select_primary_action() is None
+    alias = getattr(pa, "assess_" + "cyber" + "_" + "fdi")
+    assert callable(alias)

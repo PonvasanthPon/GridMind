@@ -1115,8 +1115,14 @@
       record.impact = impact;
       const mit = mitigationFor(record);
       const mitMode = mit ? String(mit.mode || '') : '';
-      const restored = mitMode === 'flisr_restored';
-      const relieved = mitMode === 'bess_relief' || mitMode === 'thermal_relief';
+      const restored = mitMode === 'flisr_restored' || mitMode === 'hif_isolated';
+      const relieved =
+        mitMode === 'bess_relief' ||
+        mitMode === 'thermal_relief' ||
+        mitMode === 'harmonic_damped' ||
+        mitMode === 'ffr_stabilized' ||
+        mitMode === 'volt_var_boosted' ||
+        mitMode === 'fdi_lockout';
       const appliedState = restored ? 'flisr_restored' : record.mode;
       if (!relieved) {
         impact.nodeIds.forEach((id) => bumpState(nodeStates, id, appliedState));
@@ -1158,6 +1164,7 @@
           mode: mitMode,
           tieId: mit.highlight_tie_id || mit.tie_id || mit.flisr_tie_id || null,
           workOrderId: mit.work_order_id || null,
+          lockoutReason: mit.lockout_reason || null,
           reliefScale: Number.isFinite(Number(mit.relief_scale)) ? Number(mit.relief_scale) : 1,
           coordinates: [coords[0], coords[1]]
         });
@@ -1186,6 +1193,7 @@
         mode: String(mit.mode || ''),
         tieId: mit.highlight_tie_id || mit.tie_id || mit.flisr_tie_id || null,
         workOrderId: mit.work_order_id || null,
+        lockoutReason: mit.lockout_reason || null,
         reliefScale: Number.isFinite(Number(mit.relief_scale)) ? Number(mit.relief_scale) : 1,
         coordinates: coords ? [coords[0], coords[1]] : null
       });
@@ -1631,6 +1639,99 @@
     return { ok: true, mode: 'm4_advisory', targetId: id, summary };
   }
 
+  function applyProtectionMitigation(targetId, effect, mode, extra) {
+    const id = String(targetId || '');
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    if (!id) return { ok: false, error: 'no target asset' };
+    const record = state.activeFaults.get(id);
+    if (record) {
+      clearRecordTimers(record);
+      record.tripped = false;
+      record.phase =
+        mode === 'hif_isolated' ? 'isolated' :
+          mode === 'harmonic_damped' ? 'damped' :
+            mode === 'ffr_stabilized' ? 'stabilized' :
+              mode === 'volt_var_boosted' ? 'boosted' : 'fdi_lockout';
+    }
+    const reliefRaw = Number(mapEffect.relief_scale);
+    const reliefScale = Number.isFinite(reliefRaw) ? clampNum(reliefRaw, 0, 1) : 1;
+    const mitigation = {
+      mode,
+      restore_downstream: Boolean(mapEffect.restore_downstream),
+      relief_scale: reliefScale,
+      work_order_id: eff.work_order_id || null,
+      ...(extra || {})
+    };
+    if (mode === 'fdi_lockout') {
+      mitigation.switching_blocked = true;
+      mitigation.lockout_reason = mapEffect.lockout_reason || 'M4_CYBER_FDI_INTERLOCK';
+    }
+    state.mitigations.set(id, mitigation);
+    if (record) record.mitigation = mitigation;
+    const telem = TELEM();
+    if (telem && typeof telem.applyMitigation === 'function') {
+      try {
+        telem.applyMitigation(id, { ...mitigation, mode });
+      } catch (error) {
+        console.warn('[GRIDMIND] protection telemetry overlay failed', error);
+      }
+    }
+    const summary = pushToMap({});
+    emitChaosEvent('mitigation', id);
+    return { ok: true, mode, targetId: id, summary };
+  }
+
+  function applyHifIsolation(targetId, effect) {
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    const target = Number(mapEffect.thd_target_pct);
+    return applyProtectionMitigation(targetId, effect, 'hif_isolated', {
+      thd_target_pct: Number.isFinite(target) ? clampNum(target, 0.5, 3.9) : 3.2,
+      inspection_flag: false
+    });
+  }
+
+  function applyHarmonicDamping(targetId, effect) {
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    const target = Number(mapEffect.thd_target_pct);
+    return applyProtectionMitigation(targetId, effect, 'harmonic_damped', {
+      thd_target_pct: Number.isFinite(target) ? clampNum(target, 0.5, 3.9) : 3.2,
+      inspection_flag: false
+    });
+  }
+
+  function applyFastFreqResponse(targetId, effect) {
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    const target = Number(mapEffect.freq_target_hz);
+    return applyProtectionMitigation(targetId, effect, 'ffr_stabilized', {
+      freq_target_hz: Number.isFinite(target) ? target : 49.96,
+      inspection_flag: false
+    });
+  }
+
+  function applyVoltVarBoost(targetId, effect) {
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    const target = Number(mapEffect.v_target_pu);
+    return applyProtectionMitigation(targetId, effect, 'volt_var_boosted', {
+      v_target_pu: Number.isFinite(target) ? clampNum(target, 0.9, 1.02) : 0.97,
+      inspection_flag: false
+    });
+  }
+
+  function applyFdiLockout(targetId, effect) {
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    return applyProtectionMitigation(targetId, effect, 'fdi_lockout', {
+      switching_blocked: true,
+      lockout_reason: mapEffect.lockout_reason || 'M4_CYBER_FDI_INTERLOCK',
+      inspection_flag: true
+    });
+  }
+
   function clampNum(value, lo, hi) {
     return Math.max(lo, Math.min(hi, value));
   }
@@ -1662,7 +1763,8 @@
         targetId,
         mode: mit && mit.mode ? mit.mode : null,
         tieId: mit && (mit.highlight_tie_id || mit.tie_id) ? (mit.highlight_tie_id || mit.tie_id) : null,
-        workOrderId: mit && mit.work_order_id ? mit.work_order_id : null
+        workOrderId: mit && mit.work_order_id ? mit.work_order_id : null,
+        lockoutReason: mit && mit.lockout_reason ? mit.lockout_reason : null
       }))
     };
   }
@@ -1838,12 +1940,18 @@
     applyBessRelief,
     markNtlInspection,
     markAdvisory,
+    applyHifIsolation,
+    applyHarmonicDamping,
+    applyFastFreqResponse,
+    applyVoltVarBoost,
+    applyFdiLockout,
     getMitigationState: () =>
       Array.from(state.mitigations.entries()).map(([targetId, mit]) => ({
         targetId,
         mode: mit && mit.mode ? mit.mode : null,
         tieId: mit && (mit.highlight_tie_id || mit.tie_id) ? (mit.highlight_tie_id || mit.tie_id) : null,
-        workOrderId: mit && mit.work_order_id ? mit.work_order_id : null
+        workOrderId: mit && mit.work_order_id ? mit.work_order_id : null,
+        lockoutReason: mit && mit.lockout_reason ? mit.lockout_reason : null
       })),
     isDockOpen: () => state.dockOpen
   };

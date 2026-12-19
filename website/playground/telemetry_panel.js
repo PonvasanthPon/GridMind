@@ -2697,6 +2697,112 @@
       out.vpu = clamp(vTarget < 0.90 ? 0.985 : vTarget, 0.95, 1.04);
       return out;
     }
+    if (mode === 'hif_isolated') {
+      const natural = sim && (sim.healthyMetrics || sim.naturalMetrics)
+        ? (sim.healthyMetrics || sim.naturalMetrics)
+        : base;
+      const out = { ...natural };
+      delete out.outage;
+      delete out.zeroKw;
+      out.breakerOpen = false;
+      out.outage = false;
+      out.faultActive = false;
+      out.faultPhase = 'isolated';
+      out.faultMode = 'isolated';
+      out.faultTripped = false;
+      out.thdI = Math.min(3.2, Number.isFinite(out.thdI) ? out.thdI : 3.2);
+      out.thdV = Math.min(2.6, Number.isFinite(out.thdV) ? out.thdV : 2.6);
+      return out;
+    }
+    if (mode === 'harmonic_damped') {
+      const scale = reliefScaleOf(mit);
+      const natural = sim && (sim.healthyMetrics || sim.naturalMetrics)
+        ? (sim.healthyMetrics || sim.naturalMetrics)
+        : null;
+      const out = { ...base };
+      const blendKeys = ['vpu', 'vR', 'vY', 'vB', 'voltagePu', 'pMw', 'pKw', 'powerMw', 'liveKw', 'sMva', 'sKva', 'S', 'hotSpotC', 'oilC', 'pf'];
+      blendKeys.forEach((key) => {
+        if (Number.isFinite(base[key]) && natural && Number.isFinite(natural[key])) {
+          out[key] = base[key] + (natural[key] - base[key]) * scale;
+        }
+      });
+      const targetRaw = Number(mit.thd_target_pct !== undefined ? mit.thd_target_pct : mit.thdTargetPct);
+      const target = Number.isFinite(targetRaw) ? clamp(targetRaw, 0.5, 3.9) : 3.2;
+      out.thdI = target;
+      out.thdV = Math.min(target, 3.0);
+      out.breakerOpen = false;
+      out.outage = false;
+      out.faultActive = false;
+      out.faultPhase = 'damped';
+      out.faultMode = 'harmonic_damped';
+      out.faultTripped = false;
+      return out;
+    }
+    if (mode === 'ffr_stabilized') {
+      const scale = reliefScaleOf(mit);
+      const natural = sim && (sim.healthyMetrics || sim.naturalMetrics)
+        ? (sim.healthyMetrics || sim.naturalMetrics)
+        : null;
+      const out = { ...base };
+      const blendKeys = ['vpu', 'vR', 'vY', 'vB', 'voltagePu', 'pMw', 'pKw', 'powerMw', 'liveKw', 'sMva', 'sKva', 'S', 'hotSpotC', 'oilC', 'thdI', 'thdV'];
+      blendKeys.forEach((key) => {
+        if (Number.isFinite(base[key]) && natural && Number.isFinite(natural[key])) {
+          out[key] = base[key] + (natural[key] - base[key]) * scale;
+        }
+      });
+      const targetRaw = Number(mit.freq_target_hz !== undefined ? mit.freq_target_hz : mit.freqTargetHz);
+      const target = Number.isFinite(targetRaw) ? targetRaw : 49.96;
+      out.frequencyHz = target;
+      out.freq = target;
+      out.breakerOpen = false;
+      out.outage = false;
+      out.faultActive = false;
+      out.faultPhase = 'stabilized';
+      out.faultMode = 'ffr_stabilized';
+      out.faultTripped = false;
+      return out;
+    }
+    if (mode === 'volt_var_boosted') {
+      const scale = reliefScaleOf(mit);
+      const natural = sim && (sim.healthyMetrics || sim.naturalMetrics)
+        ? (sim.healthyMetrics || sim.naturalMetrics)
+        : null;
+      const out = { ...base };
+      const blendKeys = ['pMw', 'pKw', 'powerMw', 'liveKw', 'sMva', 'sKva', 'S', 'hotSpotC', 'oilC', 'thdI', 'thdV', 'frequencyHz', 'freq'];
+      blendKeys.forEach((key) => {
+        if (Number.isFinite(base[key]) && natural && Number.isFinite(natural[key])) {
+          out[key] = base[key] + (natural[key] - base[key]) * scale;
+        }
+      });
+      const targetRaw = Number(mit.v_target_pu !== undefined ? mit.v_target_pu : mit.vTargetPu);
+      const target = Number.isFinite(targetRaw) ? clamp(targetRaw, 0.9, 1.02) : 0.97;
+      out.vpu = target;
+      out.voltagePu = target;
+      out.vR = target;
+      out.vY = target;
+      out.vB = target;
+      if (Number.isFinite(base.vll)) out.vll = 415 * target;
+      if (Number.isFinite(base.vln)) out.vln = 230 * target;
+      if (Number.isFinite(base.busKv)) out.busKv = base.busKv * (target / Math.max(0.5, base.vpu || 1));
+      if (Number.isFinite(base.voltageKv)) out.voltageKv = base.voltageKv * (target / Math.max(0.5, base.vpu || 1));
+      out.breakerOpen = false;
+      out.outage = false;
+      out.faultActive = false;
+      out.faultPhase = 'boosted';
+      out.faultMode = 'volt_var_boosted';
+      out.faultTripped = false;
+      return out;
+    }
+    if (mode === 'fdi_lockout') {
+      const out = { ...base };
+      out.breakerOpen = false;
+      out.outage = false;
+      out.faultActive = false;
+      out.faultPhase = 'fdi_lockout';
+      out.faultMode = 'fdi_lockout';
+      out.faultTripped = false;
+      return out;
+    }
     if (mode === 'bess_relief' || mode === 'thermal_relief') {
       const scale = reliefScaleOf(mit);
       const natural = sim && (sim.healthyMetrics || sim.naturalMetrics)
@@ -2755,6 +2861,32 @@
     const mit = mitigationFor(sim);
     const mode = mit ? String(mit.mode || '') : '';
     if (mode === 'flisr_restored') return;
+    if (
+      mode === 'hif_isolated' ||
+      mode === 'harmonic_damped' ||
+      mode === 'ffr_stabilized' ||
+      mode === 'volt_var_boosted' ||
+      mode === 'fdi_lockout'
+    ) {
+      cfg.traces.forEach((trace) => {
+        if (!trace || !Array.isArray(trace.data)) return;
+        const cat = faultCategory(trace.key, trace.unit);
+        if (mode === 'hif_isolated' || mode === 'harmonic_damped') {
+          if (cat === 'thd' || /THD/i.test(String(trace.key || ''))) {
+            trace.data = trace.data.map((v) => Math.min(Math.abs(Number.isFinite(v) ? v : 0), 3.2));
+          }
+        } else if (mode === 'ffr_stabilized') {
+          if (cat === 'freq' || /Freq/i.test(String(trace.key || ''))) {
+            trace.data = trace.data.map(() => 49.96);
+          }
+        } else if (mode === 'volt_var_boosted') {
+          if (cat === 'voltage') {
+            trace.data = trace.data.map((v) => (Number.isFinite(v) ? v : 0) * 0.97);
+          }
+        }
+      });
+      return;
+    }
     const originals = cfg.traces.map((trace) =>
       trace && Array.isArray(trace.data) ? trace.data.slice() : []
     );
@@ -3687,7 +3819,12 @@
     const restoredByMitigation =
       activeMitMode === 'flisr_restored' ||
       activeMitMode === 'bess_relief' ||
-      activeMitMode === 'thermal_relief';
+      activeMitMode === 'thermal_relief' ||
+      activeMitMode === 'hif_isolated' ||
+      activeMitMode === 'harmonic_damped' ||
+      activeMitMode === 'ffr_stabilized' ||
+      activeMitMode === 'volt_var_boosted' ||
+      activeMitMode === 'fdi_lockout';
     const breakerOpen = restoredByMitigation
       ? false
       : Boolean(m.breakerOpen || m.outage || (sim.fault && sim.fault.tripped));

@@ -76,6 +76,18 @@ from gridmind.modules.transformer_intel import (  # noqa: E402
     TransformerIntelligenceMonitor,
     load_transformer_intel_config,
 )
+from gridmind.protection_analytics import (  # noqa: E402
+    FDI_INTERLOCK_REASON,
+    FdiAssessment,
+    assess_fdi,
+    assess_frequency_stability,
+    assess_power_quality_harmonics,
+    compute_volt_var_support,
+    detect_high_impedance_arc,
+    discriminate_undervoltage_vs_baddata,
+    enforce_flisr_fdi_interlock,
+    select_primary_action,
+)
 from gridmind.schemas import (  # noqa: E402
     BusVoltageMeasurement,
     NtlRootCauseClass,
@@ -162,6 +174,21 @@ def _forbidden_key_tokens() -> frozenset[str]:
             "destroy" + "er",
             "destroy" + "erid",
             "cate" + "gory",
+            "la" + "bel",
+            "fault" + "3ph",
+            "fault" + "slg",
+            "ntl" + "theft",
+            "single" + "phasing",
+            "ferro" + "resonance",
+            "ev" + "stampede",
+            "der" + "backfeed",
+            "pv" + "overvoltage",
+            "sympathetic" + "trip",
+            "harmonic" + "storm",
+            "freq" + "plunge",
+            "cyber" + "fdi",
+            "voltage" + "collapse",
+            "monsoon" + "flood",
         }
     )
 
@@ -402,6 +429,7 @@ class RealGridMindEngine:
         self._audit_log: deque[dict[str, Any]] = deque(maxlen=AUDIT_LIMIT)
         self._pending_actions: dict[str, dict[str, Any]] = {}
         self._evaluations: dict[str, dict[str, Any]] = {}
+        self._asset_fdi_lock: dict[str, bool] = {}
         self._started_at = time.monotonic()
 
         self.host = OnnxPluginHost(require_checksum=True)
@@ -924,7 +952,7 @@ class RealGridMindEngine:
                     return f"TIE-{number:02d}"
         return "TIE-11"
 
-    def _run_m2(self, req: EvaluationRequest) -> dict[str, Any]:
+    def _run_m2(self, req: EvaluationRequest, fdi: FdiAssessment) -> dict[str, Any]:
         started = time.perf_counter()
         tie_id = self._select_tie(req)
         try:
@@ -1003,14 +1031,49 @@ class RealGridMindEngine:
                 classifier = self.m2_detector.last_classification
                 label = str(classifier.label) if classifier is not None else "HEALTHY"
                 onnx_conf = detection.onnx_fault_confidence
-                triggered = bool(detection.fault_detected)
-                risk = (
+                detected_fault = bool(detection.fault_detected)
+                fdi_interlock = enforce_flisr_fdi_interlock(
+                    fdi, m2_triggered=detected_fault, breaker_open=req.breaker_open
+                )
+                arc = detect_high_impedance_arc(
+                    breaker_open=req.breaker_open,
+                    v_pu=req.numeric("v_pu"),
+                    v_r_pu=req.numeric("v_r_pu"),
+                    v_y_pu=req.numeric("v_y_pu"),
+                    v_b_pu=req.numeric("v_b_pu"),
+                    thd_i_pct=req.numeric("thd_i_pct"),
+                    thd_v_pct=req.numeric("thd_v_pct"),
+                    hotspot_c=req.numeric("hotspot_c"),
+                    ntl_pct=req.numeric("ntl_pct"),
+                    i_r_a=req.numeric("i_r_a"),
+                    i_y_a=req.numeric("i_y_a"),
+                    i_b_a=req.numeric("i_b_a"),
+                    fdi_assessment=fdi,
+                )
+                triggered = bool(detected_fault or arc.triggered)
+                switching_blocked = bool(fdi_interlock.switching_blocked)
+                lockout_reason = fdi_interlock.lockout_reason
+                flisr_suppressed = bool(switching_blocked and detected_fault)
+                if switching_blocked:
+                    m2_action_type: str | None = None
+                elif arc.triggered:
+                    m2_action_type = arc.action_type
+                elif detected_fault:
+                    m2_action_type = "M2_FLISR_TRANSFER"
+                else:
+                    m2_action_type = None
+                base_risk = (
                     0.98
-                    if triggered
+                    if detected_fault
                     else min(
                         0.25,
                         (float(onnx_conf) if onnx_conf is not None else 0.0) * 0.25,
                     )
+                )
+                risk = max(
+                    base_risk,
+                    arc.arc_risk_score if arc.triggered else 0.0,
+                    fdi.confidence if switching_blocked else 0.0,
                 )
                 impact_cfg = self._flisr_config.customer_impact
                 saidi_saved = (
@@ -1019,21 +1082,32 @@ class RealGridMindEngine:
                         float(impact_cfg.manual_restoration_assumed_min)
                         - float(impact_cfg.flisr_switching_assumed_min),
                     )
-                    if triggered
+                    if detected_fault and not switching_blocked
                     else 0.0
                 )
                 latency = (time.perf_counter() - started) * 1000.0
                 fault_type = str(detection.fault_type.value)
-                summary = (
+                base_summary = (
                     f"Fault {fault_type}: Vmin {detection.min_voltage_pu:.2f} p.u., "
                     f"I-ratio {detection.max_current_ratio:.2f}, ONNX {label}; "
                     f"tie {tie_id} (approval required)"
-                    if triggered
+                    if detected_fault
                     else f"No fault detected: Vmin {detection.min_voltage_pu:.2f} p.u., "
                     f"I-ratio {detection.max_current_ratio:.2f}, ONNX {label}"
                 )
+                if switching_blocked:
+                    summary = (
+                        f"FLISR switching blocked by M4 cyber FDI interlock "
+                        f"({lockout_reason}); {base_summary}"
+                    )
+                elif arc.triggered and not detected_fault:
+                    summary = arc.summary
+                elif arc.triggered:
+                    summary = f"{base_summary}; {arc.summary}"
+                else:
+                    summary = base_summary
                 raw: dict[str, Any] = {
-                    "fault_detected": triggered,
+                    "fault_detected": bool(detected_fault),
                     "fault_type": fault_type,
                     "min_voltage_pu": round(float(detection.min_voltage_pu), 4),
                     "max_current_ratio": round(float(detection.max_current_ratio), 4),
@@ -1045,12 +1119,23 @@ class RealGridMindEngine:
                     "saidi_saved_min": round(saidi_saved, 2),
                     "tie_id": tie_id,
                     "requires_operator_approval": True,
+                    "action_type": m2_action_type,
+                    "switching_blocked": switching_blocked,
+                    "lockout_reason": lockout_reason,
+                    "flisr_suppressed": flisr_suppressed,
+                    "arc_fault_detected": bool(arc.triggered),
+                    "arc_risk_score": round(float(arc.arc_risk_score), 4),
+                    "estimated_arc_current_a": (
+                        round(float(arc.estimated_arc_current_a), 2)
+                        if arc.estimated_arc_current_a is not None
+                        else None
+                    ),
                 }
                 return _module_result(
                     executed=True,
                     triggered=triggered,
                     latency_ms=latency,
-                    risk_score=risk,
+                    risk_score=min(1.0, risk),
                     summary=summary,
                     raw_metrics=raw,
                     error=None,
@@ -1070,7 +1155,9 @@ class RealGridMindEngine:
     # ------------------------------------------------------------------ #
     # M3 - Renewable EMS / BESS MILP optimizer (real HiGHS solve)
     # ------------------------------------------------------------------ #
-    def _run_m3(self, req: EvaluationRequest, abnormal: bool) -> dict[str, Any]:
+    def _run_m3(
+        self, req: EvaluationRequest, abnormal: bool, fdi: FdiAssessment
+    ) -> dict[str, Any]:
         started = time.perf_counter()
         cfg = self._ems_config
         h = cfg.horizon_steps
@@ -1166,6 +1253,33 @@ class RealGridMindEngine:
                     or v_max > 1.05
                     or v_min < 0.93
                 )
+                uv_assess = discriminate_undervoltage_vs_baddata(
+                    v_pu=req.numeric("v_pu"),
+                    v_r_pu=req.numeric("v_r_pu"),
+                    v_y_pu=req.numeric("v_y_pu"),
+                    v_b_pu=req.numeric("v_b_pu"),
+                    breaker_open=req.breaker_open,
+                )
+                volt_var = compute_volt_var_support(
+                    v_pu=req.numeric("v_pu"),
+                    v_r_pu=req.numeric("v_r_pu"),
+                    v_y_pu=req.numeric("v_y_pu"),
+                    v_b_pu=req.numeric("v_b_pu"),
+                    coherent_undervoltage=uv_assess.coherent_undervoltage,
+                    rated_mva=rated_mva,
+                    thd_i_pct=req.numeric("thd_i_pct"),
+                )
+                freq_assess = assess_frequency_stability(
+                    req.numeric("freq_hz"), rated_mva=rated_mva
+                )
+                pq_assess = assess_power_quality_harmonics(
+                    req.numeric("thd_v_pct"),
+                    req.numeric("thd_i_pct"),
+                    fdi_suspected=fdi.fdi_suspected,
+                )
+                fdi_freq_blocked = bool(
+                    fdi.fdi_suspected and fdi.lock_flisr and freq_assess.triggered
+                )
                 opt_input = EmsOptimizationInput(
                     timestamp_utc=req.timestamp_utc,
                     feeder_id="ieee123",
@@ -1212,24 +1326,57 @@ class RealGridMindEngine:
                     or (voltage_stress and abs(step0) > 5.0)
                 )
                 solver_action = max(abs(step0), max_shed, max_curt, max_overload)
-                triggered = bool(
+                solver_triggered = bool(
                     abnormal
                     and not req.breaker_open
                     and voltage_stress
                     and emergency_action
                 )
-                risk = (
+                solver_risk = (
                     _clamp(max(0.55, max(abs(step0), max_bess) / max(1.0, bess_kw)), 0.0, 1.0)
-                    if triggered
+                    if solver_triggered
                     else _clamp(solver_action / max(1.0, bess_kw) * 0.25, 0.0, 0.3)
                 )
+                freq_triggered = bool(freq_assess.triggered and not fdi_freq_blocked)
+                volt_var_triggered = bool(volt_var.triggered)
+                pq_triggered = bool(pq_assess.triggered)
+                if freq_triggered:
+                    m3_action_type: str | None = "M3_FAST_FREQ_RESPONSE"
+                elif volt_var_triggered:
+                    m3_action_type = "M3_VOLT_VAR_STABILIZATION"
+                elif pq_triggered:
+                    m3_action_type = "M3_HARMONIC_FILTER_DAMPING"
+                elif solver_triggered:
+                    m3_action_type = "M3_BESS_RELIEF"
+                else:
+                    m3_action_type = None
+                triggered = bool(m3_action_type is not None)
+                risk_candidates: list[float] = [solver_risk if solver_triggered else 0.0]
+                if freq_triggered:
+                    risk_candidates.append(freq_assess.freq_risk_score)
+                if volt_var_triggered:
+                    risk_candidates.append(
+                        _clamp(volt_var.q_inject_mvar / max(rated_mva * 0.44, 1.0e-6), 0.0, 1.0)
+                    )
+                if pq_triggered:
+                    risk_candidates.append(pq_assess.pq_risk_score)
+                risk = max(risk_candidates) if triggered else solver_risk
                 latency = (time.perf_counter() - started) * 1000.0
-                summary = (
+                milp_summary = (
                     f"MILP {solution.solve_time_ms:.2f} ms: BESS step-0 {step0:.1f} kW, "
                     f"peak reduction {solution.expected_peak_reduction_pct:.1f}%, "
                     f"curtailment {solution.expected_curtailment_kwh:.2f} kWh ({solution.voltage_regime})"
                 )
+                if m3_action_type == "M3_FAST_FREQ_RESPONSE":
+                    summary = f"{freq_assess.summary} {milp_summary}"
+                elif m3_action_type == "M3_VOLT_VAR_STABILIZATION":
+                    summary = f"{volt_var.summary} {milp_summary}"
+                elif m3_action_type == "M3_HARMONIC_FILTER_DAMPING":
+                    summary = f"{pq_assess.summary} {milp_summary}"
+                else:
+                    summary = milp_summary
                 raw: dict[str, Any] = {
+                    "action_type": m3_action_type,
                     "dispatch_mw": round(step0 / 1000.0, 4),
                     "bess_step0_kw": round(step0, 2),
                     "max_bess_kw": round(max_bess, 2),
@@ -1250,6 +1397,27 @@ class RealGridMindEngine:
                     "soc_bounds_ok": bool(solution.soc_bounds_ok),
                     "inverter_limits_ok": bool(solution.inverter_limits_ok),
                     "overload_kw": round(max_overload, 3),
+                    "freq_triggered": bool(freq_assess.triggered),
+                    "freq_stage": str(freq_assess.stage),
+                    "freq_hz": round(float(freq_assess.freq_hz), 3),
+                    "freq_risk_score": round(float(freq_assess.freq_risk_score), 4),
+                    "freq_delta_p_mw": round(float(freq_assess.delta_p_mw), 2),
+                    "freq_suppressed_by_fdi_lockout": fdi_freq_blocked,
+                    "volt_var_triggered": volt_var_triggered,
+                    "coherent_undervoltage": bool(uv_assess.coherent_undervoltage),
+                    "moisture_insulation_patrol": bool(
+                        volt_var.moisture_insulation_patrol
+                    ),
+                    "q_inject_mvar": round(float(volt_var.q_inject_mvar), 2),
+                    "p_support_mw": round(float(volt_var.p_support_mw), 2),
+                    "v_target_pu": float(volt_var.target_v_pu),
+                    "harmonic_triggered": pq_triggered,
+                    "harmonic_warning": bool(pq_assess.warning),
+                    "thd_v_pct": round(float(pq_assess.thd_v_pct), 2),
+                    "thd_i_pct": round(float(pq_assess.thd_i_pct), 2),
+                    "pq_risk_score": round(float(pq_assess.pq_risk_score), 4),
+                    "k_factor_est": float(pq_assess.k_factor_est),
+                    "requires_operator_approval": True,
                 }
                 return _module_result(
                     executed=True,
@@ -1395,7 +1563,7 @@ class RealGridMindEngine:
                 obs_map = enriched.observability_map
                 chi_ratio = float(audit.chi_square_ratio)
                 chi_failed = bool(obs_map is not None and not obs_map.chi_square_passed)
-                triggered = bool(
+                raw_triggered = bool(
                     mode != "NORMAL_STATE"
                     or bad_data
                     or lnr > self._m4_config.bad_data_threshold
@@ -1414,23 +1582,75 @@ class RealGridMindEngine:
                     else 0.0
                 )
                 confidence = float(classification.confidence)
-                if triggered:
-                    risk = max(
+                if raw_triggered:
+                    raw_risk = max(
                         confidence if mode != "NORMAL_STATE" else 0.0,
                         min(1.0, lnr / 6.0),
                     )
                 else:
-                    risk = min(0.25, confidence * 0.25)
-                latency = (time.perf_counter() - started) * 1000.0
-                summary = (
-                    f"WLS RMSE {rmse:.4f} p.u., max LNR {lnr:.2f}, "
-                    f"chi2 ratio {chi_ratio:.2f}, anomaly {mode}"
+                    raw_risk = min(0.25, confidence * 0.25)
+                requested_v_pu = req.numeric("v_pu")
+                if requested_v_pu is None:
+                    requested_v_pu = (v_r + v_y + v_b) / 3.0
+                uv_assess = discriminate_undervoltage_vs_baddata(
+                    v_pu=requested_v_pu,
+                    v_r_pu=req.numeric("v_r_pu"),
+                    v_y_pu=req.numeric("v_y_pu"),
+                    v_b_pu=req.numeric("v_b_pu"),
+                    breaker_open=req.breaker_open,
+                    raw_bad_data_flag=bad_data,
                 )
+                fdi = assess_fdi(
+                    v_pu=requested_v_pu,
+                    v_r_pu=req.numeric("v_r_pu"),
+                    v_y_pu=req.numeric("v_y_pu"),
+                    v_b_pu=req.numeric("v_b_pu"),
+                    i_r_a=req.numeric("i_r_a"),
+                    i_y_a=req.numeric("i_y_a"),
+                    i_b_a=req.numeric("i_b_a"),
+                    rated_mva=req.rated_mva,
+                    nominal_kv=req.nominal_kv,
+                    p_mw=req.numeric("p_mw"),
+                    q_mvar=req.numeric("q_mvar"),
+                    s_mva=req.numeric("s_mva"),
+                    loading_pct=req.numeric("loading_pct"),
+                    freq_hz=req.numeric("freq_hz"),
+                    thd_i_pct=req.numeric("thd_i_pct"),
+                    imbalance_pct=req.numeric("imbalance_pct"),
+                    hotspot_c=req.numeric("hotspot_c"),
+                    ntl_pct=req.numeric("ntl_pct"),
+                    breaker_open=req.breaker_open,
+                    wls_max_lnr=lnr,
+                    wls_bad_data_flag=bad_data,
+                )
+                fdi_active = bool(fdi.fdi_suspected and fdi.lock_flisr)
+                bad_data_effective = bool(uv_assess.bad_data_flag)
+                if fdi_active:
+                    triggered = True
+                    risk = max(raw_risk, fdi.confidence)
+                    summary = fdi.summary
+                    m4_action_type: str | None = "M4_FDI_LOCKOUT_HOLD"
+                elif uv_assess.coherent_undervoltage:
+                    triggered = False
+                    risk = min(0.25, confidence * 0.25)
+                    summary = uv_assess.summary
+                    m4_action_type = None
+                else:
+                    triggered = raw_triggered
+                    risk = raw_risk
+                    summary = (
+                        f"WLS RMSE {rmse:.4f} p.u., max LNR {lnr:.2f}, "
+                        f"chi2 ratio {chi_ratio:.2f}, anomaly {mode}"
+                    )
+                    m4_action_type = "M4_BAD_DATA_ISOLATE_ADVISORY" if triggered else None
+                latency = (time.perf_counter() - started) * 1000.0
                 raw: dict[str, Any] = {
                     "rmse_pu": round(rmse, 5),
                     "max_residual": round(lnr, 4),
-                    "bad_data_flag": bad_data,
+                    "bad_data_flag": bool(bad_data_effective),
                     "bad_data_flags": list(enriched.bad_data_flags),
+                    "coherent_undervoltage": bool(uv_assess.coherent_undervoltage),
+                    "phase_spread_pu": float(uv_assess.phase_spread_pu),
                     "anomaly_mode": mode,
                     "confidence": round(confidence, 4),
                     "chi_square_ratio": round(chi_ratio, 4),
@@ -1440,6 +1660,14 @@ class RealGridMindEngine:
                     "direct_observability_pct": round(
                         float(audit.direct_observability_pct), 2
                     ),
+                    "fdi_suspected": bool(fdi.fdi_suspected),
+                    "fdi_confidence": round(float(fdi.confidence), 4),
+                    "fdi_contradiction_flags": list(fdi.contradiction_flags),
+                    "fdi_summary": fdi.summary,
+                    "lock_flisr": bool(fdi.lock_flisr),
+                    "switching_blocked": fdi_active,
+                    "lockout_reason": FDI_INTERLOCK_REASON if fdi_active else None,
+                    "action_type": m4_action_type,
                 }
                 return _module_result(
                     executed=True,
@@ -1607,34 +1835,61 @@ class RealGridMindEngine:
         module_number = module_key[1:]
         action_id = f"act-{eval_num:06d}-m{module_number}"
         if module_key == "M2":
-            action_type = "M2_FLISR_TRANSFER"
-            button = f"Approve FLISR Transfer ({tie_id})"
-            title = "M2 FLISR Restoration Ready"
-            summary = (
-                f"Isolate faulted bus and back-feed healthy downstream load via {tie_id} "
-                "(operator approval required)."
-            )
+            if modules["M2"]["raw_metrics"].get("action_type") == "M2_HIF_ARC_ISOLATION":
+                action_type = "M2_HIF_ARC_ISOLATION"
+                button = "Approve HIF Arc Isolation"
+                title = "M2 High-Z Arc Isolation Ready"
+                summary = str(modules["M2"]["summary"])
+            else:
+                action_type = "M2_FLISR_TRANSFER"
+                button = f"Approve FLISR Transfer ({tie_id})"
+                title = "M2 FLISR Restoration Ready"
+                summary = (
+                    f"Isolate faulted bus and back-feed healthy downstream load via {tie_id} "
+                    "(operator approval required)."
+                )
         elif module_key == "M1":
             action_type = "M1_PREEMPTIVE_RELIEF"
             button = "Dispatch M1 Preemptive Relief"
             title = "M1 Thermal Risk Detected"
             summary = str(modules["M1"]["summary"])
         elif module_key == "M3":
-            action_type = "M3_BESS_RELIEF"
-            button = "Dispatch M3 BESS Relief"
-            title = "M3 MILP BESS Relief Ready"
+            m3_raw = modules["M3"]["raw_metrics"]
+            raw_action = str(m3_raw.get("action_type") or "M3_BESS_RELIEF")
+            if raw_action == "M3_FAST_FREQ_RESPONSE":
+                action_type = "M3_FAST_FREQ_RESPONSE"
+                button = "Dispatch M3 Fast Freq Response"
+                title = "M3 Fast Frequency Response Ready"
+            elif raw_action == "M3_VOLT_VAR_STABILIZATION":
+                action_type = "M3_VOLT_VAR_STABILIZATION"
+                button = "Dispatch M3 Volt-VAR Boost"
+                title = "M3 Volt-VAR Stabilization Ready"
+            elif raw_action == "M3_HARMONIC_FILTER_DAMPING":
+                action_type = "M3_HARMONIC_FILTER_DAMPING"
+                button = "Dispatch M3 Harmonic Damping"
+                title = "M3 Harmonic Filter Damping Ready"
+            else:
+                action_type = "M3_BESS_RELIEF"
+                button = "Dispatch M3 BESS Relief"
+                title = "M3 MILP BESS Relief Ready"
             summary = str(modules["M3"]["summary"])
         elif module_key == "M4":
-            action_type = "M4_BAD_DATA_ISOLATE_ADVISORY"
-            button = "Acknowledge M4 Advisory"
-            title = "M4 State Estimation Advisory"
+            m4_raw = modules["M4"]["raw_metrics"]
+            if m4_raw.get("action_type") == "M4_FDI_LOCKOUT_HOLD":
+                action_type = "M4_FDI_LOCKOUT_HOLD"
+                button = "Lock Out FLISR & Verify Telemetry"
+                title = "M4 Cyber FDI Lockout Hold"
+            else:
+                action_type = "M4_BAD_DATA_ISOLATE_ADVISORY"
+                button = "Acknowledge M4 Advisory"
+                title = "M4 State Estimation Advisory"
             summary = str(modules["M4"]["summary"])
         else:
             action_type = "M5_NTL_INSPECTION_TICKET"
             button = "Log M5 NTL Inspection"
             title = "M5 NTL Inspection Ticket"
             summary = str(modules["M5"]["summary"])
-        return {
+        action: dict[str, Any] = {
             "action_id": action_id,
             "module": module_key,
             "action_type": action_type,
@@ -1644,8 +1899,16 @@ class RealGridMindEngine:
             "requires_operator_approval": True,
             "auto_disconnect": False,
             "target_asset_id": req.asset_id,
-            "flisr_tie_id": tie_id if module_key == "M2" else None,
+            "flisr_tie_id": (
+                tie_id
+                if module_key == "M2" and action_type == "M2_FLISR_TRANSFER"
+                else None
+            ),
         }
+        if action_type == "M4_FDI_LOCKOUT_HOLD":
+            action["switching_blocked"] = True
+            action["lockout_reason"] = FDI_INTERLOCK_REASON
+        return action
 
     def evaluate(self, body: dict[str, Any]) -> dict[str, Any]:
         started = time.perf_counter()
@@ -1656,11 +1919,22 @@ class RealGridMindEngine:
             eval_num = self._eval_counter
         evaluation_id = f"eval-{eval_num:06d}"
         anomalies, abnormal = self._assess_abnormality(req)
+        m4_result = self._run_m4(req)
+        m4_raw = m4_result["raw_metrics"]
+        fdi = FdiAssessment(
+            fdi_suspected=bool(m4_raw.get("fdi_suspected", False)),
+            confidence=float(m4_raw.get("fdi_confidence", 0.0) or 0.0),
+            contradiction_flags=[
+                str(item) for item in list(m4_raw.get("fdi_contradiction_flags") or [])
+            ],
+            lock_flisr=bool(m4_raw.get("lock_flisr", False)),
+            summary=str(m4_raw.get("fdi_summary", "")),
+        )
         modules = {
             "M1": self._run_m1(req),
-            "M2": self._run_m2(req),
-            "M3": self._run_m3(req, abnormal),
-            "M4": self._run_m4(req),
+            "M2": self._run_m2(req, fdi),
+            "M3": self._run_m3(req, abnormal, fdi),
+            "M4": m4_result,
             "M5": self._run_m5(req),
         }
         triggered_modules = [
@@ -1670,28 +1944,46 @@ class RealGridMindEngine:
         ]
         detected = bool(triggered_modules)
         tie_id = self._select_tie(req)
-        actions = {
-            key: self._build_action(key, req, modules, eval_num, tie_id)
-            for key in triggered_modules
-        }
-        m2_raw = modules["M2"]["raw_metrics"]
-        m2_physical = bool(
-            "M2" in triggered_modules
-            and (
-                float(m2_raw.get("min_voltage_pu", 1.0)) < 0.90
-                or float(m2_raw.get("max_current_ratio", 1.0)) >= 2.2
-                or req.breaker_open
-            )
+        fdi_lockout_active = bool(
+            m4_raw.get("fdi_suspected") and m4_raw.get("lock_flisr")
         )
-        if m2_physical:
-            priority: tuple[str, ...] = ("M2", "M5", "M1", "M3", "M4")
-        else:
-            priority = ("M5", "M1", "M3", "M2", "M4")
-        primary_module = next((key for key in priority if key in triggered_modules), None)
+        actions: dict[str, dict[str, Any]] = {}
+        for key in triggered_modules:
+            if key == "M2" and fdi_lockout_active:
+                continue
+            if key == "M4" and not m4_raw.get("action_type"):
+                continue
+            actions[key] = self._build_action(key, req, modules, eval_num, tie_id)
+        action_types = {str(action["action_type"]) for action in actions.values()}
+        m3_action = str(modules["M3"]["raw_metrics"].get("action_type") or "")
+        v_r_req, v_y_req, v_b_req = self._voltage_triplet(req)
+        selected_action_type = select_primary_action(
+            fdi_lockout_active=fdi_lockout_active,
+            m5_ntl_triggered="M5_NTL_INSPECTION_TICKET" in action_types,
+            breaker_open=req.breaker_open,
+            v_min_pu=min(v_r_req, v_y_req, v_b_req),
+            m2_flisr_triggered="M2_FLISR_TRANSFER" in action_types,
+            m2_hif_arc_triggered="M2_HIF_ARC_ISOLATION" in action_types,
+            m1_thermal_triggered="M1_PREEMPTIVE_RELIEF" in action_types,
+            m3_fast_freq_triggered=m3_action == "M3_FAST_FREQ_RESPONSE",
+            m3_volt_var_triggered=m3_action == "M3_VOLT_VAR_STABILIZATION",
+            m3_harmonic_damping_triggered=m3_action == "M3_HARMONIC_FILTER_DAMPING",
+            m3_bess_relief_triggered=m3_action == "M3_BESS_RELIEF",
+            m4_bad_data_triggered="M4_BAD_DATA_ISOLATE_ADVISORY" in action_types,
+        )
+        primary_module = next(
+            (
+                key
+                for key, action in actions.items()
+                if action["action_type"] == selected_action_type
+            ),
+            None,
+        )
         primary_action = actions.get(primary_module) if primary_module is not None else None
+        priority_order = ("M4", "M5", "M2", "M1", "M3")
         recommended_actions = [
             actions[key]
-            for key in priority
+            for key in priority_order
             if key in actions and key != primary_module
         ]
         unhandled_gap = bool(abnormal and not detected)
@@ -1738,15 +2030,19 @@ class RealGridMindEngine:
                 "integration_mode": INTEGRATION_MODE,
                 "proprietary_sdk_used": False,
             },
+            "fdi_lockout_active": fdi_lockout_active,
+            "switching_blocked": fdi_lockout_active,
         }
         action_map = {action["action_id"]: action for action in actions.values()}
         with self._lock:
+            self._asset_fdi_lock[req.asset_id] = fdi_lockout_active
             self._evaluations[evaluation_id] = {
                 "asset_id": req.asset_id,
                 "suite": req.suite,
                 "actions": action_map,
                 "tie_id": tie_id,
                 "eval_num": eval_num,
+                "fdi_lockout_active": fdi_lockout_active,
             }
             for action_id, action in action_map.items():
                 self._pending_actions[action_id] = {
@@ -1771,6 +2067,7 @@ class RealGridMindEngine:
                     "detected": detected,
                     "triggered_modules": triggered_modules,
                     "gap": unhandled_gap,
+                    "fdi_lockout_active": fdi_lockout_active,
                     "latency_ms": round(total_latency, 3),
                     "primary_action_type": (
                         primary_action["action_type"] if primary_action is not None else None
@@ -1835,8 +2132,13 @@ class RealGridMindEngine:
         allowed_types = {
             "M1_PREEMPTIVE_RELIEF",
             "M2_FLISR_TRANSFER",
+            "M2_HIF_ARC_ISOLATION",
             "M3_BESS_RELIEF",
+            "M3_HARMONIC_FILTER_DAMPING",
+            "M3_FAST_FREQ_RESPONSE",
+            "M3_VOLT_VAR_STABILIZATION",
             "M4_BAD_DATA_ISOLATE_ADVISORY",
+            "M4_FDI_LOCKOUT_HOLD",
             "M5_NTL_INSPECTION_TICKET",
         }
         if action_type not in allowed_types:
@@ -1852,8 +2154,42 @@ class RealGridMindEngine:
         if module_key not in module_names:
             raise PayloadError("action_type module is unsupported")
 
+        lock_asset = body.get("asset_id")
+        if not isinstance(lock_asset, str) or not lock_asset.strip():
+            lock_asset = (
+                str(pending.get("target_asset_id", ""))
+                if pending is not None
+                else "GM-230-03"
+            )
+        with self._lock:
+            lockout_active = False
+            if isinstance(evaluation_id_raw, str):
+                eval_entry = self._evaluations.get(evaluation_id_raw)
+                if isinstance(eval_entry, dict) and eval_entry.get("fdi_lockout_active"):
+                    lockout_active = True
+            if pending is not None:
+                pending_eval_id = pending.get("evaluation_id")
+                if isinstance(pending_eval_id, str):
+                    pending_eval = self._evaluations.get(pending_eval_id)
+                    if isinstance(pending_eval, dict) and pending_eval.get("fdi_lockout_active"):
+                        lockout_active = True
+            if self._asset_fdi_lock.get(lock_asset) is True:
+                lockout_active = True
+        if action_type == "M2_FLISR_TRANSFER" and lockout_active:
+            raise GovernanceBlock(
+                422,
+                "FDI_LOCKOUT_ACTIVE: M2 FLISR switching blocked by M4 Cyber FDI interlock",
+            )
+
         if approved_raw is not True:
-            module_label = "M2 FLISR" if module_key == "M2" else module_key
+            if module_key == "M2":
+                module_label = (
+                    "M2 FLISR"
+                    if action_type == "M2_FLISR_TRANSFER"
+                    else "M2 HIF Isolation"
+                )
+            else:
+                module_label = module_key
             raise GovernanceBlock(
                 422,
                 f"OPERATOR_APPROVAL_REQUIRED: {module_label} requires explicit operator "
@@ -1903,6 +2239,19 @@ class RealGridMindEngine:
                 f"Operator approved M2 FLISR transfer via {tie_id}; "
                 "downstream load re-energized."
             )
+        elif action_type == "M2_HIF_ARC_ISOLATION":
+            map_effect = {
+                "mode": "hif_isolated",
+                "restore_downstream": True,
+                "highlight_tie_id": None,
+                "relief_scale": 1.0,
+                "thd_target_pct": 3.2,
+                "inspection_flag": False,
+            }
+            summary = (
+                "Operator approved M2 high-impedance arc isolation; faulted branch isolated "
+                "and current THD damped to nominal."
+            )
         elif action_type == "M1_PREEMPTIVE_RELIEF":
             map_effect = {
                 "mode": "thermal_relief",
@@ -1921,6 +2270,45 @@ class RealGridMindEngine:
                 "inspection_flag": False,
             }
             summary = "Operator approved M3 MILP BESS relief dispatch."
+        elif action_type == "M3_HARMONIC_FILTER_DAMPING":
+            map_effect = {
+                "mode": "harmonic_damped",
+                "restore_downstream": False,
+                "highlight_tie_id": None,
+                "relief_scale": 0.85,
+                "thd_target_pct": 3.2,
+                "inspection_flag": False,
+            }
+            summary = (
+                "Operator approved M3 active harmonic filter damping; THD-V and THD-I "
+                "driven below 4%."
+            )
+        elif action_type == "M3_FAST_FREQ_RESPONSE":
+            map_effect = {
+                "mode": "ffr_stabilized",
+                "restore_downstream": False,
+                "highlight_tie_id": None,
+                "relief_scale": 0.90,
+                "freq_target_hz": 49.96,
+                "inspection_flag": False,
+            }
+            summary = (
+                "Operator approved M3 fast frequency response; BESS active power "
+                "recovers frequency toward 49.96 Hz."
+            )
+        elif action_type == "M3_VOLT_VAR_STABILIZATION":
+            map_effect = {
+                "mode": "volt_var_boosted",
+                "restore_downstream": False,
+                "highlight_tie_id": None,
+                "relief_scale": 0.92,
+                "v_target_pu": 0.97,
+                "inspection_flag": False,
+            }
+            summary = (
+                "Operator approved M3 Volt-VAR stabilization; reactive support lifts "
+                "voltage toward 0.97 p.u."
+            )
         elif action_type == "M4_BAD_DATA_ISOLATE_ADVISORY":
             map_effect = {
                 "mode": "m4_advisory",
@@ -1930,6 +2318,20 @@ class RealGridMindEngine:
                 "inspection_flag": False,
             }
             summary = "Operator acknowledged M4 state-estimation advisory."
+        elif action_type == "M4_FDI_LOCKOUT_HOLD":
+            map_effect = {
+                "mode": "fdi_lockout",
+                "restore_downstream": False,
+                "highlight_tie_id": None,
+                "relief_scale": 0.0,
+                "inspection_flag": True,
+                "switching_blocked": True,
+                "lockout_reason": FDI_INTERLOCK_REASON,
+            }
+            summary = (
+                f"Operator accepted M4 cyber FDI lockout ({FDI_INTERLOCK_REASON}); "
+                "FLISR LOCKED · CYBER FDI; 0 homes blacked out."
+            )
         else:
             map_effect = {
                 "mode": "ntl_inspection",

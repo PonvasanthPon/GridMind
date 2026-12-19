@@ -3359,3 +3359,14 @@ body[data-theme="night"] #gridmindHud {
     font-size: 10px;
   }
 }
+
+.gridmind-card[data-lockout="true"] {
+  border-color: var(--gm-amber-border);
+  box-shadow: 0 0 0 1px var(--gm-amber-border), var(--gm-shadow);
+}
+
+.gridmind-card[data-lockout="true"] .gridmind-sev {
+  background: var(--gm-amber-bg);
+  border-color: var(--gm-amber-border);
+  color: var(--gm-amber);
+}
