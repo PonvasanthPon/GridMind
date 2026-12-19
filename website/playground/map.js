@@ -997,6 +997,7 @@
 
   let map = null;
   let activePopup = null;
+  let inspectorResizeObserver = null;
   let lastMobileLayout = window.innerWidth <= MOBILE_BREAKPOINT;
   let lastIs3D = null;
   let readoutRaf = 0;
@@ -3249,17 +3250,28 @@
     return { stages, trace: trace || null, homeTarget };
   }
 
+  function shortJourneyOrigin(name) {
+    const str = String(name || 'Power Plant');
+    if (/NCTPS/i.test(str)) return 'NCTPS';
+    if (/Vallur/i.test(str)) return 'Vallur';
+    if (/Basin/i.test(str)) return 'Basin Bridge';
+    if (/Manali/i.test(str)) return 'Manali';
+    if (/Alamathy/i.test(str)) return 'Alamathy';
+    if (/Sriperumbudur/i.test(str)) return 'Sriperumbudur';
+    const first = str.split(/[\s·(-]/)[0];
+    return first || 'Plant';
+  }
+
   function appendJourneyPipeline(card, model) {
     if (!model || !model.stages || !model.stages.length) return;
-    const section = document.createElement('section');
-    section.className = 'journey-block';
-    const head = document.createElement('div');
-    head.className = 'journey-head';
-    const title = document.createElement('h3');
-    title.textContent = 'Production → Home Journey';
-    const meta = document.createElement('span');
-    meta.textContent = '7-stage live pipeline';
-    head.append(title, meta);
+    const details = document.createElement('details');
+    details.className = 'journey-details';
+    const summary = document.createElement('summary');
+    summary.className = 'journey-summary';
+    const origin = shortJourneyOrigin(model.stages[0] && model.stages[0].name);
+    summary.textContent = `⚡ Power Journey · ${model.stages.length} stages · ${origin} → Home ▾`;
+    const body = document.createElement('div');
+    body.className = 'journey-details__body';
     const list = document.createElement('ol');
     list.className = 'journey-pipeline';
     model.stages.forEach((stage) => {
@@ -3279,8 +3291,8 @@
       const num = document.createElement('span');
       num.className = 'journey-stage__num';
       num.textContent = String(stage.index);
-      const body = document.createElement('span');
-      body.className = 'journey-stage__body';
+      const bodyCell = document.createElement('span');
+      bodyCell.className = 'journey-stage__body';
       const label = document.createElement('span');
       label.className = 'journey-stage__label';
       label.textContent = stage.label;
@@ -3290,13 +3302,17 @@
       const detail = document.createElement('em');
       detail.className = 'journey-stage__meta';
       detail.textContent = stage.meta || '';
-      body.append(label, name, detail);
-      button.append(num, body);
+      bodyCell.append(label, name, detail);
+      button.append(num, bodyCell);
       item.appendChild(button);
       list.appendChild(item);
     });
-    section.append(head, list);
-    card.appendChild(section);
+    details.addEventListener('toggle', () => {
+      window.requestAnimationFrame(positionInspector);
+    });
+    body.appendChild(list);
+    details.append(summary, body);
+    card.appendChild(details);
   }
 
   function makeClearButton() {
@@ -3304,7 +3320,8 @@
     button.type = 'button';
     button.className = 'trace-clear-btn';
     button.dataset.clearTrace = 'true';
-    button.textContent = 'Clear Path Trace';
+    button.textContent = 'Clear';
+    button.title = 'Clear path trace';
     button.addEventListener('click', (event) => {
       event.stopPropagation();
       clearTrace({ closePopup: true });
@@ -3312,10 +3329,151 @@
     return button;
   }
 
+  function makeSensorBadge(text, metered) {
+    const value = String(text || 'Unmetered — M4 WLS');
+    const sensor = document.createElement('span');
+    sensor.className = `sensor-pill ${metered ? 'is-metered' : 'is-unmetered'}`;
+    sensor.title = value;
+    const dot = document.createElement('span');
+    dot.className = 'sensor-pill__dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.className = 'sensor-pill__text';
+    label.textContent = value;
+    sensor.append(dot, label);
+    return sensor;
+  }
+
+  function buildInspectorMetaGrid(items) {
+    const grid = document.createElement('div');
+    grid.className = 'asset-meta-grid';
+    items.forEach((item) => {
+      const cell = document.createElement('div');
+      cell.className = 'asset-meta';
+      const label = document.createElement('span');
+      label.className = 'asset-meta__label';
+      label.textContent = item.label;
+      const value = document.createElement('div');
+      value.className = `asset-meta__value${item.mono ? ' is-mono' : ''}`;
+      if (item.value instanceof Node) value.appendChild(item.value);
+      else {
+        const text = item.value === undefined || item.value === null || item.value === '' ? '—' : String(item.value);
+        value.textContent = text;
+        value.title = text;
+      }
+      cell.append(label, value);
+      grid.appendChild(cell);
+    });
+    return grid;
+  }
+
+  function appendInspectorActions(card, model) {
+    const actions = document.createElement('div');
+    actions.className = 'journey-actions inspector-actions';
+    if (model) {
+      const flyBtn = document.createElement('button');
+      flyBtn.type = 'button';
+      flyBtn.className = 'journey-btn journey-btn--primary';
+      flyBtn.dataset.flyJourney = 'true';
+      flyBtn.textContent = 'Fly Journey';
+      flyBtn.title = 'Fly Full Journey (Plant → Home)';
+      actions.appendChild(flyBtn);
+      if (model.homeTarget) {
+        const homeBtn = document.createElement('button');
+        homeBtn.type = 'button';
+        homeBtn.className = 'journey-btn';
+        homeBtn.dataset.zoomHome = 'true';
+        homeBtn.textContent = 'Zoom';
+        homeBtn.title = 'Zoom Back to Home';
+        actions.appendChild(homeBtn);
+      }
+    }
+    actions.appendChild(makeClearButton());
+    card.appendChild(actions);
+  }
+
   function hideInspector() {
     if (!inspectorDrawer) return;
+    if (inspectorResizeObserver) {
+      inspectorResizeObserver.disconnect();
+      inspectorResizeObserver = null;
+    }
     inspectorDrawer.hidden = true;
+    inspectorDrawer.style.left = '';
+    inspectorDrawer.style.top = '';
     if (inspectorDrawerBody) inspectorDrawerBody.replaceChildren();
+  }
+
+  function sidebarSafeLeft() {
+    if (state.sidebarCollapsed) return 68;
+    const dock = document.getElementById('leftDock');
+    if (dock) {
+      const rect = dock.getBoundingClientRect();
+      if (rect.width > 0) return Math.max(68, rect.right);
+    }
+    if (sidebarEl) {
+      const rect = sidebarEl.getBoundingClientRect();
+      if (rect.width > 0) return Math.max(68, rect.right);
+    }
+    return 336;
+  }
+
+  function positionInspector() {
+    if (!inspectorDrawer || inspectorDrawer.hidden) return;
+    if (window.innerWidth <= MOBILE_BREAKPOINT) {
+      inspectorDrawer.style.left = '';
+      inspectorDrawer.style.top = '';
+      return;
+    }
+    if (!map || !activePopup) return;
+    const coords =
+      activePopup.coordinates ||
+      (activePopup.asset && activePopup.asset.coordinates) ||
+      (activePopup.building && activePopup.building.coordinates) ||
+      null;
+    if (!Array.isArray(coords) || coords.length < 2) return;
+    const rect = inspectorDrawer.getBoundingClientRect();
+    const cardWidth = rect.width || 272;
+    const cardHeight = rect.height || 200;
+    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 1600;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 900;
+    const safeLeft = sidebarSafeLeft();
+    const minLeft = safeLeft + 12;
+    const maxLeft = Math.max(minLeft, viewportWidth - cardWidth - 12);
+    const minTop = 12;
+    const maxTop = Math.max(minTop, viewportHeight - cardHeight - 12);
+    let screenPoint = null;
+    try {
+      screenPoint = map.project(coords);
+    } catch (error) {
+      screenPoint = null;
+    }
+    const gap = 16;
+    let left;
+    let top;
+    if (!screenPoint) {
+      left = maxLeft;
+      top = minTop;
+    } else {
+      const x = screenPoint.x;
+      const y = screenPoint.y;
+      const spaceRight = viewportWidth - 12 - (x + gap);
+      const spaceLeft = x - gap - minLeft;
+      if (spaceRight >= cardWidth && spaceRight >= spaceLeft) {
+        left = x + gap;
+      } else if (spaceLeft >= cardWidth && spaceLeft > spaceRight) {
+        left = x - gap - cardWidth;
+      } else if (spaceRight >= spaceLeft) {
+        left = x + gap;
+      } else {
+        left = x - gap - cardWidth;
+      }
+      top = y - cardHeight / 2;
+    }
+    left = Math.min(Math.max(left, minLeft), maxLeft);
+    top = Math.min(Math.max(top, minTop), maxTop);
+    inspectorDrawer.style.left = `${Math.floor(left)}px`;
+    inspectorDrawer.style.top = `${Math.floor(top)}px`;
   }
 
   function showInspector(card, meta) {
@@ -3325,6 +3483,15 @@
     inspectorDrawer.scrollTop = 0;
     const record = { ...(meta || {}), card };
     activePopup = record;
+    positionInspector();
+    window.requestAnimationFrame(() => {
+      if (activePopup === record) positionInspector();
+    });
+    if (typeof ResizeObserver === 'function') {
+      if (inspectorResizeObserver) inspectorResizeObserver.disconnect();
+      inspectorResizeObserver = new ResizeObserver(() => positionInspector());
+      inspectorResizeObserver.observe(inspectorDrawer);
+    }
     return record;
   }
 
@@ -3434,72 +3601,30 @@
     title.textContent = asset.name || asset.id;
     head.append(kicker, title);
 
-    const rows = document.createElement('dl');
-    rows.className = 'asset-card__rows';
-    function addRow(label, value, options) {
-      const row = document.createElement('div');
-      row.className = 'asset-row';
-      const term = document.createElement('dt');
-      term.textContent = label;
-      const detail = document.createElement('dd');
-      if (options && options.mono) detail.classList.add('is-mono');
-      if (value instanceof Node) detail.appendChild(value);
-      else detail.textContent = value;
-      row.append(term, detail);
-      rows.appendChild(row);
-    }
-    addRow('Asset ID', asset.id, { mono: true });
-    addRow('Type', asset.kindLabel || asset.category || 'Grid asset');
-    addRow('Rating', [asset.voltage, asset.capacity].filter(Boolean).join(' · ') || '—');
-    if (asset.zoneName) addRow('GCC Zone', formatGccZone(asset.zoneId, asset.zoneName));
-    const sensor = document.createElement('span');
     const metered = String(asset.sensorStatus || '').startsWith('Metered');
-    sensor.className = `sensor-pill ${metered ? 'is-metered' : 'is-unmetered'}`;
-    const dot = document.createElement('span');
-    dot.className = 'sensor-pill__dot';
-    dot.setAttribute('aria-hidden', 'true');
-    sensor.append(dot, document.createTextNode(asset.sensorStatus || 'Unmetered — M4 WLS'));
-    addRow('Sensor Status', sensor);
-    card.append(head, rows);
+    const sensor = makeSensorBadge(asset.sensorStatus || 'Unmetered — M4 WLS', metered);
+    const rating = [asset.voltage, asset.capacity].filter(Boolean).join(' · ') || '—';
+    const zone = asset.zoneName
+      ? formatGccZone(asset.zoneId, asset.zoneName)
+      : asset.zoneId || '—';
+    const grid = buildInspectorMetaGrid([
+      { label: 'ID', value: asset.id, mono: true },
+      { label: 'Rating', value: rating },
+      { label: 'Zone', value: zone },
+      { label: 'Sensor', value: sensor }
+    ]);
+    card.append(head, grid);
 
     const model = trace ? buildJourneyModel(asset, trace) : null;
-    if (model) appendJourneyPipeline(card, model);
     if (model) {
       if (model.homeTarget) {
         card.dataset.homeLng = String(model.homeTarget.coordinates[0]);
         card.dataset.homeLat = String(model.homeTarget.coordinates[1]);
         card.dataset.homeZoom = String(model.homeTarget.zoom || 16.4);
       }
-      const actions = document.createElement('div');
-      actions.className = 'journey-actions';
-      const flyBtn = document.createElement('button');
-      flyBtn.type = 'button';
-      flyBtn.className = 'journey-btn journey-btn--primary';
-      flyBtn.dataset.flyJourney = 'true';
-      flyBtn.textContent = 'Fly Full Journey (Plant → Asset)';
-      actions.appendChild(flyBtn);
-      if (model.homeTarget) {
-        const homeBtn = document.createElement('button');
-        homeBtn.type = 'button';
-        homeBtn.className = 'journey-btn';
-        homeBtn.dataset.zoomHome = 'true';
-        homeBtn.textContent = 'Zoom Back to Home';
-        actions.appendChild(homeBtn);
-      }
-      card.appendChild(actions);
+      appendJourneyPipeline(card, model);
     }
-
-    const foot = document.createElement('footer');
-    foot.className = 'asset-card__foot';
-    const status = document.createElement('span');
-    status.textContent = asset.status || 'Mapped asset';
-    if (trace) foot.append(status, makeClearButton());
-    else {
-      const datum = document.createElement('span');
-      datum.textContent = 'WGS 84';
-      foot.append(status, datum);
-    }
-    card.appendChild(foot);
+    appendInspectorActions(card, model);
     return card;
   }
 
@@ -3517,62 +3642,25 @@
     title.textContent = info.classification;
     head.append(kicker, title);
 
-    const rows = document.createElement('dl');
-    rows.className = 'asset-card__rows';
-    function addRow(label, value, options) {
-      const row = document.createElement('div');
-      row.className = 'asset-row';
-      const term = document.createElement('dt');
-      term.textContent = label;
-      const detail = document.createElement('dd');
-      if (options && options.mono) detail.classList.add('is-mono');
-      if (value instanceof Node) detail.appendChild(value);
-      else detail.textContent = value;
-      row.append(term, detail);
-      rows.appendChild(row);
-    }
-    addRow('Building ID', info.id, { mono: true });
-    addRow(
-      'Size / Load',
-      `${Number(info.areaM2).toLocaleString()} m² · ${info.heightM} m · ${info.loadKw} kW`
-    );
-    const sensor = document.createElement('span');
-    sensor.className = `sensor-pill ${info.metered ? 'is-metered' : 'is-unmetered'}`;
-    const dot = document.createElement('span');
-    dot.className = 'sensor-pill__dot';
-    dot.setAttribute('aria-hidden', 'true');
-    sensor.append(dot, document.createTextNode(info.meterStatus));
-    addRow('Meter Tier', sensor);
-    const servingLabel = info.streetDtId
-      ? `${info.streetDtId} · ${info.streetDtKva} kVA${info.streetDtDistanceM !== null && info.streetDtDistanceM !== undefined ? ' · ' + info.streetDtDistanceM + ' m' : ''}`
-      : `${info.dtId || '—'} · ${info.kva || 250} kVA${info.dtDistanceM ? ' · ' + info.dtDistanceM + ' m' : ''}`;
-    addRow('Transformer', servingLabel);
-    addRow('415 V Connection', info.connection || '415 V street main');
-    card.append(head, rows);
+    const sensor = makeSensorBadge(info.meterStatus, info.metered);
+    const sizeLoad = `${Number(info.areaM2).toLocaleString()} m² · ${info.heightM} m · ${info.loadKw} kW`;
+    const zone = info.dtZone || info.streetDtName || info.dtId || '—';
+    const grid = buildInspectorMetaGrid([
+      { label: 'ID', value: info.id, mono: true },
+      { label: 'Size / Load', value: sizeLoad },
+      { label: 'Zone', value: zone },
+      { label: 'Meter', value: sensor }
+    ]);
+    card.append(head, grid);
 
     const model = buildJourneyModel(info, info.trace);
+    if (model && model.homeTarget) {
+      card.dataset.homeLng = String(model.homeTarget.coordinates[0]);
+      card.dataset.homeLat = String(model.homeTarget.coordinates[1]);
+      card.dataset.homeZoom = String(model.homeTarget.zoom || 16.4);
+    }
     appendJourneyPipeline(card, model);
-    const actions = document.createElement('div');
-    actions.className = 'journey-actions';
-    const flyBtn = document.createElement('button');
-    flyBtn.type = 'button';
-    flyBtn.className = 'journey-btn journey-btn--primary';
-    flyBtn.dataset.flyJourney = 'true';
-    flyBtn.textContent = 'Fly Full Journey (Plant → Home)';
-    const homeBtn = document.createElement('button');
-    homeBtn.type = 'button';
-    homeBtn.className = 'journey-btn';
-    homeBtn.dataset.zoomHome = 'true';
-    homeBtn.textContent = 'Zoom Back to Home';
-    actions.append(flyBtn, homeBtn);
-    card.appendChild(actions);
-
-    const foot = document.createElement('footer');
-    foot.className = 'asset-card__foot';
-    const status = document.createElement('span');
-    status.textContent = `Path traced · ${info.trace ? info.trace.hopsCount : 0} hops`;
-    foot.append(status, makeClearButton());
-    card.appendChild(foot);
+    appendInspectorActions(card, model);
     bindCardActions(card, { buildingInfo: info });
     return card;
   }
@@ -3692,7 +3780,7 @@
 
     const card = createAssetCard(asset, traceResult);
     bindCardActions(card, { asset });
-    showInspector(card, { type: 'asset', id: asset.id, asset });
+    showInspector(card, { type: 'asset', id: asset.id, asset, coordinates: asset.coordinates });
     emit('assetselect', { assetId: asset.id, asset, trace: traceResult });
   }
 
@@ -3708,7 +3796,7 @@
     state.lastTrace = info.trace;
 
     const card = createBuildingCard(info);
-    showInspector(card, { type: 'building', id: info.id, building: info });
+    showInspector(card, { type: 'building', id: info.id, building: info, coordinates: info.coordinates });
     emit('buildingselect', { buildingId: info.id, building: info, trace: info.trace });
   }
 
@@ -3780,6 +3868,14 @@
           listed;
       }
     }
+    if (
+      !buildingInfo &&
+      activePopup &&
+      activePopup.building &&
+      (activePopup.building.id === id || activePopup.building.buildingId === id)
+    ) {
+      buildingInfo = activePopup.building;
+    }
     let asset = null;
     let traceFeatures = [];
     let journeyTrace = null;
@@ -3794,7 +3890,12 @@
         buildingInfo.trace ||
         (buildingInfo.dtId ? topology.traceUpstream(buildingInfo.dtId) : null);
     } else {
-      asset = assetById.get(id) || normaliseAsset(topology.getNode(id));
+      asset =
+        assetById.get(id) ||
+        normaliseAsset(topology.getNode(id)) ||
+        (activePopup && activePopup.asset && activePopup.asset.id === id
+          ? activePopup.asset
+          : null);
       if (!asset) return null;
       if (state.selectedAssetId !== id || !activePopup) {
         openAssetPopup(asset);
@@ -4088,7 +4189,7 @@
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) themeMeta.setAttribute('content', THEME_META_COLORS[mode] || '#e9eff5');
     syncThemeButtons();
-    closePopup();
+    if (activePopup) window.requestAnimationFrame(positionInspector);
     emit('themechange', { theme: mode });
     if (map && state.mapReady) {
       state.styleReady = false;
@@ -4124,6 +4225,8 @@
         sidebarToggle.focus({ preventScroll: true });
       }
     }
+    positionInspector();
+    window.requestAnimationFrame(positionInspector);
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -4556,6 +4659,10 @@
     });
 
     map.on('move', scheduleReadout);
+    map.on('move', positionInspector);
+    map.on('zoom', positionInspector);
+    map.on('resize', positionInspector);
+    window.addEventListener('resize', positionInspector);
     map.on('pitchend', syncTiltButton);
     map.on('moveend', syncTiltButton);
     map.on('dragstart', () => setActivePreset(null));
