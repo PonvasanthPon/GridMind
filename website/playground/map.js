@@ -121,7 +121,7 @@
 
   const PALETTES = {
     day: {
-      maskFill: '#dce8f2',
+      maskFill: '#8AD2F4',
       maskLine: '#1565c0',
       casing: '#ffffff',
       line400: '#dc2626',
