@@ -2452,13 +2452,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
         return unquote(parsed.path)
 
     def do_OPTIONS(self) -> None:  # noqa: N802
-        if self._path().startswith("/api/gridmind/"):
-            self.send_response(204)
-            self._cors_headers()
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        self._send_error_json(404, "Not found")
+        self.send_response(204)
+        self._cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
         path = self._path()
@@ -2466,7 +2463,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
             if path in ("/api/gridmind/evaluate", "/api/gridmind/execute"):
                 self._send_error_json(405, "Method Not Allowed")
                 return
-            if path == "/api/gridmind/health":
+            if path in ("/api/gridmind/health", "/healthz"):
                 self._send_json(200, self.server.engine.health())
                 return
             if path == "/api/gridmind/audit-log":
@@ -2588,16 +2585,44 @@ class BridgeHandler(BaseHTTPRequestHandler):
             pass
 
 
+DEFAULT_BRIDGE_HOST: Final[str] = "127.0.0.1"
+CLOUD_BRIDGE_HOST: Final[str] = "0.0.0.0"
+DEFAULT_BRIDGE_PORT: Final[int] = 8765
+
+
+def _environment_port() -> int:
+    """Resolve PORT -> GRIDMIND_BRIDGE_PORT -> 8765 with CLI override later."""
+
+    for name in ("PORT", "GRIDMIND_BRIDGE_PORT"):
+        raw = os.environ.get(name)
+        if raw is None or not raw.strip():
+            continue
+        try:
+            port = int(raw.strip())
+        except ValueError:
+            continue
+        if 1 <= port <= 65535:
+            return port
+    return DEFAULT_BRIDGE_PORT
+
+
+def _environment_host() -> str:
+    """Resolve GRIDMIND_BRIDGE_HOST, else 0.0.0.0 for PORT cloud envs, else local."""
+
+    configured = os.environ.get("GRIDMIND_BRIDGE_HOST", "").strip()
+    if configured:
+        return configured
+    if os.environ.get("PORT", "").strip():
+        return CLOUD_BRIDGE_HOST
+    return DEFAULT_BRIDGE_HOST
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="GRIDMIND real Python/ONNX local bridge for the 3D playground"
     )
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=int(os.environ.get("GRIDMIND_BRIDGE_PORT", "8765")),
-    )
+    parser.add_argument("--host", default=_environment_host())
+    parser.add_argument("--port", type=int, default=_environment_port())
     parser.add_argument("--quiet", action="store_true")
     return parser
 

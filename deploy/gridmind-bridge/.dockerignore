@@ -1,0 +1,11 @@
+.git
+.venv
+tests
+__pycache__
+**/__pycache__
+*.pyc
+*.png
+*.mp4
+*.sqlite*
+.mypy_cache
+.pytest_cache

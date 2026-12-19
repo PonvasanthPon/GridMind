@@ -7,11 +7,17 @@
 (function () {
   'use strict';
 
-  const BRIDGE_DEFAULT = 'http://127.0.0.1:8765';
+  const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8765';
+  const BRIDGE_DEFAULT = LOCAL_BRIDGE_URL;
+  const CLOUD_BRIDGE_URL = "";
   const COMMAND_TEXT = '.venv/bin/python scripts/playground_gridmind_bridge.py';
-  const HEALTH_TIMEOUT_MS = 1500;
+  const LOCAL_HEALTH_TIMEOUT_MS = 900;
+  const CLOUD_HEALTH_TIMEOUT_MS = 15000;
   const EVAL_TIMEOUT_MS = 12000;
   const DEBOUNCE_MS = 120;
+  const QUERY_BRIDGE_STORAGE_KEY = 'gridmind.bridge.query';
+  const CUSTOM_BRIDGE_STORAGE_KEY = 'gridmind.bridge.custom';
+  const DEFAULT_CLOUD_PLACEHOLDER = 'https://your-space.hf.space';
   const METRIC_KEYS = [
     'v_pu', 'v_r_pu', 'v_y_pu', 'v_b_pu',
     'i_r_a', 'i_y_a', 'i_b_a', 'i_n_a',
@@ -33,13 +39,16 @@
   const state = {
     enabled: false,
     status: 'off',
-    bridgeUrl: defaultBridgeUrl(),
+    bridgeUrl: LOCAL_BRIDGE_URL,
+    cloudUrl: '',
+    overrideUrl: '',
     health: null,
     lastResult: null,
     lastEvaluation: null,
     lastExecution: null,
     cardSuppressed: false,
     evalSeq: 0,
+    connectSeq: 0,
     evalTimer: 0,
     evalController: null,
     healthController: null,
@@ -49,19 +58,95 @@
   const dom = {};
   let offlineCopyTimer = 0;
 
-  function defaultBridgeUrl() {
+  function normalizeBridgeUrl(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(trimmed)) return '';
     try {
-      const loc = window.location;
-      const host = String(loc.hostname || '');
-      const port = String(loc.port || '');
-      if (host === '127.0.0.1' || host === 'localhost') {
-        if (port === '8765') return `${loc.protocol}//${loc.host}`;
-        return BRIDGE_DEFAULT;
-      }
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      if (!parsed.hostname) return '';
     } catch (error) {
-      return BRIDGE_DEFAULT;
+      return '';
     }
-    return BRIDGE_DEFAULT;
+    return trimmed.replace(/\/+$/, '');
+  }
+
+  function storageArea(kind) {
+    try {
+      return kind === 'session' ? window.sessionStorage : window.localStorage;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function readStorageValue(area, key) {
+    try {
+      return area ? area.getItem(key) : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writeStorageValue(area, key, value) {
+    try {
+      if (area) area.setItem(key, value);
+    } catch (error) {
+      // Storage can be unavailable in privacy-restricted contexts.
+    }
+  }
+
+  function captureQueryBridgeUrl() {
+    let raw = '';
+    try {
+      const params = new URLSearchParams(window.location.search || '');
+      raw = params.get('bridge') || '';
+    } catch (error) {
+      raw = '';
+    }
+    if (raw) {
+      const normalized = normalizeBridgeUrl(raw);
+      if (normalized) {
+        writeStorageValue(storageArea('session'), QUERY_BRIDGE_STORAGE_KEY, normalized);
+        return normalized;
+      }
+    }
+    return normalizeBridgeUrl(
+      readStorageValue(storageArea('session'), QUERY_BRIDGE_STORAGE_KEY) || ''
+    );
+  }
+
+  function readCustomBridgeUrl() {
+    return normalizeBridgeUrl(
+      readStorageValue(storageArea('local'), CUSTOM_BRIDGE_STORAGE_KEY) || ''
+    );
+  }
+
+  function resolveInitialBridgeUrl() {
+    const queryUrl = captureQueryBridgeUrl();
+    if (queryUrl) return queryUrl;
+    const customUrl = readCustomBridgeUrl();
+    if (customUrl) return customUrl;
+    return LOCAL_BRIDGE_URL;
+  }
+
+  function isLocalBridgeUrl(url) {
+    try {
+      const parsed = new URL(url);
+      return (
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '::1' ||
+        parsed.hostname === '[::1]'
+      );
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function timeoutForBridgeUrl(url, forceCloud) {
+    if (forceCloud) return CLOUD_HEALTH_TIMEOUT_MS;
+    return isLocalBridgeUrl(url) ? LOCAL_HEALTH_TIMEOUT_MS : CLOUD_HEALTH_TIMEOUT_MS;
   }
 
   function bridgeHostLabel() {
@@ -91,8 +176,14 @@
     dom.command = document.getElementById('gridmindCommand');
     dom.copyBtn = document.getElementById('gridmindCopyBtn');
     dom.retryBtn = document.getElementById('gridmindRetryBtn');
+    dom.bridgeInput = document.getElementById('gridmindBridgeUrlInput');
+    dom.connectBtn = document.getElementById('gridmindConnectBtn');
     dom.card = document.getElementById('gridmindActionCard');
     if (dom.command) dom.command.textContent = COMMAND_TEXT;
+    if (dom.bridgeInput) {
+      const savedCustom = readCustomBridgeUrl();
+      if (savedCustom) dom.bridgeInput.value = savedCustom;
+    }
   }
 
   function setOfflinePopoverVisible(visible) {
@@ -126,6 +217,7 @@
     if (dom.pillState) {
       if (status === 'live') dom.pillState.textContent = 'LIVE';
       else if (status === 'connecting') dom.pillState.textContent = 'CONNECTING';
+      else if (status === 'waking') dom.pillState.textContent = 'WAKING...';
       else if (status === 'offline') dom.pillState.textContent = 'OFFLINE';
       else dom.pillState.textContent = 'OFF';
     }
@@ -146,8 +238,10 @@
         : status === 'offline'
           ? 'Local bridge offline (click to retry)'
           : status === 'connecting'
-            ? 'Connecting to local GRIDMIND bridge'
-            : 'GRIDMIND real engine bridge off (click to connect)';
+            ? 'Connecting to GRIDMIND bridge'
+            : status === 'waking'
+              ? 'Waking cloud GRIDMIND bridge'
+              : 'GRIDMIND real engine bridge off (click to connect)';
   }
 
   function hideCard() {
@@ -198,10 +292,57 @@
     }
   }
 
+  function bridgeHealthOk(result) {
+    return Boolean(
+      result &&
+      result.ok &&
+      result.data &&
+      result.data.ok &&
+      result.data.status === 'online'
+    );
+  }
+
+  async function probeBridgeHealth(url, timeoutMs, seq) {
+    if (state.healthController) {
+      try { state.healthController.abort(); } catch (error) {}
+      state.healthController = null;
+    }
+    let result = null;
+    try {
+      result = await fetchJson(
+        `${url}/api/gridmind/health`,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+        timeoutMs,
+        new AbortController(),
+        'health'
+      );
+    } catch (error) {
+      result = null;
+    }
+    if (!state.enabled || seq !== state.connectSeq) {
+      return { stale: true, health: null };
+    }
+    return {
+      stale: false,
+      health: bridgeHealthOk(result) ? result.data : null
+    };
+  }
+
+  function markLive(url, health) {
+    state.bridgeUrl = url;
+    state.health = health;
+    state.status = 'live';
+    setOfflinePopoverVisible(false);
+    updatePill();
+    const snapshot = currentSnapshot();
+    if (snapshot) evaluateNow();
+  }
+
   async function setEnabled(enabled) {
     const want = Boolean(enabled);
     if (!want) {
       state.enabled = false;
+      state.connectSeq += 1;
       state.status = 'off';
       state.evalSeq += 1;
       if (state.healthController) {
@@ -222,51 +363,115 @@
       updatePill();
       return { enabled: false, status: state.status, health: state.health };
     }
-    if (state.status === 'connecting') {
+    if (state.status === 'connecting' || state.status === 'waking') {
       return { enabled: true, status: state.status, health: state.health };
     }
     state.enabled = true;
+    const seq = ++state.connectSeq;
     state.status = 'connecting';
     hideCard();
     if (state.healthController) {
       try { state.healthController.abort(); } catch (error) {}
+      state.healthController = null;
     }
     setOfflinePopoverVisible(false);
     updatePill();
-    let result = null;
-    try {
-      result = await fetchJson(
-        `${state.bridgeUrl}/api/gridmind/health`,
-        { method: 'GET', headers: { Accept: 'application/json' } },
-        HEALTH_TIMEOUT_MS,
-        new AbortController(),
-        'health'
-      );
-    } catch (error) {
-      result = null;
-    }
-    if (!state.enabled) {
-      return { enabled: false, status: state.status, health: state.health };
-    }
-    const health = result && result.ok && result.data && result.data.ok && result.data.status === 'online'
-      ? result.data
-      : null;
-    if (health) {
-      state.health = health;
-      state.status = 'live';
-      setOfflinePopoverVisible(false);
-      updatePill();
-      const snapshot = currentSnapshot();
-      if (snapshot) {
-        evaluateNow();
-      }
+
+    const queryUrl = captureQueryBridgeUrl();
+    const customUrl = readCustomBridgeUrl();
+    let firstUrl = LOCAL_BRIDGE_URL;
+    let allowCloudFallback = false;
+    if (state.overrideUrl) {
+      firstUrl = state.overrideUrl;
+      allowCloudFallback = isLocalBridgeUrl(firstUrl) && Boolean(state.cloudUrl);
+    } else if (queryUrl) {
+      firstUrl = queryUrl;
+    } else if (customUrl) {
+      firstUrl = customUrl;
     } else {
+      firstUrl = LOCAL_BRIDGE_URL;
+      allowCloudFallback = Boolean(state.cloudUrl);
+    }
+
+    let probe = await probeBridgeHealth(
+      firstUrl,
+      timeoutForBridgeUrl(firstUrl, false),
+      seq
+    );
+    if (probe.stale) {
+      return { enabled: state.enabled, status: state.status, health: state.health };
+    }
+    let activeUrl = firstUrl;
+    if (!probe.health && allowCloudFallback) {
+      state.status = 'waking';
+      updatePill();
+      activeUrl = state.cloudUrl;
+      probe = await probeBridgeHealth(activeUrl, CLOUD_HEALTH_TIMEOUT_MS, seq);
+      if (probe.stale) {
+        return { enabled: state.enabled, status: state.status, health: state.health };
+      }
+    }
+    if (probe.health) {
+      markLive(activeUrl, probe.health);
+    } else {
+      state.bridgeUrl = activeUrl;
       state.health = null;
       state.status = 'offline';
       updatePill();
       setOfflinePopoverVisible(true);
     }
     return { enabled: true, status: state.status, health: state.health };
+  }
+
+  async function connectCustomBridge(rawUrl) {
+    const normalized = normalizeBridgeUrl(rawUrl);
+    if (!normalized) {
+      if (dom.bridgeInput) {
+        dom.bridgeInput.setAttribute('aria-invalid', 'true');
+        if (typeof dom.bridgeInput.focus === 'function') dom.bridgeInput.focus();
+      }
+      if (dom.popoverStatus) {
+        dom.popoverStatus.textContent = 'Enter a valid http(s):// bridge URL';
+      }
+      return null;
+    }
+    if (dom.bridgeInput) dom.bridgeInput.removeAttribute('aria-invalid');
+    writeStorageValue(storageArea('local'), CUSTOM_BRIDGE_STORAGE_KEY, normalized);
+    state.overrideUrl = '';
+    state.enabled = true;
+    const seq = ++state.connectSeq;
+    state.status = 'connecting';
+    state.health = null;
+    setOfflinePopoverVisible(false);
+    updatePill();
+    if (dom.connectBtn) {
+      dom.connectBtn.disabled = true;
+      dom.connectBtn.textContent = 'Connecting…';
+    }
+    const probe = await probeBridgeHealth(
+      normalized,
+      timeoutForBridgeUrl(normalized, false),
+      seq
+    );
+    if (dom.connectBtn) {
+      dom.connectBtn.disabled = false;
+      dom.connectBtn.textContent = 'Connect';
+    }
+    if (probe.stale) return null;
+    if (probe.health) {
+      if (dom.bridgeInput) dom.bridgeInput.value = normalized;
+      markLive(normalized, probe.health);
+      return probe.health;
+    }
+    state.bridgeUrl = normalized;
+    state.health = null;
+    state.status = 'offline';
+    updatePill();
+    setOfflinePopoverVisible(true);
+    if (dom.popoverStatus) {
+      dom.popoverStatus.textContent = `Bridge not reachable on ${bridgeHostLabel()}`;
+    }
+    return null;
   }
 
   function currentSnapshot() {
@@ -733,7 +938,7 @@
           setEnabled(true);
         } else if (state.status === 'live') {
           setEnabled(false);
-        } else if (state.status === 'connecting') {
+        } else if (state.status === 'connecting' || state.status === 'waking') {
           setEnabled(false);
         }
       });
@@ -769,6 +974,21 @@
     if (dom.retryBtn) {
       dom.retryBtn.addEventListener('click', () => {
         setEnabled(true);
+      });
+    }
+    if (dom.connectBtn) {
+      dom.connectBtn.addEventListener('click', () => {
+        connectCustomBridge(dom.bridgeInput ? dom.bridgeInput.value : '');
+      });
+    }
+    if (dom.bridgeInput) {
+      dom.bridgeInput.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        connectCustomBridge(dom.bridgeInput.value);
+      });
+      dom.bridgeInput.addEventListener('input', () => {
+        dom.bridgeInput.removeAttribute('aria-invalid');
       });
     }
     if (dom.popoverClose) {
@@ -839,10 +1059,25 @@
   }
 
   function setBridgeUrl(url) {
-    if (typeof url !== 'string' || !url.trim()) return state.bridgeUrl;
-    state.bridgeUrl = url.trim().replace(/\/+$/, '');
+    const normalized = normalizeBridgeUrl(url);
+    if (!normalized) return state.bridgeUrl;
+    state.overrideUrl = normalized;
+    state.bridgeUrl = normalized;
     if (state.status === 'offline') setOfflinePopoverVisible(true);
     return state.bridgeUrl;
+  }
+
+  function setCloudUrl(url) {
+    const normalized = normalizeBridgeUrl(url);
+    state.cloudUrl = normalized;
+    if (dom.bridgeInput) {
+      dom.bridgeInput.placeholder = normalized || DEFAULT_CLOUD_PLACEHOLDER;
+    }
+    return state.cloudUrl;
+  }
+
+  function getCloudUrl() {
+    return state.cloudUrl;
   }
 
   function getStatus() {
@@ -861,6 +1096,8 @@
     return state.health;
   }
 
+  state.cloudUrl = normalizeBridgeUrl(CLOUD_BRIDGE_URL);
+  state.bridgeUrl = resolveInitialBridgeUrl();
   cacheDom();
   bindEvents();
   updatePill();
@@ -874,6 +1111,8 @@
     getStatus,
     getBridgeUrl,
     setBridgeUrl,
+    setCloudUrl,
+    getCloudUrl,
     evaluateNow,
     approveAction,
     dismissCard,

@@ -3067,9 +3067,16 @@ body[data-theme="night"] #gridmindHud {
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
 }
 
-#gridmindPill[data-status="connecting"] .gridmind-pill__dot {
+#gridmindPill[data-status="connecting"] .gridmind-pill__dot,
+#gridmindPill[data-status="waking"] .gridmind-pill__dot {
   background: #f59e0b;
   animation: gridmindPulse 1s ease-in-out infinite;
+}
+
+#gridmindPill[data-status="waking"] .gridmind-pill__state {
+  color: var(--gm-amber);
+  border-color: var(--gm-amber-border);
+  background: var(--gm-amber-bg);
 }
 
 #gridmindPill[data-status="offline"] .gridmind-pill__dot {
@@ -3185,6 +3192,55 @@ body[data-theme="night"] #gridmindHud {
   display: none;
 }
 
+.gridmind-popover__row--cloud {
+  gap: 6px;
+}
+
+.gridmind-bridge-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--gm-chip-border);
+  background: var(--gm-chip-bg);
+  color: var(--gm-ink);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+}
+
+.gridmind-bridge-input::placeholder {
+  color: var(--gm-muted);
+  opacity: 1;
+}
+
+.gridmind-bridge-input:focus {
+  outline: 2px solid var(--gm-ink);
+  outline-offset: 1px;
+  border-color: var(--gm-ink-soft);
+}
+
+.gridmind-bridge-input[aria-invalid="true"] {
+  border-color: var(--gm-amber);
+}
+
+.gridmind-connect-btn {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 11px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
 .gridmind-mini {
   flex: 0 0 auto;
   min-width: 58px;
@@ -3222,6 +3278,10 @@ body[data-theme="night"] #gridmindHud {
 .gridmind-action-btn:hover {
   background: var(--gm-action-hover);
   border-color: var(--gm-action-hover);
+}
+
+.gridmind-action-btn.gridmind-connect-btn {
+  transition: border-color 120ms ease;
 }
 
 .gridmind-action-btn:disabled {
