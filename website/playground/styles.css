@@ -5,8 +5,9 @@
 
 :root {
   color-scheme: light;
-  --font-sans: "Barlow", "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-display: 'Poppins', 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: 'Roboto', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Roboto Mono', 'Roboto', ui-monospace, monospace;
 
   /* Brand mark */
   --mark-bg: #152b38;
@@ -142,8 +143,14 @@ body {
   overflow: hidden;
 }
 
-body {
+html,
+body,
+button,
+input {
   font-family: var(--font-sans);
+}
+
+body {
   color: var(--ink);
   background: var(--canvas-bg);
   -webkit-font-smoothing: antialiased;
@@ -317,9 +324,11 @@ a {
 
 .brand__name {
   margin: 0;
-  font: 700 15px/1 var(--font-sans);
-  letter-spacing: 0.135em;
+  font: 700 15px/1 var(--font-display);
+  letter-spacing: 0.12em;
   color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .brand__sub {
@@ -338,6 +347,7 @@ a {
   border-radius: 3px;
   background: var(--chip-bg);
   font: 500 9.5px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   color: var(--ink-soft);
 }
@@ -383,10 +393,12 @@ a {
 
 .section-heading h2 {
   margin: 0;
-  font: 500 9.5px/1.2 var(--font-mono);
+  font: 600 9.5px/1.2 var(--font-display);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .section-hint {
@@ -2211,6 +2223,7 @@ body[data-theme="night"] .dd-chip.is-active:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   font: 700 10px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   color: var(--dd-fault);
 }
@@ -2704,10 +2717,12 @@ body.sidebar-collapsed .sidebar .sidebar-collapse {
 
 .sidebar .section-heading h2 {
   margin: 0;
-  font: 600 9px/1.2 var(--font-mono);
-  letter-spacing: 0.1em;
+  font: 600 9px/1.2 var(--font-display);
+  letter-spacing: 0.11em;
   text-transform: uppercase;
   color: var(--lp-heading);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .sidebar .view-tools {
@@ -3018,13 +3033,18 @@ body[data-theme="night"] #gridmindHud {
 }
 
 .gridmind-pill__brand {
+  font-family: var(--font-display);
   font-weight: 700;
+  letter-spacing: 0.095em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .gridmind-pill__state {
   font-family: var(--font-mono);
   font-size: 9.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
   padding: 2px 6px;
   border-radius: 999px;
@@ -3037,6 +3057,7 @@ body[data-theme="night"] #gridmindHud {
   font-family: var(--font-mono);
   font-size: 8.5px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.03em;
   color: var(--gm-ink-soft);
 }
@@ -3149,7 +3170,11 @@ body[data-theme="night"] #gridmindHud {
   border: 1px solid var(--gm-chip-border);
   background: var(--gm-chip-bg);
   color: var(--gm-ink);
-  font: 500 10px/1.35 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
   overflow-x: auto;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3288,7 +3313,11 @@ body[data-theme="night"] #gridmindHud {
 
 .gridmind-card__latency {
   margin-left: auto;
-  font: 500 9px/1 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   color: var(--gm-muted);
   white-space: nowrap;
 }
@@ -3315,9 +3344,13 @@ body[data-theme="night"] #gridmindHud {
 .gridmind-card__title {
   margin: 0;
   color: var(--gm-ink);
+  font-family: var(--font-display);
   font-size: 11.5px;
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: 0.005em;
   line-height: 1.25;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .gridmind-card__summary {

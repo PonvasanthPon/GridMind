@@ -165,6 +165,22 @@
     journeyExpanded: false
   };
 
+  function warmWebFonts() {
+    if (!document.fonts || typeof document.fonts.load !== 'function') return;
+    [
+      '500 12px Poppins',
+      '600 12px Poppins',
+      '700 12px Poppins',
+      '400 12px Roboto',
+      '500 12px Roboto',
+      '700 12px Roboto',
+      '500 12px "Roboto Mono"',
+      '600 12px "Roboto Mono"'
+    ].forEach((spec) => {
+      document.fonts.load(spec).catch(() => {});
+    });
+  }
+
   function initPanel() {
     panelEl = document.getElementById('telemetryPanel');
     if (!panelEl) return;
@@ -186,6 +202,17 @@
     }
     window.addEventListener('resize', scheduleRedraw);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    warmWebFonts();
+    window.addEventListener('load', warmWebFonts, { once: true });
+    if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+      document.fonts.ready
+        .then(() => {
+          if (state.open) {
+            scheduleRedraw();
+          }
+        })
+        .catch(() => {});
+    }
   }
 
   function bindPanelEvents() {

@@ -91,8 +91,8 @@
     }
   };
 
-  const FONT_SANS = '"Barlow", "Helvetica Neue", Arial, sans-serif';
-  const FONT_MONO = '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  const FONT_SANS = "'Roboto', sans-serif";
+  const FONT_MONO = "'Roboto Mono', monospace";
   const X_LABELS = ['-60s', '-45s', '-30s', '-15s', 'NOW'];
   const mounted = new Map();
   const syncHover = { ratio: null, owner: null };
@@ -274,7 +274,7 @@
     let x = left;
     let row = 0;
     traces.forEach((t) => {
-      setFont(ctx, 8.4, 600, true);
+      setFont(ctx, 8.4, 600, false);
       const len = t.data.length;
       let idx = len - 1;
       if (Number.isFinite(t.legendIndex)) idx = clamp(t.legendIndex, 0, len - 1);
@@ -610,7 +610,7 @@
       ctx.lineTo(item.x + item.sw, item.y);
       ctx.stroke();
       ctx.restore();
-      setFont(ctx, 8.4, 600, true);
+      setFont(ctx, 8.4, 600, false);
       ctx.fillStyle = pal.text;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
