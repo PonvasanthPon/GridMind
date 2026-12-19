@@ -1854,7 +1854,7 @@ body[data-theme="night"] .flow-strip__track {
    ═══════════════════════════════════════════════════════════════════════════ */
 
 body[data-theme="day"] {
-  --tp-viz-bg: rgba(255, 255, 255, 0.34);
+  --tp-viz-bg: rgba(255, 255, 255, 0.36);
   --tp-viz-border: rgba(15, 23, 42, 0.12);
   --tp-text: #0f172a;
   --tp-text-soft: #475569;
@@ -1869,7 +1869,7 @@ body[data-theme="day"] {
 }
 
 body[data-theme="cad"] {
-  --tp-viz-bg: rgba(255, 255, 255, 0.34);
+  --tp-viz-bg: rgba(255, 255, 255, 0.36);
   --tp-viz-border: rgba(15, 23, 42, 0.12);
   --tp-text: #0f172a;
   --tp-text-soft: #334155;
@@ -1884,7 +1884,7 @@ body[data-theme="cad"] {
 }
 
 body[data-theme="night"] {
-  --tp-viz-bg: rgba(5, 6, 8, 0.42);
+  --tp-viz-bg: rgba(5, 6, 8, 0.44);
   --tp-viz-border: rgba(255, 255, 255, 0.10);
   --tp-text: #f8fafc;
   --tp-text-soft: #cbd5e1;
@@ -1903,7 +1903,7 @@ body[data-theme="night"] {
   top: 10px;
   right: 12px;
   bottom: 10px;
-  width: clamp(360px, 28vw, 450px);
+  width: clamp(420px, 30vw, 520px);
   z-index: 32;
   display: flex;
   flex-direction: column;
@@ -1946,7 +1946,7 @@ body[data-theme="night"] {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 38px 0 4px;
+  padding: 0;
   background: transparent;
   pointer-events: auto;
   scrollbar-width: none;
@@ -1994,21 +1994,6 @@ body[data-theme="night"] {
   background: transparent;
 }
 
-.telemetry-gauges {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-}
-
-.telemetry-gauges canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  background: transparent;
-}
 
 .telemetry-close {
   position: absolute;

@@ -1634,8 +1634,11 @@
   }
 
   // ───────────────────────────────────────────────────────────────────────────
-  // Minimal visualization rendering helpers
+  // Industrial multi-trace SCADA graph rendering helpers
   // ───────────────────────────────────────────────────────────────────────────
+  const GRAPH_HEIGHT = 216;
+  const TIME_LABELS = ['-60s', '-45s', '-30s', '-15s', 'NOW'];
+
   function redrawCharts() {
     if (!state.sim) return;
     const theme = state.theme || document.body.dataset.theme || 'day';
@@ -1648,1959 +1651,42 @@
     });
   }
 
-  function createVizSlot(id, title) {
+  function waveArr(sim, key, length) {
+    const w = sim.waves && sim.waves[key];
+    if (w && Array.isArray(w.arr) && w.arr.length) return w.arr.slice();
+    return new Array(length || 60).fill(0);
+  }
+
+  function addMultiTraceGraph(sim, index, builder) {
     const el = document.createElement('section');
     el.className = 'telemetry-viz';
-    el.dataset.vizId = id;
-    refs.grid.appendChild(el);
-    return { id, title: title || id, el, render: null };
-  }
-
-  function makeCanvas(slot, id, height) {
-    slot.el.style.height = `${height}px`;
+    el.dataset.vizId = `graph-${index}`;
+    el.dataset.graphIndex = String(index);
+    el.style.height = `${GRAPH_HEIGHT}px`;
     const canvas = document.createElement('canvas');
     canvas.className = 'telemetry-viz__canvas';
-    canvas.id = `tpCanvas-${id}`;
-    canvas.dataset.chart = id;
-    slot.el.appendChild(canvas);
-    return canvas;
-  }
-
-  function waveReadout(sim, opts) {
-    const m = sim.metrics;
-    switch (opts.canvasId) {
-      case 'plt-pmvar': return `MW · ${fmt(m.mw, m.mw >= 100 ? 0 : 1)}`;
-      case 'plt-freq': return `Hz · ${m.freq.toFixed(3)}`;
-      case 'sub-sp': return `MVA · ${m.sMva.toFixed(1)}`;
-      case 'sub-voltage': return `p.u. · ${m.vpu.toFixed(3)}`;
-      case 'sub-thermal': return `°C · ${m.hotSpotC.toFixed(1)}`;
-      case 'dt-demand': return `kVA · ${m.sKva.toFixed(0)}`;
-      case 'dt-voltage': return `V · ${m.vll.toFixed(1)}`;
-      case 'dt-thermal': return `°C · ${m.hotSpotC.toFixed(1)}`;
-      case 'der-power': return `MW · ${Number(m.powerMw).toFixed(2)}`;
-      case 'der-soc': return `SoC · ${m.socPct.toFixed(1)}%`;
-      case 'der-fcst': return `MW · ${m.absPowerMw.toFixed(2)}`;
-      case 'bld-power': return `kW · ${m.liveKw.toFixed(2)}`;
-      case 'bld-voltage': return `V · ${m.vln.toFixed(1)}`;
-      default: return m.mw !== undefined ? `MW · ${fmt(m.mw, 0)}` : 'LIVE';
-    }
-  }
-
-  function phasorReadout(sim) {
-    const m = sim.metrics;
-    if (sim.suite === 'plant') return `kV · ${m.busKv.toFixed(1)}`;
-    if (sim.suite === 'substation') return `p.u. · ${m.vpu.toFixed(3)}`;
-    if (sim.suite === 'dt') return `V · ${m.vll.toFixed(1)}`;
-    if (sim.suite === 'der') return `kV · ${m.pccKv.toFixed(2)}`;
-    return `V · ${m.vln.toFixed(1)}`;
-  }
-
-  function barsReadout(sim, opts) {
-    const m = sim.metrics;
-    switch (opts.canvasId) {
-      case 'plt-24h': return `MW · ${fmt(m.mw, 0)}`;
-      case 'sub-bars': return `A · ${m.iMean.toFixed(0)}`;
-      case 'sub-24h': return `MVA · ${m.sMva.toFixed(1)}`;
-      case 'dt-phases': return `A · ${m.IR.toFixed(1)}`;
-      case 'der-24h': return `MW · ${m.absPowerMw.toFixed(2)}`;
-      case 'bld-24h': return `kW · ${m.liveKw.toFixed(2)}`;
-      default: return 'LIVE';
-    }
-  }
-
-  function heatmapReadout(built) {
-    const cfg = built.cfg || {};
-    const slots = cfg.slots || [];
-    const idx = Number.isFinite(cfg.currentIndex) ? cfg.currentIndex : -1;
-    const val = idx >= 0 && slots[idx] !== undefined ? Number(slots[idx]) : 0;
-    return `% · ${fmt(val, 0)}`;
-  }
-
-  function addGaugeCard(sim, title, pill, buildConfigs) {
-    const entry = createVizSlot('gauges', title);
-    entry.el.classList.add('telemetry-viz--gauges');
-    entry.el.style.height = '118px';
-    const row = document.createElement('div');
-    row.className = 'telemetry-gauges';
-    entry.el.appendChild(row);
-    const canvases = [];
-    for (let i = 0; i < 3; i += 1) {
-      const canvas = document.createElement('canvas');
-      canvas.className = 'telemetry-viz__canvas';
-      canvas.id = `tpCanvas-gauge-${i + 1}`;
-      canvas.dataset.chart = `gauge-${i + 1}`;
-      row.appendChild(canvas);
-      canvases.push(canvas);
-    }
-    entry.render = (theme) => {
-      const pal = getPalette(theme);
-      const cfg = buildConfigs(sim, pal);
-      const gauges = cfg.gauges || [];
-      for (let i = 0; i < 3; i += 1) {
-        const g = gauges[i] || {};
-        CHARTS.drawRadialArcGauge(canvases[i], { ...g, sublabel: undefined, theme, height: 118 });
+    canvas.id = `tpCanvas-graph-${index}`;
+    canvas.dataset.chart = `graph-${index}`;
+    canvas.dataset.graph = String(index);
+    el.appendChild(canvas);
+    refs.grid.appendChild(el);
+    const entry = {
+      id: `graph-${index}`,
+      title: `Graph ${index}`,
+      el,
+      render: (theme) => {
+        const pal = getPalette(theme);
+        const cfg = builder(sim, pal, theme);
+        CHARTS.drawMultiTraceChart(canvas, {
+          ...cfg,
+          theme,
+          height: GRAPH_HEIGHT,
+          reserveLegendRight: index === 1 ? 40 : 8
+        });
       }
     };
     state.charts.push(entry);
     return entry;
-  }
-
-  function addSldCard(sim, title, pill, buildConfig) {
-    const entry = createVizSlot('sld', title);
-    entry.el.classList.add('telemetry-viz--sld');
-    entry.el.style.height = '94px';
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'telemetry-sld');
-    svg.setAttribute('data-sld', 'mini');
-    svg.setAttribute('id', 'tpSld');
-    entry.el.appendChild(svg);
-    entry.render = (theme) => {
-      const pal = getPalette(theme);
-      const cfg = buildConfig(theme, pal);
-      cfg.theme = theme;
-      const meta = CHARTS.drawMiniSLDDiagram(svg, cfg);
-      if (meta) {
-        entry.el.style.height = `${meta.height}px`;
-        svg.style.height = `${meta.height}px`;
-      }
-    };
-    state.charts.push(entry);
-    return entry;
-  }
-
-  function addWaveCard(sim, opts) {
-    const entry = createVizSlot(opts.id, opts.title);
-    const canvas = makeCanvas(entry, opts.canvasId, opts.height);
-    entry.render = (theme) => {
-      const pal = getPalette(theme);
-      const built = opts.build(sim, pal, theme);
-      const cfg = {
-        ...built.cfg,
-        theme,
-        width: undefined,
-        height: opts.height,
-        readout: waveReadout(sim, opts),
-        pulse: 0.5 + 0.5 * Math.sin((sim.elapsed / 2.2) * Math.PI * 2)
-      };
-      CHARTS.drawTimeSeriesWaveform(canvas, cfg);
-    };
-    state.charts.push(entry);
-    return entry;
-  }
-
-  function addPhasorCard(sim, opts) {
-    const entry = createVizSlot(opts.id || 'phasor', opts.title);
-    const canvas = makeCanvas(entry, opts.canvasId || `${sim.suite}-phasor`, opts.height || 182);
-    entry.render = (theme) => {
-      const pal = getPalette(theme);
-      const built = opts.build(sim, pal);
-      CHARTS.drawPhasorDiagram(canvas, {
-        ...built.cfg,
-        theme,
-        readout: phasorReadout(sim),
-        height: opts.height || 182
-      });
-    };
-    state.charts.push(entry);
-    return entry;
-  }
-
-  function addHarmonicCard(sim, opts) {
-    const entry = createVizSlot('harmonics', opts.title);
-    const canvas = makeCanvas(entry, opts.canvasId || `${sim.suite}-harm`, opts.height || 172);
-    entry.render = (theme) => {
-      const pal = getPalette(theme);
-      const built = opts.build(sim, pal);
-      CHARTS.drawHarmonicSpectrumBars(canvas, {
-        theme,
-        harmonics: built.harmonics,
-        limit: built.limit,
-        readout: `THD · ${sim.metrics.thdI.toFixed(2)}%`,
-        height: opts.height || 172
-      });
-    };
-    state.charts.push(entry);
-    return entry;
-  }
-
-  function addBarsCard(sim, opts) {
-    const entry = createVizSlot(opts.id, opts.title);
-    const canvas = makeCanvas(entry, opts.canvasId, opts.height);
-    entry.render = (theme) => {
-      const pal = getPalette(theme);
-      const built = opts.build(sim, pal);
-      CHARTS.drawGroupedStackedBars(canvas, {
-        ...built.cfg,
-        theme,
-        readout: barsReadout(sim, opts),
-        height: opts.height
-      });
-    };
-    state.charts.push(entry);
-    return entry;
-  }
-
-  function addDonutCard(sim, opts) {
-    const entry = createVizSlot(opts.id, opts.title);
-    const canvas = makeCanvas(entry, opts.canvasId, opts.height);
-    entry.render = (theme) => {
-      const built = opts.build(sim, getPalette(theme));
-      CHARTS.drawDonutBreakdown(canvas, {
-        ...built.cfg,
-        theme,
-        height: opts.height
-      });
-    };
-    state.charts.push(entry);
-    return entry;
-  }
-
-  function addScatterCard(sim, opts) {
-    const entry = createVizSlot('scatter-wls', opts.title);
-    const canvas = makeCanvas(entry, opts.canvasId, opts.height || 182);
-    entry.render = (theme) => {
-      const pal = getPalette(theme);
-      const built = opts.build(sim, pal);
-      CHARTS.drawScatterResidualPlot(canvas, {
-        ...built.cfg,
-        theme,
-        readout: `RMSE · ${sim.scatter.stats.rmse} p.u.`,
-        height: opts.height || 182
-      });
-    };
-    state.charts.push(entry);
-    return entry;
-  }
-
-  function addHeatmapCard(sim, opts) {
-    const entry = createVizSlot('heatmap', opts.title);
-    const canvas = makeCanvas(entry, opts.canvasId, opts.height || 86);
-    entry.render = (theme) => {
-      const pal = getPalette(theme);
-      const built = opts.build(sim, pal);
-      CHARTS.drawThermalHeatmapStrip(canvas, {
-        ...built.cfg,
-        theme,
-        readout: heatmapReadout(built),
-        height: opts.height || 86
-      });
-    };
-    state.charts.push(entry);
-    return entry;
-  }
-
-  const HOUR_LABELS = ['00', '02', '04', '06', '08', '10', '12', '14', '16', '18', '20', '22'];
-  const SLOT_COLORS = (pal) => [pal.primary, pal.emerald, pal.amber, pal.violet, pal.crimson];
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Suite A — Power Plants & 400 kV EHT Infeed Gates
-  // ───────────────────────────────────────────────────────────────────────────
-  function buildPlantCards(sim) {
-    const m = () => sim.metrics;
-    addGaugeCard(sim, 'Plant Operating Gauges', 'IEGC / ANSI thresholds', (s, pal) => {
-      const x = s.metrics;
-      return {
-        pill: 'IEGC · IEEE 519',
-        badge: `${fmt(x.mw, 0)} MW · ${x.freq.toFixed(3)} Hz`,
-        gauges: [
-          {
-            label: 'Unit Output',
-            value: x.pct,
-            min: 0,
-            max: 100,
-            unit: '%',
-            digits: 1,
-            sublabel: `${fmt(x.mw, 0)} / ${fmt(s.ratedMW, 0)} MW`,
-            zones: [
-              { from: 0, to: 75, color: pal.emerald },
-              { from: 75, to: 90, color: pal.amber },
-              { from: 90, to: 100, color: pal.crimson }
-            ]
-          },
-          {
-            label: 'Grid Frequency',
-            value: x.freq,
-            min: 49.5,
-            max: 50.5,
-            unit: 'Hz',
-            digits: 3,
-            sublabel: 'IEGC 49.90–50.05 Hz',
-            zones: [
-              { from: 49.5, to: 49.85, color: pal.crimson },
-              { from: 49.85, to: 49.9, color: pal.amber },
-              { from: 49.9, to: 50.05, color: pal.emerald },
-              { from: 50.05, to: 50.1, color: pal.amber },
-              { from: 50.1, to: 50.5, color: pal.crimson }
-            ]
-          },
-          {
-            label: 'Power Factor',
-            value: x.pf,
-            min: 0.8,
-            max: 1.0,
-            unit: 'cos φ',
-            digits: 3,
-            sublabel: 'Excitation · ANSI ±5%',
-            zones: [
-              { from: 0.8, to: 0.88, color: pal.crimson },
-              { from: 0.88, to: 0.92, color: pal.amber },
-              { from: 0.92, to: 1.0, color: pal.emerald }
-            ]
-          }
-        ]
-      };
-    });
-    addSldCard(sim, 'Switchyard Single-Line Diagram', 'IEC symbols · animated flow', (theme, pal) => {
-      const x = sim.metrics;
-      const hubName = sim.hubList[0] ? sim.hubList[0].name : 'Chennai 400 kV Grid';
-      const outage = x.breakerOpen;
-      return {
-        title: 'LIVE SWITCHYARD SLD · 400 kV',
-        ariaLabel: `${sim.name} live single-line diagram`,
-        badge: `${fmt(x.mw, 0)} MW · ${x.S.toFixed(0)} MVA`,
-        nodes: [
-          {
-            id: 'src',
-            kind: sim.isGate ? 'grid' : 'plant',
-            label: sim.isGate ? '400 kV Grid Infeed' : 'Generator G~',
-            sub: sim.isGate ? 'TANTRANSCO import' : 'Thermal · Synchronized',
-            value: `${fmt(x.mw, 0)} MW`,
-            state: outage ? 'muted' : 'live',
-            color: pal.amber
-          },
-          {
-            id: 'gsu',
-            kind: 'transformer',
-            label: sim.isGate ? '400/230 kV ICT' : 'GSU Transformer',
-            sub: sim.isGate ? 'Inter-connecting Xfmr' : '21 / 400 kV · YNd11',
-            value: `${x.S.toFixed(0)} MVA`,
-            state: 'live',
-            color: pal.violet
-          },
-          {
-            id: 'cb',
-            kind: 'breaker',
-            label: '400 kV CB',
-            sub: 'SF6 · Bus A',
-            value: outage ? 'OPEN' : 'CLOSED',
-            state: outage ? 'open' : 'closed'
-          },
-          {
-            id: 'bus',
-            kind: 'bus',
-            label: '400 kV Bus',
-            sub: `${x.vpu.toFixed(3)} p.u. · ${x.busKv.toFixed(1)} kV`,
-            value: `${fmt(Math.max(0, x.mvar), 0)} MVAr`,
-            state: 'live'
-          },
-          {
-            id: 'grid',
-            kind: 'grid',
-            label: 'Outgoing Trunk',
-            sub: shortName(hubName, 22),
-            value: `${x.mw.toFixed(0)} MW · ${sim.hubList.length} feeds`,
-            state: outage ? 'muted' : 'live'
-          }
-        ],
-        links: [
-          { label: sim.isGate ? '400 kV' : '21 kV', energized: !outage },
-          { label: '400 kV', energized: !outage },
-          { label: '400 kV', energized: !outage, state: outage ? 'off' : 'live' },
-          { label: 'Trunk', energized: !outage, state: outage ? 'off' : 'live' }
-        ],
-        note: sim.isGate
-          ? 'EHT grid infeed gate · 400 kV SF6 switchyard · telemetry 1 Hz'
-          : 'Thermal generator · GSU step-up · 400 kV EHV dispatch'
-      };
-    });
-    addWaveCard(sim, {
-      id: 'wave-gen',
-      canvasId: 'plt-pmvar',
-      title: sim.isGate ? 'Infeed MW & Reactive MVAr (60 s)' : 'Generation MW & Reactive MVAr (60 s)',
-      groups: ['waveforms'],
-      height: 154,
-      pill: '60 s rolling · 1 Hz',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `P ${fmt(x.mw, 0)} MW · Q ${fmt(x.mvar, 0)} MVAr`,
-          cfg: {
-            unit: '',
-            xLabels: ['-60s', '-45s', '-30s', '-15s', 'NOW'],
-            limitLines: [{ value: s.ratedMW, label: `Rated ${fmt(s.ratedMW, 0)} MW`, color: pal.crimson }],
-            series: [
-              { name: 'Active P', color: pal.primary, data: s.waves.mw.arr, unit: 'MW', digits: 1, width: 2 },
-              { name: 'Reactive Q', color: pal.violet, data: s.waves.mvar.arr, unit: 'MVAr', digits: 1, dash: [4, 3], area: false, width: 1.6 }
-            ]
-          }
-        };
-      }
-    });
-    addWaveCard(sim, {
-      id: 'wave-freq',
-      canvasId: 'plt-freq',
-      title: 'Grid Frequency & Governor Response (60 s)',
-      groups: ['waveforms', 'ai'],
-      height: 148,
-      pill: 'IEGC 49.90–50.05 Hz',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `${x.freq.toFixed(3)} Hz`,
-          cfg: {
-            unit: 'Hz',
-            band: { yMin: 49.9, yMax: 50.05, color: pal.emerald },
-            limitLines: [{ value: 50.0, label: '50.000 Hz nominal', color: pal.muted, dash: [3, 3] }],
-            series: [{ name: 'Frequency', color: pal.primary, data: s.waves.freq.arr, unit: 'Hz', digits: 3, width: 2 }]
-          }
-        };
-      }
-    });
-    addPhasorCard(sim, {
-      id: 'phasor',
-      canvasId: 'plt-phasor',
-      title: '400 kV Bus Phasor Diagram · R-Y-B',
-      pill: '3-phase phasor · p.u. rings',
-      height: 182,
-      build: (s, pal) => {
-        const x = s.metrics;
-        const imb = x.imbalancePct / 100;
-        const v = [x.vpu * (1 + imb * 0.6), x.vpu * (1 - imb * 0.25), x.vpu * (1 - imb * 0.35)];
-        const phi = x.pf > 0.01 ? (Math.acos(x.pf) * 180) / Math.PI : 0;
-        const lineI = (x.S * 1000) / (Math.sqrt(3) * 400);
-        const magI = clamp((x.S / sim.ratedMW) * 0.82 + 0.1, 0.08, 1.0);
-        return {
-          badge: `400 kV · PF ${x.pf.toFixed(3)}`,
-          cfg: {
-            mode: '3phase',
-            phiDeg: phi,
-            refAngle: 0,
-            phiLead: false,
-            voltages: [
-              { label: 'V_R', mag: v[0], angle: 0, phase: 'R', text: `${(v[0] * 400).toFixed(1)} kV` },
-              { label: 'V_Y', mag: v[1], angle: -120, phase: 'Y', text: `${(v[1] * 400).toFixed(1)} kV` },
-              { label: 'V_B', mag: v[2], angle: 120, phase: 'B', text: `${(v[2] * 400).toFixed(1)} kV` }
-            ],
-            currents: [
-              { label: 'I_R', mag: magI, angle: -phi, phase: 'R' },
-              { label: 'I_Y', mag: magI, angle: -120 - phi, phase: 'Y' },
-              { label: 'I_B', mag: magI, angle: 120 - phi, phase: 'B' }
-            ],
-            stats: [
-              { label: 'Bus voltage (400 kV base)', value: `${x.busKv.toFixed(2)} kV` },
-              { label: 'Active / Reactive', value: `${fmt(x.mw, 0)} MW / ${fmt(x.mvar, 0)} MVAr` },
-              { label: 'Line current', value: `${fmt(lineI, 0)} A` },
-              { label: 'Power factor', value: x.pf.toFixed(3) }
-            ],
-            badge: {
-              label: 'Phase imbalance · PF angle',
-              value: `${x.imbalancePct.toFixed(2)}% · φ ${phi.toFixed(1)}°`,
-              status: x.imbalancePct < 2 ? 'optimal' : 'elevated'
-            }
-          }
-        };
-      }
-    });
-    addBarsCard(sim, {
-      id: 'bars-24h',
-      canvasId: 'plt-24h',
-      title: '24-Hour Generation Schedule vs Live Dispatch',
-      groups: ['bars', 'ai'],
-      height: 160,
-      pill: 'M3 dispatch · 2-hour blocks',
-      build: (s, pal) => {
-        const x = s.metrics;
-        const slot = x.currentSlot;
-        const actual = s.actualBase.slice();
-        actual[slot] = x.mw;
-        return {
-          badge: `${fmt(x.mw, 0)} MW now · ${HOUR_LABELS[slot] || '—'}:00`,
-          cfg: {
-            orientation: 'vertical',
-            categories: HOUR_LABELS,
-            unit: 'MW',
-            digits: 0,
-            highlightIndex: slot,
-            series: [
-              { name: 'Scheduled Merit-Order (MW)', color: pal.violet, data: s.schedule },
-              { name: 'Live Dispatch (MW)', color: pal.primary, data: actual }
-            ]
-          }
-        };
-      }
-    });
-    addDonutCard(sim, {
-      id: 'donut-corridors',
-      canvasId: 'plt-donut',
-      title: 'Outgoing Corridor Load Distribution',
-      groups: ['bars'],
-      height: 152,
-      pill: 'Metered outflow',
-      build: (s, pal) => {
-        const x = s.metrics;
-        const colors = SLOT_COLORS(pal);
-        const items = s.hubList.map((h, i) => ({
-          label: shortName(h.name, 24),
-          value: Math.max(0.01, x.mw * h.share),
-          color: colors[i % colors.length]
-        }));
-        return {
-          badge: `${fmt(x.mw, 0)} MW split · ${s.hubList.length} corridors`,
-          cfg: {
-            items,
-            unit: 'MW',
-            centerValue: fmt(x.mw, 0),
-            centerLabel: 'MW dispatched',
-            centerSub: `${s.hubList.length} corridors`
-          }
-        };
-      }
-    });
-    addHarmonicCard(sim, {
-      title: 'EHT Bus Harmonic Spectrum (IEEE 519)',
-      canvasId: 'plt-harm',
-      pill: 'IEEE 519 · 1.5% HV',
-      build: (s) => {
-        const x = s.metrics;
-        return {
-          harmonics: x.harmonics,
-          limit: 1.5,
-          limitLabel: 'IEEE 519 · 1.5% HV',
-          readouts: [
-            { label: 'THD-V', value: `${x.thdV.toFixed(2)}%` },
-            { label: 'THD-I', value: `${x.thdI.toFixed(2)}%` }
-          ],
-          badge: `THD-V ${x.thdV.toFixed(2)}% · THD-I ${x.thdI.toFixed(2)}%`
-        };
-      }
-    });
-    addHeatmapCard(sim, {
-      title: '24-Hour Thermal & Dispatch Stress Strip',
-      canvasId: 'plt-heat',
-      height: 86,
-      pill: 'Chennai peak 13–16 & 19–22',
-      build: (s) => {
-        const x = s.metrics;
-        const slots = s.heatBase.slice();
-        slots[x.currentHour] = clamp(x.pct * (0.86 + 0.14 * Math.sin(x.currentHour * 0.8)), 5, 98);
-        return {
-          badge: `${x.pct.toFixed(0)}% dispatch now`,
-          cfg: {
-            slots,
-            currentIndex: x.currentHour,
-            unit: '%',
-            metricLabel: '24H DISPATCH STRESS · %',
-            warn: 70,
-            high: 85
-          }
-        };
-      }
-    });
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Suite B — Substations (400 / 230 / 110 / 33 kV)
-  // ───────────────────────────────────────────────────────────────────────────
-  function buildSubstationCards(sim) {
-    addGaugeCard(sim, 'Substation Operating Gauges', 'M1 thermal · statutory p.u.', (s, pal) => {
-      const x = s.metrics;
-      return {
-        pill: 'M1 · OLTC regulation',
-        badge: `${x.loadPct.toFixed(1)}% · ${x.hotSpotC.toFixed(0)}°C`,
-        gauges: [
-          {
-            label: 'Substation Load',
-            value: x.loadPct,
-            min: 0,
-            max: 100,
-            unit: '%',
-            digits: 1,
-            sublabel: `${x.sMva.toFixed(1)} / ${s.ratedMva} MVA`,
-            zones: [
-              { from: 0, to: 80, color: pal.emerald },
-              { from: 80, to: 95, color: pal.amber },
-              { from: 95, to: 100, color: pal.crimson }
-            ]
-          },
-          {
-            label: 'Hot-Spot Temp',
-            value: x.hotSpotC,
-            min: 20,
-            max: 120,
-            unit: '°C',
-            digits: 1,
-            sublabel: `M1 risk ${x.m1Risk.toFixed(0)}% · +60 min`,
-            zones: [
-              { from: 20, to: 75, color: pal.emerald },
-              { from: 75, to: 95, color: pal.amber },
-              { from: 95, to: 120, color: pal.crimson }
-            ]
-          },
-          {
-            label: 'Bus Voltage',
-            value: x.vpu,
-            min: 0.9,
-            max: 1.1,
-            unit: 'p.u.',
-            digits: 3,
-            sublabel: `OLTC Tap ${x.tapText}`,
-            zones: [
-              { from: 0.9, to: 0.93, color: pal.crimson },
-              { from: 0.93, to: 0.95, color: pal.amber },
-              { from: 0.95, to: 1.05, color: pal.emerald },
-              { from: 1.05, to: 1.07, color: pal.amber },
-              { from: 1.07, to: 1.1, color: pal.crimson }
-            ]
-          }
-        ]
-      };
-    });
-    addSldCard(sim, 'Substation Bay Single-Line Diagram', 'M2 FLISR readiness', (theme, pal) => {
-      const x = sim.metrics;
-      const outage = x.breakerOpen;
-      return {
-        title: `LIVE SUBSTATION SLD · ${sim.hvKv}/${sim.lvKv} kV`,
-        ariaLabel: `${sim.name} live substation single-line diagram`,
-        badge: `${x.sMva.toFixed(1)} MVA · Tap ${x.tapText}`,
-        nodes: [
-          {
-            id: 'line',
-            kind: 'grid',
-            label: `Incoming ${sim.hvKv} kV`,
-            sub: shortName(sim.parentName, 21),
-            value: `${x.voltageKv.toFixed(1)} kV`,
-            state: outage ? 'muted' : 'live'
-          },
-          {
-            id: 'hvcb',
-            kind: 'breaker',
-            label: 'HV Breaker',
-            sub: `${sim.hvKv} kV SF6`,
-            value: outage ? 'OPEN' : 'CLOSED',
-            state: outage ? 'open' : 'closed'
-          },
-          {
-            id: 'ict',
-            kind: 'transformer',
-            label: `ICT ${sim.hvKv}/${sim.lvKv} kV`,
-            sub: `OLTC Tap ${x.tapText} · ${x.sMva.toFixed(1)} MVA`,
-            value: `${x.pMw.toFixed(1)} MW`,
-            state: 'live',
-            color: pal.violet
-          },
-          {
-            id: 'bus',
-            kind: 'bus',
-            label: `LV Bus ${sim.lvKv} kV`,
-            sub: `${x.vpu.toFixed(3)} p.u. · ${x.IB.toFixed(0)} A`,
-            value: `${x.iMean.toFixed(0)} A avg`,
-            state: 'live'
-          },
-          {
-            id: 'feeders',
-            kind: 'load',
-            label: 'Outgoing Feeders',
-            sub: `${x.feederCount} bays · ${sim.lvKv} kV`,
-            value: `${x.loadPct.toFixed(0)}% loaded`,
-            state: 'live'
-          }
-        ],
-        links: [
-          { label: `${sim.hvKv} kV`, energized: !outage },
-          { label: `${sim.hvKv} kV`, energized: !outage },
-          { label: `${sim.lvKv} kV`, energized: !outage, state: outage ? 'off' : 'live' },
-          { label: `${sim.lvKv} kV feeders`, energized: !outage, state: outage ? 'off' : 'live' }
-        ],
-        branch: {
-          attachIndex: 3,
-          node: {
-            id: 'tie',
-            kind: 'breaker',
-            label: `Tie ${x.ties[0].code}`,
-            sub: `OPEN · requires_operator_approval: true`,
-            value: `Headroom ${fmt(x.ties[0].headroomA, 0)} A-eq`,
-            state: 'open',
-            color: pal.amber
-          }
-        },
-        note: 'M2 FLISR readiness only · requires_operator_approval: true · auto_close disabled'
-      };
-    });
-    addWaveCard(sim, {
-      id: 'wave-sp',
-      canvasId: 'sub-sp',
-      title: 'Substation Demand · S (MVA) & P (MW) (60 s)',
-      groups: ['waveforms'],
-      height: 154,
-      pill: 'N-1 firm 85% · thermal 100%',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `${x.sMva.toFixed(1)} MVA · ${x.loadPct.toFixed(1)}%`,
-          cfg: {
-            unit: '',
-            limitLines: [
-              { value: s.ratedMva * 0.85, label: `N-1 Firm ${fmt(s.ratedMva * 0.85, 0)} MVA`, color: pal.amber },
-              { value: s.ratedMva, label: `Thermal ${s.ratedMva} MVA`, color: pal.crimson }
-            ],
-            series: [
-              { name: 'Apparent S', color: pal.primary, data: s.waves.sMva.arr, unit: 'MVA', digits: 1, width: 2 },
-              { name: 'Active P', color: pal.emerald, data: s.waves.pMw.arr, unit: 'MW', digits: 1, area: false, width: 1.6 }
-            ]
-          }
-        };
-      }
-    });
-    addWaveCard(sim, {
-      id: 'wave-voltage',
-      canvasId: 'sub-voltage',
-      title: 'Bus Voltage Profile R/Y/B (p.u.) & OLTC (60 s)',
-      groups: ['waveforms'],
-      height: 150,
-      pill: 'Statutory 0.95–1.05 p.u.',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `${x.vpu.toFixed(3)} p.u. · Tap ${x.tapText}`,
-          cfg: {
-            unit: 'p.u.',
-            yMin: 0.92,
-            yMax: 1.08,
-            band: { yMin: 0.95, yMax: 1.05, color: pal.emerald },
-            series: [
-              { name: 'V_R', color: pal.phaseR, data: s.waves.vR.arr, unit: 'p.u.', digits: 3, area: false, width: 1.5 },
-              { name: 'V_Y', color: pal.phaseY, data: s.waves.vY.arr, unit: 'p.u.', digits: 3, area: false, width: 1.5 },
-              { name: 'V_B', color: pal.phaseB, data: s.waves.vB.arr, unit: 'p.u.', digits: 3, area: false, width: 1.5 }
-            ]
-          }
-        };
-      }
-    });
-    addWaveCard(sim, {
-      id: 'wave-thermal',
-      canvasId: 'sub-thermal',
-      title: 'M1 Transformer Thermal · Oil & Hot-Spot (°C)',
-      groups: ['waveforms', 'ai'],
-      height: 152,
-      pill: 'M1 +60 min horizon',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `M1 risk ${x.m1Risk.toFixed(0)}% · ${Math.max(0, 95 - x.hotSpotC).toFixed(1)}°C headroom`,
-          cfg: {
-            unit: '°C',
-            limitLines: [{ value: 95, label: 'Alarm 95°C', color: pal.crimson }],
-            series: [
-              { name: 'Top-Oil', color: pal.primary, data: s.waves.oilC.arr, unit: '°C', digits: 1, area: true, width: 1.8 },
-              { name: 'Winding Hot-Spot', color: pal.violet, data: s.waves.hotSpotC.arr, unit: '°C', digits: 1, area: false, width: 2 }
-            ]
-          }
-        };
-      }
-    });
-    addPhasorCard(sim, {
-      id: 'phasor',
-      canvasId: 'sub-phasor',
-      title: 'Substation 3-Phase Phasor Diagram',
-      pill: 'Unbalance & phase angle',
-      height: 182,
-      build: (s, pal) => {
-        const x = s.metrics;
-        const phi = x.pf > 0.01 ? (Math.acos(x.pf) * 180) / Math.PI : 0;
-        const magI = clamp(x.iMean / Math.max(1, x.iRated), 0.05, 1);
-        return {
-          badge: `I ${x.iMean.toFixed(0)} A · PF ${x.pf.toFixed(3)}`,
-          cfg: {
-            mode: '3phase',
-            phiDeg: phi,
-            phiLead: false,
-            voltages: [
-              { label: 'V_R', mag: x.vR, angle: 0, phase: 'R', text: `${(x.vR * s.lvKv).toFixed(1)} kV` },
-              { label: 'V_Y', mag: x.vY, angle: -120, phase: 'Y', text: `${(x.vY * s.lvKv).toFixed(1)} kV` },
-              { label: 'V_B', mag: x.vB, angle: 120, phase: 'B', text: `${(x.vB * s.lvKv).toFixed(1)} kV` }
-            ],
-            currents: [
-              { label: 'I_R', mag: clamp(x.IR / Math.max(1, x.iRated), 0.05, 1.02), angle: -phi, phase: 'R' },
-              { label: 'I_Y', mag: clamp(x.IY / Math.max(1, x.iRated), 0.05, 1.02), angle: -120 - phi, phase: 'Y' },
-              { label: 'I_B', mag: clamp(x.IB / Math.max(1, x.iRated), 0.05, 1.02), angle: 120 - phi, phase: 'B' }
-            ],
-            stats: [
-              { label: 'Bus voltage (LV base)', value: `${(x.vpu * s.lvKv).toFixed(2)} kV` },
-              { label: 'Phase current avg', value: `${x.iMean.toFixed(0)} A` },
-              { label: 'Active / Reactive', value: `${x.pMw.toFixed(1)} MW / ${x.qMvar.toFixed(1)} MVAr` },
-              { label: 'Power factor', value: x.pf.toFixed(3) }
-            ],
-            badge: {
-              label: 'Current unbalance · φ',
-              value: `${x.imbPct.toFixed(1)}% · φ ${phi.toFixed(1)}°`,
-              status: x.imbPct < 3 ? 'optimal' : x.imbPct < 5 ? 'elevated' : 'alarm'
-            }
-          }
-        };
-      }
-    });
-    addBarsCard(sim, {
-      id: 'bars-phases',
-      canvasId: 'sub-bars',
-      title: 'Phase Current & FLISR Backup Tie Headroom',
-      groups: ['bars', 'ai'],
-      height: 192,
-      pill: 'requires_operator_approval: true',
-      build: (s, pal) => {
-        const x = s.metrics;
-        const t1 = x.ties[0];
-        const t2 = x.ties[1];
-        const cats = ['Phase R', 'Phase Y', 'Phase B', 'Neutral', `Tie ${t1.code}`, `Tie ${t2.code}`];
-        const committed = [x.IR, x.IY, x.IB, x.IN, t1.committedA, t2.committedA];
-        const headroom = [
-          Math.max(0, x.iRated - x.IR),
-          Math.max(0, x.iRated - x.IY),
-          Math.max(0, x.iRated - x.IB),
-          0,
-          t1.headroomA,
-          t2.headroomA
-        ];
-        return {
-          badge: `I_N ${x.IN.toFixed(1)} A · M2 approval required`,
-          cfg: {
-            orientation: 'horizontal',
-            stacked: true,
-            categories: cats,
-            unit: 'A-eq',
-            digits: 0,
-            series: [
-              { name: 'Loaded / Committed (A-eq)', color: pal.primary, data: committed },
-              { name: 'Available Headroom (A-eq)', color: pal.emerald, data: headroom }
-            ]
-          }
-        };
-      }
-    });
-    addHarmonicCard(sim, {
-      canvasId: 'sub-harm',
-      title: 'Substation Harmonic Spectrum (IEEE 519)',
-      pill: 'IEEE 519 · 5.0% MV',
-      build: (s) => {
-        const x = s.metrics;
-        return {
-          harmonics: x.harmonics,
-          limit: 5.0,
-          limitLabel: 'IEEE 519 · 5.0% MV',
-          readouts: [
-            { label: 'THD-V', value: `${x.thdV.toFixed(2)}%` },
-            { label: 'THD-I', value: `${x.thdI.toFixed(2)}%` }
-          ],
-          badge: `THD-I ${x.thdI.toFixed(2)}% · THD-V ${x.thdV.toFixed(2)}%`
-        };
-      }
-    });
-    addBarsCard(sim, {
-      id: 'bars-24h',
-      canvasId: 'sub-24h',
-      title: '24-Hour Substation Load vs M3 Forecast',
-      groups: ['bars', 'ai'],
-      height: 158,
-      pill: 'M3 forecast overlay',
-      build: (s, pal) => {
-        const x = s.metrics;
-        const slot = x.currentSlot;
-        const actual = s.actual24.slice();
-        actual[slot] = x.sMva;
-        return {
-          badge: `M3 MAPE ${s.mape.toFixed(1)}% · ${x.sMva.toFixed(1)} MVA`,
-          cfg: {
-            categories: HOUR_LABELS,
-            unit: 'MVA',
-            digits: 1,
-            highlightIndex: slot,
-            series: [
-              { name: 'Actual Load (MVA)', color: pal.primary, data: actual },
-              { name: 'M3 Forecast (MVA)', color: pal.violet, data: s.forecast24 }
-            ]
-          }
-        };
-      }
-    });
-    addDonutCard(sim, {
-      id: 'donut-mix',
-      canvasId: 'sub-donut',
-      title: 'Downstream Customer & Feeder Mix',
-      groups: ['bars'],
-      height: 152,
-      pill: 'Customer class share',
-      build: (s, pal) => {
-        const x = s.metrics;
-        const colors = [pal.primary, pal.emerald, pal.amber, pal.violet];
-        const items = s.mix.map((it, i) => ({ label: it.label, value: it.value, color: colors[i % colors.length] }));
-        return {
-          badge: `${x.sMva.toFixed(1)} MVA · ${x.feederCount} feeders`,
-          cfg: {
-            items,
-            unit: '%',
-            centerValue: `${x.sMva.toFixed(1)}`,
-            centerLabel: 'MVA served',
-            centerSub: `${x.feederCount} outgoing bays`
-          }
-        };
-      }
-    });
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Suite C — Street & Ward Distribution Transformers
-  // ───────────────────────────────────────────────────────────────────────────
-  function buildDtCards(sim) {
-    addGaugeCard(sim, 'DT Operating Gauges', 'M1 thermal · M5 NTL', (s, pal) => {
-      const x = s.metrics;
-      return {
-        pill: 'M5 · auto_disconnect: false',
-        badge: `${x.loadPct.toFixed(1)}% · NTL ${x.ntlRisk.toFixed(0)}`,
-        gauges: [
-          {
-            label: 'DT Loading',
-            value: x.loadPct,
-            min: 0,
-            max: 100,
-            unit: '%',
-            digits: 1,
-            sublabel: `${x.sKva.toFixed(0)} / ${s.kva} kVA`,
-            zones: [
-              { from: 0, to: 80, color: pal.emerald },
-              { from: 80, to: 95, color: pal.amber },
-              { from: 95, to: 100, color: pal.crimson }
-            ]
-          },
-          {
-            label: 'Winding Temp',
-            value: x.hotSpotC,
-            min: 20,
-            max: 115,
-            unit: '°C',
-            digits: 1,
-            sublabel: 'M1 · Alarm 90°C',
-            zones: [
-              { from: 20, to: 80, color: pal.emerald },
-              { from: 80, to: 90, color: pal.amber },
-              { from: 90, to: 115, color: pal.crimson }
-            ]
-          },
-          {
-            label: 'M5 NTL Risk',
-            value: x.ntlRisk,
-            min: 0,
-            max: 100,
-            unit: 'score',
-            digits: 0,
-            sublabel: 'Field audit only',
-            zones: [
-              { from: 0, to: 35, color: pal.emerald },
-              { from: 35, to: 65, color: pal.amber },
-              { from: 65, to: 100, color: pal.crimson }
-            ]
-          }
-        ]
-      };
-    });
-    addSldCard(sim, 'Distribution Transformer Single-Line Diagram', '11 kV / 415 V · Dyn11', (theme, pal) => {
-      const x = sim.metrics;
-      const outage = x.breakerOpen;
-      return {
-        title: 'LIVE STREET DT SLD · 11 kV → 415 V',
-        ariaLabel: `${sim.name} live distribution transformer SLD`,
-        badge: `${x.homesTotal} homes · ${x.meteredHomes} metered`,
-        nodes: [
-          {
-            id: 'feeder',
-            kind: 'grid',
-            label: '11 kV Feeder Spur',
-            sub: shortName(sim.parentName, 22),
-            value: sim.subject.spurLengthM ? `${Number(sim.subject.spurLengthM).toFixed(0)} m spur` : '11 kV',
-            state: outage ? 'muted' : 'live'
-          },
-          {
-            id: 'fuse',
-            kind: 'fuse',
-            label: 'Drop-Out Fuse',
-            sub: '11 kV DO fuse',
-            value: outage ? 'OPEN' : 'CLOSED',
-            state: outage ? 'open' : 'closed'
-          },
-          {
-            id: 'dt',
-            kind: 'transformer',
-            label: `DT ${sim.kva} kVA`,
-            sub: '11 kV / 415 V · Dyn11',
-            value: `${x.loadPct.toFixed(1)}% load`,
-            state: 'live',
-            color: pal.amber
-          },
-          {
-            id: 'pillar',
-            kind: 'pillar',
-            label: 'LT Pillar Box',
-            sub: '415 V distribution',
-            value: `${x.vll.toFixed(1)} V`,
-            state: 'live',
-            color: pal.primary
-          },
-          {
-            id: 'homes',
-            kind: 'load',
-            label: 'Street Mains · Homes',
-            sub: `${x.homesTotal} homes · ${x.meteredHomes} iota-e / ${x.homesUnmetered} WLS`,
-            value: `${x.pKw.toFixed(1)} kW`,
-            state: outage ? 'muted' : 'live'
-          }
-        ],
-        links: [
-          { label: '11 kV spur', energized: !outage },
-          { label: '11 kV', energized: !outage },
-          { label: '415 V', energized: !outage, state: outage ? 'off' : 'live' },
-          { label: '415 V mains', energized: !outage, state: outage ? 'off' : 'live' }
-        ],
-        note: 'M5 NTL analytics · auto_disconnect: false · field-inspection scoring only'
-      };
-    });
-    addWaveCard(sim, {
-      id: 'wave-demand',
-      canvasId: 'dt-demand',
-      title: 'Transformer Demand · kVA & kW (60 s)',
-      groups: ['waveforms'],
-      height: 152,
-      pill: 'Rated vs 80% optimal',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `${x.sKva.toFixed(1)} kVA · ${x.loadPct.toFixed(1)}%`,
-          cfg: {
-            unit: '',
-            limitLines: [
-              { value: s.kva * 0.8, label: '80% Optimal', color: pal.amber },
-              { value: s.kva, label: `Rated ${s.kva} kVA`, color: pal.crimson }
-            ],
-            series: [
-              { name: 'Demand S (kVA)', color: pal.primary, data: s.waves.sKva.arr, unit: 'kVA', digits: 1, width: 2 },
-              { name: 'Active P (kW)', color: pal.emerald, data: s.waves.kw.arr, unit: 'kW', digits: 1, area: false, width: 1.6 }
-            ]
-          }
-        };
-      }
-    });
-    addWaveCard(sim, {
-      id: 'wave-voltage',
-      canvasId: 'dt-voltage',
-      title: 'Secondary Voltage 415 V L-L / 240 V L-N · M4 WLS',
-      groups: ['waveforms', 'ai'],
-      height: 148,
-      pill: 'Statutory 390–440 V',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `${x.vll.toFixed(1)} V LL · ${x.vln.toFixed(1)} V LN`,
-          cfg: {
-            unit: 'V',
-            band: { yMin: 390, yMax: 440, color: pal.emerald },
-            series: [{ name: 'V L-L (415 V base)', color: pal.primary, data: s.waves.vll.arr, unit: 'V', digits: 1, width: 2 }]
-          }
-        };
-      }
-    });
-    addWaveCard(sim, {
-      id: 'wave-thermal',
-      canvasId: 'dt-thermal',
-      title: 'Winding & Top-Oil Thermal · M1 Risk (60 s)',
-      groups: ['waveforms', 'ai'],
-      height: 150,
-      pill: 'M1 thermal risk',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `M1 headroom ${x.thermalHeadroom.toFixed(1)}°C`,
-          cfg: {
-            unit: '°C',
-            limitLines: [{ value: 90, label: 'Alarm 90°C', color: pal.crimson }],
-            series: [
-              { name: 'Top-Oil', color: pal.primary, data: s.waves.oilC.arr, unit: '°C', digits: 1, width: 1.7 },
-              { name: 'Winding Hot-Spot', color: pal.violet, data: s.waves.hotSpotC.arr, unit: '°C', digits: 1, area: false, width: 2 }
-            ]
-          }
-        };
-      }
-    });
-    addPhasorCard(sim, {
-      id: 'phasor',
-      canvasId: 'dt-phasor',
-      title: 'Secondary 415 V Phasor · R-Y-B & Neutral',
-      pill: 'LT phase unbalance',
-      height: 182,
-      build: (s, pal) => {
-        const x = s.metrics;
-        const phi = x.pf > 0.01 ? (Math.acos(x.pf) * 180) / Math.PI : 0;
-        const vmag = [x.vpu * x.fV[0], x.vpu * x.fV[1], x.vpu * x.fV[2]];
-        const imax = Math.max(1, x.iRated);
-        return {
-          badge: `I_N ${x.IN.toFixed(1)} A · PF ${x.pf.toFixed(3)}`,
-          cfg: {
-            mode: '3phase',
-            phiDeg: phi,
-            phiLead: false,
-            voltages: [
-              { label: 'V_R', mag: vmag[0], angle: 0, phase: 'R', text: `${(x.vln * x.fV[0]).toFixed(1)} V` },
-              { label: 'V_Y', mag: vmag[1], angle: -120, phase: 'Y', text: `${(x.vln * x.fV[1]).toFixed(1)} V` },
-              { label: 'V_B', mag: vmag[2], angle: 120, phase: 'B', text: `${(x.vln * x.fV[2]).toFixed(1)} V` }
-            ],
-            currents: [
-              { label: 'I_R', mag: clamp(x.IR / imax, 0.03, 1.03), angle: -phi, phase: 'R' },
-              { label: 'I_Y', mag: clamp(x.IY / imax, 0.03, 1.03), angle: -120 - phi, phase: 'Y' },
-              { label: 'I_B', mag: clamp(x.IB / imax, 0.03, 1.03), angle: 120 - phi, phase: 'B' }
-            ],
-            stats: [
-              { label: 'Secondary V L-L / L-N', value: `${x.vll.toFixed(1)} V / ${x.vln.toFixed(1)} V` },
-              { label: 'Phase current avg', value: `${x.iMean.toFixed(1)} A` },
-              { label: 'Neutral current I_N', value: `${x.IN.toFixed(1)} A` },
-              { label: 'Power factor', value: x.pf.toFixed(3) }
-            ],
-            badge: {
-              label: 'LT voltage unbalance',
-              value: `${x.unbPct.toFixed(1)}%`,
-              status: x.unbPct < 3 ? 'optimal' : x.unbPct < 5 ? 'elevated' : 'alarm'
-            }
-          }
-        };
-      }
-    });
-    addBarsCard(sim, {
-      id: 'bars-phases',
-      canvasId: 'dt-phases',
-      title: 'Phase R/Y/B Current & Neutral Current (A)',
-      groups: ['bars'],
-      height: 160,
-      pill: 'Rated secondary phase current',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `I_R ${x.IR.toFixed(1)} A · I_N ${x.IN.toFixed(1)} A`,
-          cfg: {
-            orientation: 'vertical',
-            categories: ['Phase R', 'Phase Y', 'Phase B', 'Neutral'],
-            unit: 'A',
-            digits: 1,
-            showValues: true,
-            barColors: [pal.phaseR, pal.phaseY, pal.phaseB, pal.muted],
-            limitLines: [{ value: x.iRated, label: `Rated I ${x.iRated.toFixed(0)} A`, color: pal.crimson }],
-            series: [{ name: 'Live Current (A)', color: pal.primary, data: [x.IR, x.IY, x.IB, x.IN] }]
-          }
-        };
-      }
-    });
-    addDonutCard(sim, {
-      id: 'donut-loss',
-      canvasId: 'dt-donut',
-      title: 'M5 AT&C Loss Decomposition',
-      groups: ['bars', 'ai'],
-      height: 152,
-      pill: 'Field Audit Only · auto_disconnect: false',
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `NTL ${x.ntlLoss.toFixed(1)}% · AT&C ${(x.techLoss + x.ntlLoss).toFixed(1)}%`,
-          cfg: {
-            items: [
-              { label: 'Delivered Billed', value: x.deliveredPct, color: pal.emerald },
-              { label: 'Technical I²R Loss', value: x.techLoss, color: pal.amber },
-              { label: 'Suspected NTL Loss', value: x.ntlLoss, color: pal.crimson }
-            ],
-            unit: '%',
-            centerValue: `${(x.techLoss + x.ntlLoss).toFixed(1)}%`,
-            centerLabel: 'AT&C loss',
-            centerSub: 'M5 field audit'
-          }
-        };
-      }
-    });
-    addHarmonicCard(sim, {
-      canvasId: 'dt-harm',
-      title: 'LT Street Harmonic Spectrum · Triplen H3 Focus',
-      pill: 'IEEE 519 · 5.0% LT',
-      build: (s) => {
-        const x = s.metrics;
-        return {
-          harmonics: x.harmonics,
-          limit: 5.0,
-          limitLabel: 'IEEE 519 · 5.0% LT',
-          readouts: [
-            { label: 'THD-V', value: `${x.thdV.toFixed(2)}%` },
-            { label: 'THD-I', value: `${x.thdI.toFixed(2)}%` }
-          ],
-          badge: `THD-I ${x.thdI.toFixed(2)}% · H3 triplen`
-        };
-      }
-    });
-    addScatterCard(sim, {
-      canvasId: 'dt-scatter',
-      title: 'M4 WLS Observability & Residuals (±3σ)',
-      height: 182,
-      pill: 'M4 WLS · chi² ±3σ band',
-      build: (s) => {
-        const st = s.scatter.stats;
-        return {
-          badge: `RMSE ${st.rmse} p.u. · ${st.meteredPct}% metered`,
-          cfg: {
-            points: s.scatter.points,
-            stats: { rmse: st.rmse, inBandPct: st.inBandPct },
-            sigmaPu: s.scatter.sigmaPu
-          }
-        };
-      }
-    });
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Suite D — Renewable & Storage DER
-  // ───────────────────────────────────────────────────────────────────────────
-  function buildDerCards(sim) {
-    addGaugeCard(sim, 'DER Operating Gauges', 'IEEE 1547 · M3 dispatch', (s, pal) => {
-      const x = s.metrics;
-      return {
-        pill: s.isBess ? 'BESS · ToU arbitrage' : 'M3 MILP · 0 kWh curtailed',
-        badge: `${s.kind.toUpperCase()} · ${x.efficiency.toFixed(1)}% eff`,
-        gauges: [
-          {
-            label: 'Live Dispatch',
-            value: x.dispatchPct,
-            min: 0,
-            max: 100,
-            unit: '%',
-            digits: 1,
-            sublabel: `${x.absPowerMw.toFixed(2)} / ${s.ratedMw} MW`,
-            zones: [
-              { from: 0, to: 85, color: pal.emerald },
-              { from: 85, to: 98, color: pal.amber },
-              { from: 98, to: 100, color: pal.crimson }
-            ]
-          },
-          s.isBess
-            ? {
-                label: 'BESS SoC',
-                value: x.socPct,
-                min: 0,
-                max: 100,
-                unit: '%',
-                digits: 1,
-                sublabel: `${s.ratedMwh} MWh · 20% floor`,
-                zones: [
-                  { from: 0, to: 20, color: pal.crimson },
-                  { from: 20, to: 90, color: pal.emerald },
-                  { from: 90, to: 100, color: pal.amber }
-                ]
-              }
-            : {
-                label: s.kind === 'solar' ? 'Irradiance Factor' : 'Wind Factor',
-                value: x.envPct,
-                min: 0,
-                max: 100,
-                unit: '%',
-                digits: 0,
-                sublabel: s.kind === 'solar' ? 'GHI · solar window' : 'Hub-height 65 m wind',
-                zones: [
-                  { from: 0, to: 20, color: pal.amber },
-                  { from: 20, to: 85, color: pal.emerald },
-                  { from: 85, to: 100, color: pal.amber }
-                ]
-              },
-          {
-            label: 'Inverter Efficiency',
-            value: x.efficiency,
-            min: 88,
-            max: 100,
-            unit: '%',
-            digits: 1,
-            sublabel: 'IEEE 1547 compliant',
-            zones: [
-              { from: 88, to: 94, color: pal.amber },
-              { from: 94, to: 100, color: pal.emerald }
-            ]
-          }
-        ]
-      };
-    });
-    addSldCard(sim, 'DER / Microgrid Single-Line Diagram', 'Bidirectional inverter · PCC', (theme, pal) => {
-      const x = sim.metrics;
-      const outage = x.breakerOpen;
-      const switchNode = {
-        id: 'pcc-cb',
-        kind: 'breaker',
-        label: 'PCC Breaker',
-        sub: String(sim.subject.voltage || '33 kV'),
-        value: outage ? 'OPEN' : 'CLOSED',
-        state: outage ? 'open' : 'closed'
-      };
-      const gridNode = {
-        id: 'pcc',
-        kind: 'grid',
-        label: 'PCC → Feeder',
-        sub: shortName(sim.parentName, 22),
-        value: `Q ${x.qMvar >= 0 ? '+' : ''}${x.qMvar.toFixed(2)} MVAr`,
-        state: outage ? 'muted' : 'live'
-      };
-      const transNode = {
-        id: 'xfm',
-        kind: 'transformer',
-        label: 'Isolation / Step-Up Xfmr',
-        sub: '0.69 / 33 kV',
-        value: `${x.S.toFixed(2)} MVA`,
-        state: 'live',
-        color: pal.violet
-      };
-      let nodes;
-      if (sim.isBess) {
-        nodes = [
-          {
-            id: 'bess',
-            kind: 'battery',
-            label: 'LFP Battery Rack',
-            sub: `${sim.ratedMwh} MWh · ${x.socPct.toFixed(1)}% SoC`,
-            value: `${x.powerMw >= 0 ? '+' : ''}${x.powerMw.toFixed(2)} MW`,
-            state: 'live',
-            color: pal.emerald
-          },
-          {
-            id: 'inv',
-            kind: 'inverter',
-            label: 'Grid-Forming Inverter',
-            sub: `DC/AC · ${x.efficiency.toFixed(1)}%`,
-            value: `${x.absPowerMw.toFixed(2)} MW`,
-            state: 'live',
-            color: pal.primary
-          },
-          transNode,
-          switchNode,
-          gridNode
-        ];
-      } else if (sim.kind === 'solar') {
-        nodes = [
-          {
-            id: 'pv',
-            kind: 'solar',
-            label: 'PV Array',
-            sub: `${x.envPct.toFixed(0)}% irradiance`,
-            value: `${sim.ratedMw} MWp`,
-            state: 'live',
-            color: pal.amber
-          },
-          {
-            id: 'inv',
-            kind: 'inverter',
-            label: 'String Inverter',
-            sub: `MPPT · ${x.efficiency.toFixed(1)}% eff`,
-            value: `${x.absPowerMw.toFixed(2)} MW`,
-            state: 'live',
-            color: pal.primary
-          },
-          transNode,
-          switchNode,
-          gridNode
-        ];
-      } else {
-        nodes = [
-          {
-            id: 'wind',
-            kind: 'wind',
-            label: 'Wind Turbines',
-            sub: `65 m pylons · ${x.envPct.toFixed(0)}%`,
-            value: `${sim.ratedMw} MW`,
-            state: 'live',
-            color: pal.primary
-          },
-          {
-            id: 'inv',
-            kind: 'inverter',
-            label: 'Full-Converter',
-            sub: `AC/DC/AC · ${x.efficiency.toFixed(1)}%`,
-            value: `${x.absPowerMw.toFixed(2)} MW`,
-            state: 'live',
-            color: pal.violet
-          },
-          transNode,
-          switchNode,
-          gridNode
-        ];
-      }
-      return {
-        title: `LIVE DER SLD · ${sim.kind.toUpperCase()} · PCC`,
-        ariaLabel: `${sim.name} live DER single-line diagram`,
-        badge: `${sim.kind.toUpperCase()} · ${x.efficiency.toFixed(1)}% eff`,
-        nodes,
-        links: [
-          { label: sim.isBess ? 'DC' : 'DC/AC', bidirectional: sim.isBess, energized: !outage },
-          { label: '0.69 / 33 kV', energized: !outage },
-          { label: '33 kV', energized: !outage },
-          { label: 'PCC', energized: !outage, state: outage ? 'off' : 'live' }
-        ]
-      };
-    });
-    addWaveCard(sim, {
-      id: 'wave-power',
-      canvasId: 'der-power',
-      title: sim.isBess ? 'BESS Charge / Discharge Power (MW, 60 s)' : 'Live Generation vs M3 Forecast (MW, 60 s)',
-      groups: ['waveforms'],
-      height: 154,
-      pill: sim.isBess ? 'Centered zero-axis · MW' : 'M3 forecast vs live',
-      build: (s, pal) => {
-        const x = s.metrics;
-        if (s.isBess) {
-          return {
-            badge: `${x.powerMw >= 0 ? 'Discharging ' : 'Charging '}${x.absPowerMw.toFixed(2)} MW`,
-            cfg: {
-              unit: 'MW',
-              series: [
-                {
-                  name: '+Discharge / −Charge',
-                  data: s.waves.powerMw.arr,
-                  splitSign: true,
-                  positiveColor: pal.emerald,
-                  negativeColor: pal.primary,
-                  unit: 'MW',
-                  digits: 2,
-                  width: 2
-                }
-              ]
-            }
-          };
-        }
-        const fc = s.waves.forecastMw.arr[59];
-        return {
-          badge: `${x.absPowerMw.toFixed(2)} MW · fcst ${fc.toFixed(2)} MW`,
-          cfg: {
-            unit: 'MW',
-            series: [
-              { name: 'Live Output', color: pal.primary, data: s.waves.powerMw.arr, unit: 'MW', digits: 2, width: 2 },
-              { name: 'M3 Forecast', color: pal.violet, data: s.waves.forecastMw.arr, unit: 'MW', digits: 2, dash: [4, 3], area: false, width: 1.6 }
-            ]
-          }
-        };
-      }
-    });
-    if (sim.isBess) {
-      addWaveCard(sim, {
-        id: 'wave-soc',
-        canvasId: 'der-soc',
-        title: 'BESS State of Charge · 20% Reserve / 90% Ceiling',
-        groups: ['waveforms', 'ai'],
-        height: 150,
-        pill: '20–90% operating band',
-        build: (s, pal) => {
-          const x = s.metrics;
-          return {
-            badge: `SoC ${x.socPct.toFixed(1)}% · ${s.ratedMwh} MWh`,
-            cfg: {
-              unit: '%',
-              yMin: 0,
-              yMax: 100,
-              band: { yMin: 20, yMax: 90, color: pal.emerald, opacity: 0.08 },
-              limitLines: [
-                { value: 20, label: '20% Reserve Floor', color: pal.crimson },
-                { value: 90, label: '90% Upper SoC', color: pal.amber }
-              ],
-              series: [{ name: 'State of Charge', color: pal.emerald, data: s.waves.socPct.arr, unit: '%', digits: 1, width: 2 }]
-            }
-          };
-        }
-      });
-    } else {
-      addWaveCard(sim, {
-        id: 'wave-fcst',
-        canvasId: 'der-fcst',
-        title: 'Actual vs Forecast · Cloud-Transient Envelope (MW)',
-        groups: ['waveforms', 'ai'],
-        height: 150,
-        pill: 'Cloud-transient envelope',
-        build: (s, pal) => {
-          const x = s.metrics;
-          const fc = s.waves.forecastMw.arr;
-          const lower = [];
-          const upper = [];
-          for (let i = 0; i < fc.length; i += 1) {
-            const w = 0.1 + 0.045 * Math.abs(Math.sin(i * 0.65 + s.envPhase));
-            lower.push(Math.max(0, fc[i] * (1 - w)));
-            upper.push(fc[i] * (1 + w));
-          }
-          return {
-            badge: `${x.absPowerMw.toFixed(2)} MW · band ±10–14%`,
-            cfg: {
-              unit: 'MW',
-              band: { lower, upper, color: pal.primary, opacity: 0.12 },
-              series: [
-                { name: 'Actual Output', color: pal.primary, data: s.waves.powerMw.arr, unit: 'MW', digits: 2, width: 2 },
-                { name: 'Forecast', color: pal.violet, data: s.waves.forecastMw.arr, unit: 'MW', digits: 2, dash: [4, 3], area: false, width: 1.5 }
-              ]
-            }
-          };
-        }
-      });
-    }
-    addBarsCard(sim, {
-      id: 'bars-24h',
-      canvasId: 'der-24h',
-      title: 'M3 24-Hour MILP Dispatch & ToU Arbitrage',
-      groups: ['bars', 'ai'],
-      height: 158,
-      pill: 'Curtailment 0.00 kWh',
-      build: (s, pal) => {
-        const x = s.metrics;
-        const slot = x.currentSlot;
-        let series;
-        if (s.isBess) {
-          const charge = s.slotVar.map((v) => (v < 0 ? -v * s.ratedMw : 0));
-          const discharge = s.slotVar.map((v) => (v > 0 ? v * s.ratedMw : 0));
-          series = [
-            { name: 'Off-Peak Charge (MW)', color: pal.primary, data: charge },
-            { name: 'Peak / Support Discharge (MW)', color: pal.emerald, data: discharge }
-          ];
-        } else {
-          const forecast = s.diurnal12.map((f) => s.ratedMw * (x.envPct / 100) * f);
-          const actual = forecast.map((v, i) => (v === 0 ? 0 : v * (0.93 + 0.11 * Math.abs(Math.sin(i * 1.9 + s.envPhase)))));
-          series = [
-            { name: 'M3 Forecast Dispatch (MW)', color: pal.primary, data: forecast },
-            { name: 'Actual Profile (MW)', color: pal.emerald, data: actual }
-          ];
-        }
-        return {
-          badge: `₹${s.savingLakh}L/yr ToU · 0.00 kWh curtailed`,
-          cfg: {
-            categories: HOUR_LABELS,
-            unit: 'MW',
-            digits: 2,
-            highlightIndex: slot,
-            series
-          }
-        };
-      }
-    });
-    addPhasorCard(sim, {
-      id: 'phasor',
-      canvasId: 'der-phasor',
-      title: 'PCC Inverter Phasor · PF & Volt-VAR Support',
-      pill: 'Grid-forming inverter',
-      height: 182,
-      build: (s, pal) => {
-        const x = s.metrics;
-        const phi = x.pf > 0.01 ? (Math.acos(x.pf) * 180) / Math.PI : 0;
-        const magI = clamp((x.dispatchPct / 100) * 0.8 + 0.15, 0.1, 1.0);
-        return {
-          badge: `PF ${x.pf.toFixed(3)} leading · Q ${x.qMvar.toFixed(2)} MVAr`,
-          cfg: {
-            mode: '3phase',
-            phiDeg: phi,
-            phiLead: true,
-            voltages: [
-              { label: 'V_R', mag: x.vpu, angle: 0, phase: 'R', text: `${(x.vpu * s.pccKv).toFixed(2)} kV` },
-              { label: 'V_Y', mag: x.vpu * 0.999, angle: -120, phase: 'Y', text: `${(x.vpu * 0.999 * s.pccKv).toFixed(2)} kV` },
-              { label: 'V_B', mag: x.vpu * 1.001, angle: 120, phase: 'B', text: `${(x.vpu * 1.001 * s.pccKv).toFixed(2)} kV` }
-            ],
-            currents: [
-              { label: 'I_R', mag: magI, angle: phi, phase: 'R' },
-              { label: 'I_Y', mag: magI, angle: -120 + phi, phase: 'Y' },
-              { label: 'I_B', mag: magI, angle: 120 + phi, phase: 'B' }
-            ],
-            stats: [
-              { label: 'PCC voltage', value: `${x.pccKv.toFixed(2)} kV` },
-              { label: 'Active power', value: `${x.absPowerMw.toFixed(2)} MW` },
-              { label: 'Reactive support', value: `Q ${x.qMvar >= 0 ? '+' : ''}${x.qMvar.toFixed(2)} MVAr` },
-              { label: 'Power factor', value: `${x.pf.toFixed(3)} leading` }
-            ],
-            badge: {
-              label: 'Inverter mode',
-              value: `Volt-VAR · φ ${phi.toFixed(1)}°`,
-              status: 'optimal'
-            }
-          }
-        };
-      }
-    });
-    addHarmonicCard(sim, {
-      canvasId: 'der-harm',
-      title: 'Inverter Switching Harmonics (IEEE 1547)',
-      pill: 'IEEE 1547 · <3.0%',
-      build: (s) => {
-        const x = s.metrics;
-        return {
-          harmonics: x.harmonics,
-          limit: 3.0,
-          limitLabel: 'IEEE 1547 · <3.0% IHD',
-          readouts: [
-            { label: 'THD-V', value: `${x.thdV.toFixed(2)}%` },
-            { label: 'THD-I', value: `${x.thdI.toFixed(2)}%` }
-          ],
-          badge: `THD-I ${x.thdI.toFixed(2)}% · THD-V ${x.thdV.toFixed(2)}%`
-        };
-      }
-    });
-    addDonutCard(sim, {
-      id: 'donut-der',
-      canvasId: 'der-donut',
-      title: 'M3 Energy Allocation & Reserve Headroom',
-      groups: ['bars', 'ai'],
-      height: 152,
-      pill: 'M3 allocation',
-      build: (s, pal) => {
-        const colors = [pal.primary, pal.emerald, pal.amber, pal.muted];
-        const zeroItem = s.allocation.find((a) => a.value === 0);
-        const items = s.allocation.map((it, i) => ({ label: it.label, value: it.value, color: colors[i % colors.length] }));
-        return {
-          badge: `Reserve ${s.allocation[2].value.toFixed(0)}% · shift ${s.allocation[0].value.toFixed(0)}% · 0% curtailed`,
-          cfg: {
-            items,
-            unit: '%',
-            centerValue: zeroItem ? '0.0%' : `${s.allocation[0].value.toFixed(1)}%`,
-            centerLabel: 'Curtailed',
-            centerSub: 'M3 MILP dispatch'
-          }
-        };
-      }
-    });
-  }
-
-  // ───────────────────────────────────────────────────────────────────────────
-  // Suite E — Individual Homes, Offices & Buildings
-  // ───────────────────────────────────────────────────────────────────────────
-  function buildBuildingCards(sim) {
-    const profileLabel = sim.profileLabel;
-    addGaugeCard(sim, 'Building Service Gauges', sim.singlePhase ? '230 V 1ø service' : '415 V 3ø service', (s, pal) => {
-      const x = s.metrics;
-      return {
-        pill: s.metered ? 'Ecrio iota-e direct' : 'M4 WLS state-estimated',
-        badge: `${x.liveKw.toFixed(2)} kW · ${x.vln.toFixed(1)} V`,
-        gauges: [
-          {
-            label: 'Building Demand',
-            value: x.pct,
-            min: 0,
-            max: 100,
-            unit: '%',
-            digits: 1,
-            sublabel: `${x.liveKw.toFixed(2)} / ${s.sanctionedKw} kW`,
-            zones: [
-              { from: 0, to: 80, color: pal.emerald },
-              { from: 80, to: 95, color: pal.amber },
-              { from: 95, to: 100, color: pal.crimson }
-            ]
-          },
-          {
-            label: 'Service Voltage',
-            value: x.vln,
-            min: 200,
-            max: 260,
-            unit: 'V',
-            digits: 1,
-            sublabel: `${x.vpu.toFixed(3)} p.u. · 230 V L-N`,
-            zones: [
-              { from: 200, to: 210, color: pal.crimson },
-              { from: 210, to: 216, color: pal.amber },
-              { from: 216, to: 244, color: pal.emerald },
-              { from: 244, to: 250, color: pal.amber },
-              { from: 250, to: 260, color: pal.crimson }
-            ]
-          },
-          {
-            label: 'Power Factor',
-            value: x.pf,
-            min: 0.8,
-            max: 1.0,
-            unit: 'cos φ',
-            digits: 3,
-            sublabel: `φ ${x.phi.toFixed(1)}° · ${s.singlePhase ? '1ø' : '3ø'} service`,
-            zones: [
-              { from: 0.8, to: 0.85, color: pal.crimson },
-              { from: 0.85, to: 0.9, color: pal.amber },
-              { from: 0.9, to: 1.0, color: pal.emerald }
-            ]
-          }
-        ]
-      };
-    });
-    addSldCard(sim, 'Service Entry & Metering Single-Line Diagram', sim.singlePhase ? '230 V 1ø service' : '415 V 3ø service', (theme, pal) => {
-      const x = sim.metrics;
-      const topEndUse = sim.endUse[0] ? `${sim.endUse[0].label} ${sim.endUse[0].value.toFixed(0)}%` : 'Mixed load';
-      const secondEndUse = sim.endUse[1] ? `${sim.endUse[1].label} ${sim.endUse[1].value.toFixed(0)}%` : '';
-      return {
-        title: `LIVE SERVICE SLD · ${sim.singlePhase ? '230 V 1ø' : '415 V 3ø'} · ${sim.metered ? 'IOTA-E' : 'M4 WLS'}`,
-        ariaLabel: `${sim.name} live service entry single-line diagram`,
-        badge: `${sim.metered ? 'iota-e metered' : 'M4 WLS ±1.5%'} · ${sim.dropLen.toFixed(1)} m drop`,
-        nodes: [
-          {
-            id: 'dt',
-            kind: 'transformer',
-            label: `Street DT ${sim.dtKva} kVA`,
-            sub: `${sim.dtId}${sim.dtLoadPct ? ` · ${sim.dtLoadPct}% load` : ''}`,
-            value: '11 kV / 415 V',
-            state: 'live',
-            color: pal.amber
-          },
-          {
-            id: 'main',
-            kind: 'bus',
-            label: '415 V Street Main',
-            sub: 'LT distribution main',
-            value: `${x.vll.toFixed(0)} V L-L`,
-            state: x.breakerOpen ? 'muted' : 'live'
-          },
-          {
-            id: 'meter',
-            kind: 'meter',
-            label: sim.metered ? 'Ecrio iota-e' : 'M4 WLS Meter',
-            sub: sim.metered ? 'Direct smart meter' : 'Virtual state-estimated',
-            value: sim.metered ? '● METERED' : 'WLS ±1.5%',
-            state: sim.metered ? 'metered' : 'live',
-            color: sim.metered ? pal.emerald : pal.primary
-          },
-          {
-            id: 'mdb',
-            kind: 'pillar',
-            label: 'Main DB (MDB)',
-            sub: `${sim.singlePhase ? '230 V 1ø' : '415 V 3ø'} · PF ${x.pf.toFixed(2)}`,
-            value: `${x.liveKw.toFixed(2)} kW`,
-            state: 'live'
-          },
-          {
-            id: 'circuits',
-            kind: 'load',
-            label: 'Sub-Circuits',
-            sub: shortName(`${topEndUse} · ${secondEndUse}`, 27),
-            value: `${x.pct.toFixed(0)}% load`,
-            state: 'live'
-          }
-        ],
-        links: [
-          { label: '415 V', energized: !x.breakerOpen },
-          { label: `${sim.dropLen.toFixed(1)} m drop`, energized: !x.breakerOpen, color: sim.metered ? pal.emerald : pal.primary },
-          { label: sim.singlePhase ? '1ø 230 V' : '3ø 415 V', energized: !x.breakerOpen },
-          { label: 'branch circuits', energized: !x.breakerOpen, state: x.breakerOpen ? 'off' : 'live' }
-        ],
-        note: sim.metered
-          ? `Ecrio iota-e direct telemetry · ±0.2% · service drop ${sim.dropLen.toFixed(1)} m`
-          : `M4 WLS state-estimated · ±1.5% confidence envelope · RMSE ${sim.rmse.toFixed(4)} p.u.`
-      };
-    });
-    addWaveCard(sim, {
-      id: 'wave-power',
-      canvasId: 'bld-power',
-      title: 'Building Power Consumption (kW, 60 s)',
-      groups: ['waveforms'],
-      height: 154,
-      pill: `${profileLabel} class · 60 s`,
-      build: (s, pal) => {
-        const x = s.metrics;
-        return {
-          badge: `${x.liveKw.toFixed(2)} kW · ${x.pct.toFixed(1)}%`,
-          cfg: {
-            unit: 'kW',
-            limitLines: [{ value: s.sanctionedKw, label: `Sanctioned ${s.sanctionedKw} kW`, color: pal.crimson }],
-            series: [{ name: 'Live Demand', color: pal.primary, data: s.waves.kw.arr, unit: 'kW', digits: 2, width: 2 }]
-          }
-        };
-      }
-    });
-    addWaveCard(sim, {
-      id: 'wave-voltage',
-      canvasId: 'bld-voltage',
-      title: sim.metered
-        ? 'Service Voltage 230 V L-N · Direct Telemetry'
-        : 'Service Voltage 230 V L-N · M4 WLS ±1.5% Band',
-      groups: ['waveforms', 'ai'],
-      height: 150,
-      pill: sim.metered ? 'Ecrio iota-e direct ±0.2%' : 'M4 WLS ±1.5% envelope',
-      build: (s, pal) => {
-        const x = s.metrics;
-        const data = s.waves.voltLn.arr;
-        if (s.metered) {
-          return {
-            badge: `${x.vln.toFixed(1)} V · ±0.2% direct`,
-            cfg: {
-              unit: 'V',
-              band: { lower: data.map((v) => v * 0.998), upper: data.map((v) => v * 1.002), color: pal.emerald, opacity: 0.18 },
-              series: [{ name: 'V L-N (iota-e)', color: pal.emerald, data, unit: 'V', digits: 2, width: 2 }]
-            }
-          };
-        }
-        return {
-          badge: `${x.vln.toFixed(1)} V · RMSE ${s.rmse.toFixed(4)} p.u.`,
-          cfg: {
-            unit: 'V',
-            band: { lower: data.map((v) => v * 0.985), upper: data.map((v) => v * 1.015), color: pal.primary, opacity: 0.14 },
-            series: [{ name: 'V L-N (M4 WLS estimate)', color: pal.primary, data, unit: 'V', digits: 2, width: 2 }]
-          }
-        };
-      }
-    });
-    addBarsCard(sim, {
-      id: 'bars-24h',
-      canvasId: 'bld-24h',
-      title: '24-Hour Building Demand vs Typical Class Profile',
-      groups: ['bars', 'ai'],
-      height: 158,
-      pill: `M3 class curve · ${profileLabel}`,
-      build: (s, pal) => {
-        const x = s.metrics;
-        const slot = x.currentSlot;
-        const actual = s.profileNorm12.map((v, i) => s.baseLoadKw * v * s.slotNoise[i]);
-        actual[slot] = x.liveKw;
-        const typical = s.profileNorm12.map((v) => s.baseLoadKw * v);
-        return {
-          badge: `${profileLabel} · live ${x.liveKw.toFixed(2)} kW`,
-          cfg: {
-            categories: HOUR_LABELS,
-            unit: 'kW',
-            digits: 2,
-            highlightIndex: slot,
-            series: [
-              { name: 'Actual Demand (kW)', color: pal.primary, data: actual },
-              { name: `Typical ${profileLabel} Curve (kW)`, color: pal.violet, data: typical }
-            ]
-          }
-        };
-      }
-    });
-    addDonutCard(sim, {
-      id: 'donut-enduse',
-      canvasId: 'bld-donut',
-      title: 'Estimated End-Use Load Split',
-      groups: ['bars'],
-      height: 152,
-      pill: 'End-use breakdown',
-      build: (s, pal) => {
-        const x = s.metrics;
-        const colors = [pal.primary, pal.emerald, pal.amber, pal.violet];
-        const items = s.endUse.map((it, i) => ({ label: it.label, value: it.value, color: colors[i % colors.length] }));
-        return {
-          badge: `${s.endUse[0].label} ${s.endUse[0].value.toFixed(0)}% · ${profileLabel}`,
-          cfg: {
-            items,
-            unit: '%',
-            centerValue: `${x.liveKw.toFixed(1)} kW`,
-            centerLabel: 'Live demand',
-            centerSub: `${s.sanctionedKw} kW sanctioned`
-          }
-        };
-      }
-    });
-    addPhasorCard(sim, {
-      id: 'phasor',
-      canvasId: 'bld-phasor',
-      title: sim.singlePhase ? '230 V Single-Phase Service Phasor' : '415 V 3-Phase Balanced Service Phasor',
-      pill: `${profileLabel} load`,
-      height: 182,
-      build: (s, pal) => {
-        const x = s.metrics;
-        const phi = x.phi;
-        if (s.singlePhase) {
-          const phaseColor = s.phase === 'R' ? pal.phaseR : s.phase === 'Y' ? pal.phaseY : pal.phaseB;
-          return {
-            badge: `230 V · 1ø · φ ${phi.toFixed(1)}° lag`,
-            cfg: {
-              mode: '1phase',
-              phiDeg: phi,
-              phiLead: false,
-              voltages: [
-                { label: `${s.phase} V`, mag: clamp(x.vpu, 0.82, 1.1), angle: 0, phase: s.phase, text: `${x.vln.toFixed(1)} V` }
-              ],
-              currents: [
-                {
-                  label: `${s.phase} I`,
-                  mag: clamp((x.pct / 100) * 0.85 + 0.12, 0.08, 1.0),
-                  angle: -phi,
-                  phase: s.phase,
-                  text: `${x.currentA.toFixed(1)} A`
-                }
-              ],
-              stats: [
-                { label: 'Service voltage L-N', value: `${x.vln.toFixed(1)} V` },
-                { label: 'Load current', value: `${x.currentA.toFixed(1)} A` },
-                { label: 'Active power', value: `${x.liveKw.toFixed(2)} kW` },
-                { label: 'Power factor', value: x.pf.toFixed(3) }
-              ],
-              badge: {
-                label: 'Connection type',
-                value: '230 V · Single-phase',
-                status: 'optimal'
-              }
-            }
-          };
-        }
-        const magI = clamp((x.pct / 100) * 0.82 + 0.12, 0.08, 1.0);
-        return {
-          badge: `415 V · 3ø · φ ${phi.toFixed(1)}° lag`,
-          cfg: {
-            mode: '3phase',
-            phiDeg: phi,
-            phiLead: false,
-            voltages: [
-              { label: 'V_R', mag: x.vpu, angle: 0, phase: 'R', text: `${x.vln.toFixed(1)} V` },
-              { label: 'V_Y', mag: x.vpu * 0.999, angle: -120, phase: 'Y', text: `${(x.vln * 0.999).toFixed(1)} V` },
-              { label: 'V_B', mag: x.vpu * 1.001, angle: 120, phase: 'B', text: `${(x.vln * 1.001).toFixed(1)} V` }
-            ],
-            currents: [
-              { label: 'I_R', mag: magI, angle: -phi, phase: 'R' },
-              { label: 'I_Y', mag: magI, angle: -120 - phi, phase: 'Y' },
-              { label: 'I_B', mag: magI, angle: 120 - phi, phase: 'B' }
-            ],
-            stats: [
-              { label: 'Service voltage L-L / L-N', value: `${x.vll.toFixed(1)} V / ${x.vln.toFixed(1)} V` },
-              { label: 'Line current', value: `${x.currentA.toFixed(1)} A` },
-              { label: 'Active power', value: `${x.liveKw.toFixed(2)} kW` },
-              { label: 'Power factor', value: x.pf.toFixed(3) }
-            ],
-            badge: {
-              label: 'Connection type',
-              value: '415 V · 3-phase balanced',
-              status: 'optimal'
-            }
-          }
-        };
-      }
-    });
-    addHarmonicCard(sim, {
-      canvasId: 'bld-harm',
-      title: 'Consumer Load Harmonics · SMPS / Inverter AC',
-      pill: 'IEEE 519 · 5.0%',
-      build: (s) => {
-        const x = s.metrics;
-        return {
-          harmonics: x.harmonics,
-          limit: 5.0,
-          limitLabel: 'IEEE 519 · 5.0%',
-          readouts: [
-            { label: 'THD-V', value: `${x.thdV.toFixed(2)}%` },
-            { label: 'THD-I', value: `${x.thdI.toFixed(2)}%` }
-          ],
-          badge: `THD-I ${x.thdI.toFixed(2)}% · THD-V ${x.thdV.toFixed(2)}%`
-        };
-      }
-    });
-    addHeatmapCard(sim, {
-      canvasId: 'bld-heat',
-      height: 86,
-      title: '24-Hour Consumption & Thermal Comfort Strip',
-      pill: 'Peak tariff 18–22h',
-      build: (s) => {
-        const x = s.metrics;
-        const slots = s.profileNorm24.map((nf, h) =>
-          clamp(nf * (0.42 + (x.pct / 100) * 0.55) * 78 + 8 + s.heatVar[h], 6, 98)
-        );
-        slots[x.currentHour] = x.heatNow !== undefined ? x.heatNow : clamp(x.pct, 6, 98);
-        return {
-          badge: `${profileLabel} · ${x.pct.toFixed(0)}% demand now`,
-          cfg: {
-            slots,
-            currentIndex: x.currentHour,
-            unit: '%',
-            metricLabel: '24H COMFORT / LOAD INTENSITY · %',
-            warn: 70,
-            high: 85
-          }
-        };
-      }
-    });
   }
 
   function buildCardsForSuite(sim) {
@@ -3611,6 +1697,524 @@
     else if (sim.suite === 'dt') buildDtCards(sim);
     else if (sim.suite === 'der') buildDerCards(sim);
     else buildBuildingCards(sim);
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Suite A — Power Plants & 400 kV EHT Infeed Gates · 4 massive multi-trace graphs
+  // ───────────────────────────────────────────────────────────────────────────
+  function buildPlantCards(sim) {
+    addMultiTraceGraph(sim, 1, (s, pal) => {
+      const m = s.metrics;
+      const mw = waveArr(s, 'mw');
+      const q = waveArr(s, 'mvar');
+      const sArr = mw.map((v, i) => Math.hypot(v, q[i]));
+      const schBase =
+        Array.isArray(s.schedule) && s.schedule[m.currentSlot] !== undefined
+          ? s.schedule[m.currentSlot]
+          : (s.ratedMW || 1000) * (s.pctBase || 0.7);
+      const sch = mw.map((_, i) => schBase * (1 + 0.004 * Math.sin(i * 0.17 + s.elapsed * 0.12)));
+      return {
+        leftUnit: 'MW/MVA',
+        rightUnit: 'MVAr',
+        xLabels: TIME_LABELS,
+        thresholds: [{ value: s.ratedMW, axis: 'left', color: pal.crimson, dash: [6, 4], width: 1.5, label: 'Rated MW' }],
+        traces: [
+          { key: 'P', data: mw, unit: 'MW', digits: 1, color: pal.primary, dash: [] },
+          { key: 'S', data: sArr, unit: 'MVA', digits: 1, color: pal.emerald, dash: [] },
+          { key: 'Q', data: q, unit: 'MVAr', digits: 1, color: pal.violet, axis: 'right', dash: [5, 3] },
+          { key: 'Sch', data: sch, unit: 'MW', digits: 1, color: pal.amber, dash: [7, 4] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 2, (s, pal) => {
+      const m = s.metrics;
+      const mw = waveArr(s, 'mw');
+      const q = waveArr(s, 'mvar');
+      const freq = waveArr(s, 'freq');
+      const util = mw.map((v) => (v / (s.ratedMW || 1)) * 100);
+      const angle = mw.map((v, i) => {
+        const sv = Math.max(1e-6, Math.hypot(v, q[i]));
+        return (Math.acos(clamp(v / sv, 0.01, 1)) * 180) / Math.PI;
+      });
+      return {
+        leftUnit: 'Hz',
+        rightUnit: '% / °',
+        xLabels: TIME_LABELS,
+        bands: [{ yMin: 49.9, yMax: 50.05, axis: 'left', color: pal.emerald, alpha: 0.1 }],
+        thresholds: [{ value: 50.0, axis: 'left', color: pal.slate, dash: [5, 4], width: 1.4, label: '50.00 Hz' }],
+        traces: [
+          { key: 'Freq', data: freq, unit: 'Hz', digits: 3, color: pal.emerald, dash: [] },
+          { key: 'Util', data: util, unit: '%', digits: 1, color: pal.sky, axis: 'right', dash: [6, 4] },
+          { key: 'Angle', data: angle, unit: '°', digits: 1, color: pal.amber, axis: 'right', dash: [2.5, 3] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 3, (s, pal) => {
+      const m = s.metrics;
+      const mw = waveArr(s, 'mw');
+      const vpu = m.vpu;
+      const imb = (m.imbalancePct || 0.2) / 100;
+      const vR = mw.map((_, i) => clamp(vpu * (1 + imb * 0.55) + 0.0012 * Math.sin(i * 0.21 + s.elapsed * 0.11), 0.85, 1.15));
+      const vY = mw.map((_, i) => clamp(vpu * (1 - imb * 0.2) + 0.0012 * Math.sin(i * 0.21 + 2.094 + s.elapsed * 0.11), 0.85, 1.15));
+      const vB = mw.map((_, i) => clamp(vpu * (1 - imb * 0.35) + 0.0012 * Math.sin(i * 0.21 + 4.188 + s.elapsed * 0.11), 0.85, 1.15));
+      const vMeanKv = vR.map((v, i) => ((v + vY[i] + vB[i]) / 3) * 400);
+      return {
+        leftUnit: 'p.u.',
+        rightUnit: 'kV',
+        xLabels: TIME_LABELS,
+        bands: [{ yMin: 0.95, yMax: 1.05, axis: 'left', color: pal.emerald, alpha: 0.1 }],
+        traces: [
+          { key: 'V_R', data: vR, unit: 'p.u.', digits: 3, color: pal.crimson, dash: [] },
+          { key: 'V_Y', data: vY, unit: 'p.u.', digits: 3, color: pal.amber, dash: [] },
+          { key: 'V_B', data: vB, unit: 'p.u.', digits: 3, color: pal.phaseB, dash: [] },
+          { key: 'V_mean', data: vMeanKv, unit: 'kV', digits: 1, color: pal.cyan, axis: 'right', dash: [5, 3] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 4, (s, pal) => {
+      const m = s.metrics;
+      const mw = waveArr(s, 'mw');
+      const q = waveArr(s, 'mvar');
+      const sArr = mw.map((v, i) => Math.hypot(v, q[i]));
+      const iBase = sArr.map((v) => (v * 1000) / (Math.sqrt(3) * 400));
+      const imb = (m.imbalancePct || 0.2) / 100;
+      const iR = iBase.map((v, i) => v * (1 + imb * 0.55) + 0.7 * Math.sin(i * 0.19 + s.elapsed * 0.13));
+      const iY = iBase.map((v, i) => v * (1 - imb * 0.2) + 0.6 * Math.sin(i * 0.19 + 2.094 + s.elapsed * 0.13));
+      const iB = iBase.map((v, i) => v * (1 - imb * 0.35) + 0.6 * Math.sin(i * 0.19 + 4.188 + s.elapsed * 0.13));
+      const thd = mw.map((_, i) => (i === mw.length - 1 ? m.thdV : m.thdV * (0.97 + 0.035 * Math.sin(i * 0.21 + 0.6))));
+      return {
+        leftUnit: 'A',
+        rightUnit: '%',
+        xLabels: TIME_LABELS,
+        thresholds: [{ value: 1.5, axis: 'right', color: pal.crimson, dash: [5, 4], width: 1.4, label: '1.5%' }],
+        traces: [
+          { key: 'I_R', data: iR, unit: 'A', digits: 0, color: pal.crimson, dash: [] },
+          { key: 'I_Y', data: iY, unit: 'A', digits: 0, color: pal.amber, dash: [] },
+          { key: 'I_B', data: iB, unit: 'A', digits: 0, color: pal.phaseB, dash: [] },
+          { key: 'THD-V', data: thd, unit: '%', digits: 2, color: pal.violet, axis: 'right', dash: [5, 3] }
+        ]
+      };
+    });
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Suite B — Substations · 4 massive multi-trace graphs
+  // ───────────────────────────────────────────────────────────────────────────
+  function buildSubstationCards(sim) {
+    addMultiTraceGraph(sim, 1, (s, pal) => {
+      const m = s.metrics;
+      const sW = waveArr(s, 'sMva');
+      const pW = waveArr(s, 'pMw');
+      const qW = sW.map((sv, i) => Math.sqrt(Math.max(0, sv * sv - pW[i] * pW[i])));
+      const fc = sW.map((v, i) => v * (1.018 + 0.008 * Math.sin(i * 0.21 + 0.6 + s.elapsed * 0.08)) + 0.4);
+      return {
+        leftUnit: 'MVA/MW',
+        rightUnit: 'MVAr',
+        xLabels: TIME_LABELS,
+        thresholds: [
+          { value: s.ratedMva * 0.85, axis: 'left', color: pal.amber, dash: [6, 4], width: 1.4, label: 'N-1 Firm' },
+          { value: s.ratedMva, axis: 'left', color: pal.crimson, dash: [6, 4], width: 1.5, label: 'Rated' }
+        ],
+        traces: [
+          { key: 'S', data: sW, unit: 'MVA', digits: 1, color: pal.emerald, dash: [] },
+          { key: 'P', data: pW, unit: 'MW', digits: 1, color: pal.primary, dash: [] },
+          { key: 'Q', data: qW, unit: 'MVAr', digits: 1, color: pal.violet, axis: 'right', dash: [5, 3] },
+          { key: 'M3', data: fc, unit: 'MVA', digits: 1, color: pal.amber, dash: [7, 4] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 2, (s, pal) => {
+      const m = s.metrics;
+      const vR = waveArr(s, 'vR');
+      const vY = waveArr(s, 'vY');
+      const vB = waveArr(s, 'vB');
+      const tapW = vR.map((_, i) => (i === vR.length - 1 ? m.tap : m.tap + Math.round(0.55 * Math.sin(i * 0.27 + s.elapsed * 0.15))));
+      return {
+        leftUnit: 'p.u.',
+        rightUnit: 'tap',
+        xLabels: TIME_LABELS,
+        bands: [{ yMin: 0.95, yMax: 1.05, axis: 'left', color: pal.emerald, alpha: 0.09 }],
+        traces: [
+          { key: 'V_R', data: vR, unit: 'p.u.', digits: 3, color: pal.crimson, dash: [] },
+          { key: 'V_Y', data: vY, unit: 'p.u.', digits: 3, color: pal.amber, dash: [] },
+          { key: 'V_B', data: vB, unit: 'p.u.', digits: 3, color: pal.phaseB, dash: [] },
+          { key: 'Tap', data: tapW, unit: '', digits: 0, color: pal.violet, axis: 'right', dash: [5, 3] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 3, (s, pal) => {
+      const m = s.metrics;
+      const sW = waveArr(s, 'sMva');
+      const iBase = sW.map((v) => (v > 0 ? (v * 1000) / (Math.sqrt(3) * s.lvKv) : 0));
+      const fR = m.iMean > 1e-6 ? m.IR / m.iMean : 1;
+      const fY = m.iMean > 1e-6 ? m.IY / m.iMean : 1;
+      const fB = m.iMean > 1e-6 ? m.IB / m.iMean : 1;
+      const iR = iBase.map((v) => v * fR);
+      const iY = iBase.map((v) => v * fY);
+      const iB = iBase.map((v) => v * fB);
+      const iN = iR.map((r, i) => {
+        const nx = r - 0.5 * (iY[i] + iB[i]);
+        const ny = -0.8660254 * iY[i] + 0.8660254 * iB[i];
+        return Math.hypot(nx, ny);
+      });
+      const h0 = m.ties && m.ties[0] ? m.ties[0].headroomA : 0;
+      const flisr = iBase.map((v, i) =>
+        Math.max(0, h0 * (1 - 0.06 * (v / Math.max(1, m.iMean) - 1) + 0.008 * Math.sin(i * 0.17 + 0.4)))
+      );
+      return {
+        leftUnit: 'A',
+        rightUnit: '',
+        xLabels: TIME_LABELS,
+        traces: [
+          { key: 'I_R', data: iR, unit: 'A', digits: 0, color: pal.crimson, dash: [] },
+          { key: 'I_Y', data: iY, unit: 'A', digits: 0, color: pal.amber, dash: [] },
+          { key: 'I_B', data: iB, unit: 'A', digits: 0, color: pal.phaseB, dash: [] },
+          { key: 'I_N', data: iN, unit: 'A', digits: 0, color: pal.cyan, dash: [2.5, 3] },
+          { key: 'FLISR', data: flisr, unit: 'A', digits: 0, color: pal.emerald, dash: [6, 4] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 4, (s, pal) => {
+      const m = s.metrics;
+      const hs = waveArr(s, 'hotSpotC');
+      const oil = waveArr(s, 'oilC');
+      const ambient = hs.map((_, i) => 34 + 0.12 * Math.sin(i * 0.09 + s.elapsed * 0.08));
+      const risk = hs.map((v) => clamp(((v - 55) / 40) * 100, 0, 100));
+      const thd = hs.map((_, i) => (i === hs.length - 1 ? m.thdV : m.thdV * (0.97 + 0.04 * Math.sin(i * 0.19 + 0.3))));
+      return {
+        leftUnit: '°C',
+        rightUnit: '%',
+        xLabels: TIME_LABELS,
+        thresholds: [{ value: 95, axis: 'left', color: pal.crimson, dash: [6, 4], width: 1.5, label: '95°C' }],
+        traces: [
+          { key: 'HS', data: hs, unit: '°C', digits: 1, color: pal.crimson, dash: [] },
+          { key: 'Oil', data: oil, unit: '°C', digits: 1, color: pal.amber, dash: [] },
+          { key: 'Amb', data: ambient, unit: '°C', digits: 1, color: pal.slate, dash: [2.5, 3] },
+          { key: 'M1', data: risk, unit: '%', digits: 1, color: pal.violet, axis: 'right', dash: [5, 3] },
+          { key: 'THD-V', data: thd, unit: '%', digits: 2, color: pal.cyan, axis: 'right', dash: [2.5, 3] }
+        ]
+      };
+    });
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Suite C — Street / Ward Distribution Transformers · 4 massive multi-trace graphs
+  // ───────────────────────────────────────────────────────────────────────────
+  function buildDtCards(sim) {
+    addMultiTraceGraph(sim, 1, (s, pal) => {
+      const m = s.metrics;
+      const sW = waveArr(s, 'sKva');
+      const pW = waveArr(s, 'kw');
+      const qW = sW.map((sv, i) => Math.sqrt(Math.max(0, sv * sv - pW[i] * pW[i])));
+      const fc = sW.map((v, i) => v * (1.018 + 0.009 * Math.sin(i * 0.2 + 0.5 + s.elapsed * 0.08)) + 0.4);
+      return {
+        leftUnit: 'kVA/kW',
+        rightUnit: 'kVAr',
+        xLabels: TIME_LABELS,
+        thresholds: [
+          { value: s.kva * 0.8, axis: 'left', color: pal.amber, dash: [6, 4], width: 1.4, label: '80%' },
+          { value: s.kva, axis: 'left', color: pal.crimson, dash: [6, 4], width: 1.5, label: '100%' }
+        ],
+        traces: [
+          { key: 'S', data: sW, unit: 'kVA', digits: 1, color: pal.emerald, dash: [] },
+          { key: 'P', data: pW, unit: 'kW', digits: 1, color: pal.primary, dash: [] },
+          { key: 'Q', data: qW, unit: 'kVAr', digits: 1, color: pal.violet, axis: 'right', dash: [5, 3] },
+          { key: 'M3', data: fc, unit: 'kVA', digits: 1, color: pal.amber, dash: [7, 4] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 2, (s, pal) => {
+      const m = s.metrics;
+      const vllW = waveArr(s, 'vll');
+      const fV = Array.isArray(m.fV) ? m.fV : [1, 1, 1];
+      const vR = vllW.map((v, i) => v * fV[0] + 0.35 * Math.sin(i * 0.21 + s.elapsed * 0.12));
+      const vY = vllW.map((v, i) => v * fV[1] + 0.32 * Math.sin(i * 0.21 + 2.094 + s.elapsed * 0.12));
+      const vB = vllW.map((v, i) => v * fV[2] + 0.32 * Math.sin(i * 0.21 + 4.188 + s.elapsed * 0.12));
+      const mean = vR.map((v, i) => (v + vY[i] + vB[i]) / 3);
+      const lower = mean.map((v) => v * 0.985);
+      const upper = mean.map((v) => v * 1.015);
+      return {
+        leftUnit: 'V',
+        rightUnit: '',
+        xLabels: TIME_LABELS,
+        bands: [
+          { yMin: 390, yMax: 440, axis: 'left', color: pal.emerald, alpha: 0.09 },
+          { lower, upper, axis: 'left', color: pal.primary, alpha: 0.1 }
+        ],
+        traces: [
+          { key: 'V_R', data: vR, unit: 'V', digits: 1, color: pal.crimson, dash: [] },
+          { key: 'V_Y', data: vY, unit: 'V', digits: 1, color: pal.amber, dash: [] },
+          { key: 'V_B', data: vB, unit: 'V', digits: 1, color: pal.phaseB, dash: [] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 3, (s, pal) => {
+      const m = s.metrics;
+      const sW = waveArr(s, 'sKva');
+      const vllW = waveArr(s, 'vll');
+      const iBase = sW.map((v, i) => (v > 0 ? (v * 1000) / (Math.sqrt(3) * Math.max(100, vllW[i])) : 0));
+      const fR = m.iMean > 1e-6 ? m.IR / m.iMean : 1;
+      const fY = m.iMean > 1e-6 ? m.IY / m.iMean : 1;
+      const fB = m.iMean > 1e-6 ? m.IB / m.iMean : 1;
+      const iR = iBase.map((v) => v * fR);
+      const iY = iBase.map((v) => v * fY);
+      const iB = iBase.map((v) => v * fB);
+      const iN = iR.map((r, i) => {
+        const nx = r - 0.5 * (iY[i] + iB[i]);
+        const ny = -0.8660254 * iY[i] + 0.8660254 * iB[i];
+        return Math.hypot(nx, ny);
+      });
+      const unbal = iR.map((_, i) => m.unbPct * (1 + 0.05 * Math.sin(i * 0.23 + 0.4)));
+      return {
+        leftUnit: 'A',
+        rightUnit: '%',
+        xLabels: TIME_LABELS,
+        traces: [
+          { key: 'I_R', data: iR, unit: 'A', digits: 1, color: pal.crimson, dash: [] },
+          { key: 'I_Y', data: iY, unit: 'A', digits: 1, color: pal.amber, dash: [] },
+          { key: 'I_B', data: iB, unit: 'A', digits: 1, color: pal.phaseB, dash: [] },
+          { key: 'I_N', data: iN, unit: 'A', digits: 1, color: pal.cyan, dash: [2.5, 3] },
+          { key: 'Unbal', data: unbal, unit: '%', digits: 1, color: pal.violet, axis: 'right', dash: [5, 3] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 4, (s, pal) => {
+      const m = s.metrics;
+      const hs = waveArr(s, 'hotSpotC');
+      const oil = waveArr(s, 'oilC');
+      const tech = hs.map((_, i) => m.techLoss + 0.04 * Math.sin(i * 0.13 + 0.3));
+      const ntl = hs.map((_, i) => m.ntlLoss + 0.05 * Math.sin(i * 0.17 + 0.8));
+      return {
+        leftUnit: '°C',
+        rightUnit: '%',
+        xLabels: TIME_LABELS,
+        thresholds: [{ value: 90, axis: 'left', color: pal.crimson, dash: [6, 4], width: 1.5, label: '90°C' }],
+        traces: [
+          { key: 'Winding', data: hs, unit: '°C', digits: 1, color: pal.crimson, dash: [] },
+          { key: 'Top-Oil', data: oil, unit: '°C', digits: 1, color: pal.amber, dash: [] },
+          { key: 'Tech', data: tech, unit: '%', digits: 2, color: pal.teal, axis: 'right', dash: [5, 3] },
+          { key: 'NTL', data: ntl, unit: '%', digits: 2, color: pal.violet, axis: 'right', dash: [2.5, 3] }
+        ]
+      };
+    });
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Suite D — Solar / Wind / BESS DER · 4 massive multi-trace graphs
+  // ───────────────────────────────────────────────────────────────────────────
+  function buildDerCards(sim) {
+    addMultiTraceGraph(sim, 1, (s, pal) => {
+      const m = s.metrics;
+      const pW = waveArr(s, 'powerMw');
+      const m3 = s.isBess
+        ? pW.map((_, i) => (Number.isFinite(s.dispatchBase) ? s.dispatchBase : m.powerMw) + 0.03 * s.ratedMw * Math.sin(i * 0.12 + 0.3))
+        : waveArr(s, 'forecastMw');
+      const pf = clamp(m.pf || 0.98, 0.8, 1);
+      const qW = pW.map((v) => -Math.tan(Math.acos(pf)) * Math.abs(v) * 0.65);
+      const curtail = pW.map(() => 0);
+      return {
+        leftUnit: 'MW',
+        rightUnit: 'MVAr',
+        xLabels: TIME_LABELS,
+        traces: [
+          { key: 'P', data: pW, unit: 'MW', digits: 2, color: pal.emerald, dash: [] },
+          { key: 'M3', data: m3, unit: 'MW', digits: 2, color: pal.violet, dash: [7, 4] },
+          { key: 'Q', data: qW, unit: 'MVAr', digits: 2, color: pal.sky, axis: 'right', dash: [5, 3] },
+          { key: 'Curtail', data: curtail, unit: 'MW', digits: 2, color: pal.amber, dash: [2.5, 3] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 2, (s, pal) => {
+      const m = s.metrics;
+      const pW = waveArr(s, 'powerMw');
+      const socArr = s.isBess
+        ? waveArr(s, 'socPct')
+        : pW.map((_, i) =>
+            i === pW.length - 1 ? m.envPct : clamp(m.envPct * (1 + 0.02 * Math.sin(i * 0.19 + 0.7)), 0, 100)
+          );
+      const effArr = pW.map((_, i) =>
+        i === pW.length - 1
+          ? m.efficiency
+          : clamp(m.efficiency + 0.35 * Math.sin(i * 0.11 + 0.3) - 0.15 * Math.sin(i * 0.27), 88, 100)
+      );
+      const headroom = socArr.map((v) => Math.max(0, (s.isBess ? 90 : 100) - v));
+      return {
+        leftUnit: '%',
+        rightUnit: '',
+        xLabels: TIME_LABELS,
+        thresholds: [
+          { value: 20, axis: 'left', color: pal.crimson, dash: [5, 4], width: 1.4, label: 'Reserve 20%' },
+          { value: 90, axis: 'left', color: pal.amber, dash: [5, 4], width: 1.4, label: 'Cap 90%' }
+        ],
+        traces: [
+          { key: s.isBess ? 'SoC' : 'Res', data: socArr, unit: '%', digits: 1, color: pal.emerald, dash: [] },
+          { key: 'Eff', data: effArr, unit: '%', digits: 1, color: pal.primary, dash: [] },
+          { key: 'Headroom', data: headroom, unit: '%', digits: 1, color: pal.amber, dash: [5, 3] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 3, (s, pal) => {
+      const m = s.metrics;
+      const pW = waveArr(s, 'powerMw');
+      const vpu = m.vpu;
+      const vR = pW.map((_, i) => clamp(vpu * 1.001 + 0.0012 * Math.sin(i * 0.21 + s.elapsed * 0.11), 0.85, 1.15));
+      const vY = pW.map((_, i) => clamp(vpu * 0.998 + 0.0012 * Math.sin(i * 0.21 + 2.094 + s.elapsed * 0.11), 0.85, 1.15));
+      const vB = pW.map((_, i) => clamp(vpu * 1.0 + 0.0012 * Math.sin(i * 0.21 + 4.188 + s.elapsed * 0.11), 0.85, 1.15));
+      return {
+        leftUnit: 'p.u.',
+        rightUnit: '',
+        xLabels: TIME_LABELS,
+        bands: [{ yMin: 0.95, yMax: 1.05, axis: 'left', color: pal.emerald, alpha: 0.09 }],
+        traces: [
+          { key: 'V_R', data: vR, unit: 'p.u.', digits: 3, color: pal.crimson, dash: [] },
+          { key: 'V_Y', data: vY, unit: 'p.u.', digits: 3, color: pal.amber, dash: [] },
+          { key: 'V_B', data: vB, unit: 'p.u.', digits: 3, color: pal.phaseB, dash: [] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 4, (s, pal) => {
+      const m = s.metrics;
+      const pW = waveArr(s, 'powerMw');
+      const pf = clamp(m.pf || 0.98, 0.8, 1);
+      const qW = pW.map((v) => -Math.tan(Math.acos(pf)) * Math.abs(v) * 0.65);
+      const sArr = pW.map((v, i) => Math.hypot(v, qW[i]));
+      const iBase = sArr.map((v) => (v * 1000) / (Math.sqrt(3) * Math.max(1, s.pccKv)));
+      const iR = iBase.map((v, i) => v * 1.004 + 0.4 * Math.sin(i * 0.19 + s.elapsed * 0.1));
+      const iY = iBase.map((v, i) => v * 0.998 + 0.35 * Math.sin(i * 0.19 + 2.094 + s.elapsed * 0.1));
+      const iB = iBase.map((v, i) => v * 1.002 + 0.35 * Math.sin(i * 0.19 + 4.188 + s.elapsed * 0.1));
+      const thd = pW.map((_, i) => (i === pW.length - 1 ? m.thdI : m.thdI * (0.96 + 0.04 * Math.sin(i * 0.18 + 0.5))));
+      return {
+        leftUnit: 'A',
+        rightUnit: '%',
+        xLabels: TIME_LABELS,
+        thresholds: [{ value: 3.0, axis: 'right', color: pal.crimson, dash: [5, 4], width: 1.4, label: '3.0%' }],
+        traces: [
+          { key: 'I_R', data: iR, unit: 'A', digits: 1, color: pal.crimson, dash: [] },
+          { key: 'I_Y', data: iY, unit: 'A', digits: 1, color: pal.amber, dash: [] },
+          { key: 'I_B', data: iB, unit: 'A', digits: 1, color: pal.phaseB, dash: [] },
+          { key: 'THD-I', data: thd, unit: '%', digits: 2, color: pal.violet, axis: 'right', dash: [5, 3] }
+        ]
+      };
+    });
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Suite E — Individual Home / Office / Building · 4 massive multi-trace graphs
+  // ───────────────────────────────────────────────────────────────────────────
+  function buildBuildingCards(sim) {
+    addMultiTraceGraph(sim, 1, (s, pal) => {
+      const m = s.metrics;
+      const total = waveArr(s, 'kw');
+      const hvacItem = Array.isArray(s.endUse) ? s.endUse.find((it) => /HVAC|Chill|Air/i.test(it.label || '')) : null;
+      const hvacShare = hvacItem ? hvacItem.value / 100 : 0.46;
+      const hvac = total.map((v, i) => Math.max(0, v * hvacShare * (1 + 0.035 * Math.sin(i * 0.25 + 0.4 + s.elapsed * 0.08))));
+      const base = total.map((v, i) => Math.max(0.02, v - hvac[i]));
+      const ref = total.map((_, i) => Math.max(0.05, s.baseLoadKw * (0.97 + 0.06 * Math.sin(i * 0.14 + 0.6))));
+      return {
+        leftUnit: 'kW',
+        rightUnit: '',
+        xLabels: TIME_LABELS,
+        thresholds: [{ value: s.sanctionedKw, axis: 'left', color: pal.crimson, dash: [6, 4], width: 1.5, label: 'Sanctioned' }],
+        traces: [
+          { key: 'Total', data: total, unit: 'kW', digits: 2, color: pal.primary, dash: [] },
+          { key: 'HVAC', data: hvac, unit: 'kW', digits: 2, color: pal.amber, dash: [] },
+          { key: 'Base', data: base, unit: 'kW', digits: 2, color: pal.emerald, dash: [] },
+          { key: 'Ref', data: ref, unit: 'kW', digits: 2, color: pal.violet, dash: [6, 4] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 2, (s, pal) => {
+      const m = s.metrics;
+      const vlnW = waveArr(s, 'voltLn');
+      const confPct = s.metered ? 0.2 : 1.5;
+      const lower = vlnW.map((v) => v * (1 - confPct / 100));
+      const upper = vlnW.map((v) => v * (1 + confPct / 100));
+      let traces;
+      if (s.singlePhase) {
+        traces = [
+          { key: 'V_LN', data: vlnW, unit: 'V', digits: 1, color: pal.primary, dash: [] },
+          { key: 'V_Hi', data: upper, unit: 'V', digits: 1, color: pal.emerald, dash: [2.5, 3] },
+          { key: 'V_Lo', data: lower, unit: 'V', digits: 1, color: pal.violet, dash: [2.5, 3] }
+        ];
+      } else {
+        const vR = vlnW.map((v, i) => v * (1.003 + 0.0018 * Math.sin(i * 0.21 + 0.4)));
+        const vY = vlnW.map((v, i) => v * (0.997 + 0.0018 * Math.sin(i * 0.21 + 2.094)));
+        const vB = vlnW.map((v, i) => v * (1.001 + 0.0018 * Math.sin(i * 0.21 + 4.188)));
+        traces = [
+          { key: 'V_LN', data: vlnW, unit: 'V', digits: 1, color: pal.primary, dash: [] },
+          { key: 'V_R', data: vR, unit: 'V', digits: 1, color: pal.crimson, dash: [] },
+          { key: 'V_Y', data: vY, unit: 'V', digits: 1, color: pal.amber, dash: [] },
+          { key: 'V_B', data: vB, unit: 'V', digits: 1, color: pal.phaseB, dash: [] }
+        ];
+      }
+      return {
+        leftUnit: 'V',
+        rightUnit: '',
+        xLabels: TIME_LABELS,
+        bands: [
+          { yMin: 216, yMax: 244, axis: 'left', color: pal.emerald, alpha: 0.08 },
+          { lower, upper, axis: 'left', color: s.metered ? pal.emerald : pal.primary, alpha: 0.14 }
+        ],
+        traces
+      };
+    });
+    addMultiTraceGraph(sim, 3, (s, pal) => {
+      const m = s.metrics;
+      const kwW = waveArr(s, 'kw');
+      const vlnW = waveArr(s, 'voltLn');
+      const pfArr = kwW.map((_, i) =>
+        i === kwW.length - 1 ? m.pf : clamp(m.pf + 0.007 * Math.sin(i * 0.17 + 0.5), 0.8, 0.999)
+      );
+      const iArr = kwW.map((v, i) => {
+        const kw = Math.max(0, v);
+        const vln = Math.max(50, vlnW[i]);
+        const pf = Math.max(0.5, pfArr[i]);
+        return s.singlePhase ? (kw * 1000) / (vln * pf) : (kw * 1000) / (3 * vln * pf);
+      });
+      const thdArr = kwW.map((_, i) =>
+        i === kwW.length - 1 ? m.thdI : Math.max(0, m.thdI * (0.96 + 0.05 * Math.sin(i * 0.19 + 0.7)))
+      );
+      return {
+        leftUnit: 'A',
+        rightUnit: 'cosφ / %',
+        xLabels: TIME_LABELS,
+        traces: [
+          { key: 'I_load', data: iArr, unit: 'A', digits: 2, color: pal.emerald, dash: [] },
+          { key: 'PF', data: pfArr, unit: '', digits: 3, color: pal.amber, axis: 'right', dash: [5, 3] },
+          { key: 'THD-I', data: thdArr, unit: '%', digits: 2, color: pal.crimson, axis: 'right', dash: [2.5, 3] }
+        ]
+      };
+    });
+    addMultiTraceGraph(sim, 4, (s, pal) => {
+      const m = s.metrics;
+      const hours = 24;
+      const cur = clamp(Math.round(Number.isFinite(m.currentHour) ? m.currentHour : 0), 0, 23);
+      const actual = new Array(hours);
+      const forecast = new Array(hours);
+      const baseline = new Array(hours);
+      const profile = Array.isArray(s.profileNorm24) ? s.profileNorm24 : new Array(hours).fill(1);
+      for (let h = 0; h < hours; h += 1) {
+        const base = s.baseLoadKw * (profile[h] || 1);
+        actual[h] = h === cur ? m.liveKw : Math.max(0.05, base * (0.93 + 0.07 * Math.sin(h * 1.3 + 0.5)));
+        forecast[h] = Math.max(0.05, base * (1.04 + 0.025 * Math.sin(h * 1.1 + 0.4) + 0.006 * Math.sin(s.elapsed * 0.6 + h)));
+        baseline[h] = Math.max(0.05, s.baseLoadKw * 0.22 * (1 + 0.04 * Math.sin(h * 0.5)));
+      }
+      return {
+        leftUnit: 'kW',
+        rightUnit: '',
+        xLabels: ['00', '06', '12', '18', '24h'],
+        legendIndex: cur,
+        timeMode: 'hours',
+        markerIndex: cur,
+        markerColor: pal.crimson,
+        shadeX: [{ from: 18 / 23, to: 22 / 23, color: pal.amber, alpha: 0.16 }],
+        traces: [
+          { key: 'Actual', data: actual, unit: 'kW', digits: 2, color: pal.primary, dash: [] },
+          { key: 'Fcst', data: forecast, unit: 'kW', digits: 2, color: pal.violet, dash: [6, 4] },
+          { key: 'Base', data: baseline, unit: 'kW', digits: 2, color: pal.emerald, dash: [2.5, 3] }
+        ]
+      };
+    });
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -3662,7 +2266,12 @@
     panelEl.dataset.metered = sim.metered ? 'true' : 'false';
     panelEl.dataset.kind = String(sim.subject.kind || sim.suite);
     document.body.classList.add('telemetry-open');
+    if (CHARTS.resetHoverSync) CHARTS.resetHoverSync();
     buildCardsForSuite(sim);
+    if (refs.body) {
+      refs.body.scrollTop = 0;
+      refs.body.scrollLeft = 0;
+    }
     redrawCharts();
     window.requestAnimationFrame(() => {
       if (state.open) redrawCharts();
@@ -3673,6 +2282,7 @@
 
   function close() {
     stopTicker();
+    if (CHARTS.resetHoverSync) CHARTS.resetHoverSync();
     state.open = false;
     state.paused = false;
     state.tab = 'all';
