@@ -1800,6 +1800,35 @@
     });
   }
 
+  function updatePillsFade() {
+    if (!pillsEl) return;
+    const maxScroll = Math.max(0, pillsEl.scrollWidth - pillsEl.clientWidth);
+    const hasRight = maxScroll > 1 && pillsEl.scrollLeft < maxScroll - 1;
+    pillsEl.dataset.fadeRight = hasRight ? 'true' : 'false';
+  }
+
+  function bindPillsScroll() {
+    if (!pillsEl) return;
+    pillsEl.addEventListener(
+      'wheel',
+      (event) => {
+        if (!pillsEl || pillsEl.scrollWidth <= pillsEl.clientWidth) return;
+        const raw = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+        if (!Number.isFinite(raw) || raw === 0) return;
+        const step = event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? pillsEl.clientWidth : 1;
+        const maxScroll = Math.max(0, pillsEl.scrollWidth - pillsEl.clientWidth);
+        const next = Math.max(0, Math.min(maxScroll, pillsEl.scrollLeft + raw * step));
+        pillsEl.scrollLeft = next;
+        event.preventDefault();
+        updatePillsFade();
+      },
+      { passive: false }
+    );
+    pillsEl.addEventListener('scroll', updatePillsFade, { passive: true });
+    window.addEventListener('resize', updatePillsFade);
+    window.requestAnimationFrame(updatePillsFade);
+  }
+
   function renderPills() {
     if (!pillsEl) return;
     pillsEl.innerHTML = TOOLS.map(
@@ -1812,6 +1841,7 @@
         trigger(toolId);
       });
     });
+    window.requestAnimationFrame(updatePillsFade);
   }
 
   function applyFilter() {
@@ -1825,6 +1855,7 @@
       const show = state.filter === 'all' || button.dataset.filter === state.filter;
       button.hidden = !show;
     });
+    window.requestAnimationFrame(updatePillsFade);
   }
 
   function updateDockUI() {
@@ -1868,6 +1899,7 @@
     }
     state.dockOpen = true;
     updateDockUI();
+    window.requestAnimationFrame(updatePillsFade);
     if (state.activeFaults.size > 0) {
       // Refresh street-level impact if building wiring changed while closed.
       pushToMap({});
@@ -1911,6 +1943,7 @@
     restoreAllBtn = document.getElementById('ddRestoreAll');
     filterEls = Array.from(dockEl.querySelectorAll('.dd-chip'));
     renderPills();
+    bindPillsScroll();
     applyFilter();
     filterEls.forEach((el) => {
       el.addEventListener('click', () => {

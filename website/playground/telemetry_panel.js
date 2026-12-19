@@ -2924,6 +2924,26 @@
   const GRAPH_HEIGHT = 216;
   const TIME_LABELS = ['-60s', '-45s', '-30s', '-15s', 'NOW'];
 
+  function graphCanvasHeight(entry, canvas) {
+    let height = 0;
+    if (canvas && typeof canvas.getBoundingClientRect === 'function') {
+      const rect = canvas.getBoundingClientRect();
+      if (rect && Number.isFinite(rect.height) && rect.height > 0) height = rect.height;
+    }
+    if (!(height > 0) && entry && entry.el && typeof entry.el.getBoundingClientRect === 'function') {
+      const rect = entry.el.getBoundingClientRect();
+      if (rect && Number.isFinite(rect.height) && rect.height > 0) height = rect.height;
+    }
+    if (!(height > 0) && entry && entry.el && Number.isFinite(entry.el.clientHeight)) {
+      height = entry.el.clientHeight;
+    }
+    if (!(height > 0) && entry && entry.el && typeof window.getComputedStyle === 'function') {
+      const computed = parseFloat(window.getComputedStyle(entry.el).height || '');
+      if (Number.isFinite(computed) && computed > 0) height = computed;
+    }
+    return Math.max(1, Math.round(height || GRAPH_HEIGHT));
+  }
+
   function redrawCharts() {
     if (!state.sim) return;
     const theme = state.theme || document.body.dataset.theme || 'day';
@@ -2947,7 +2967,6 @@
     el.className = 'telemetry-viz';
     el.dataset.vizId = `graph-${index}`;
     el.dataset.graphIndex = String(index);
-    el.style.height = `${GRAPH_HEIGHT}px`;
     const canvas = document.createElement('canvas');
     canvas.className = 'telemetry-viz__canvas';
     canvas.id = `tpCanvas-graph-${index}`;
@@ -2959,6 +2978,7 @@
       id: `graph-${index}`,
       title: `Graph ${index}`,
       el,
+      canvas,
       render: (theme) => {
         const pal = getPalette(theme);
         const cfg = builder(sim, pal, theme);
@@ -2966,7 +2986,7 @@
         CHARTS.drawMultiTraceChart(canvas, {
           ...cfg,
           theme,
-          height: GRAPH_HEIGHT,
+          height: graphCanvasHeight(entry, canvas),
           reserveLegendRight: index === 1 ? 40 : 8
         });
       }

@@ -47,6 +47,7 @@
   };
 
   const dom = {};
+  let offlineCopyTimer = 0;
 
   function defaultBridgeUrl() {
     try {
@@ -85,6 +86,7 @@
     dom.pillState = document.getElementById('gridmindPillState');
     dom.pillBadge = document.getElementById('gridmindPillBadge');
     dom.popover = document.getElementById('gridmindOfflinePopover');
+    dom.popoverClose = document.getElementById('gridmindOfflineClose');
     dom.popoverStatus = document.getElementById('gridmindOfflineStatus');
     dom.command = document.getElementById('gridmindCommand');
     dom.copyBtn = document.getElementById('gridmindCopyBtn');
@@ -101,6 +103,13 @@
     if (visible && dom.popoverStatus) {
       dom.popoverStatus.textContent =
         `Real Python/ONNX engine not reachable on ${bridgeHostLabel()}`;
+    }
+    if (!visible) {
+      if (offlineCopyTimer) {
+        window.clearTimeout(offlineCopyTimer);
+        offlineCopyTimer = 0;
+      }
+      if (dom.copyBtn) dom.copyBtn.textContent = 'Copy';
     }
   }
 
@@ -749,11 +758,12 @@
         } catch (error) {
           // Clipboard permissions may be unavailable; command remains visible.
         }
-        const old = dom.copyBtn.textContent;
-        dom.copyBtn.textContent = 'Copied';
-        window.setTimeout(() => {
-          if (dom.copyBtn) dom.copyBtn.textContent = old || 'Copy';
-        }, 900);
+        dom.copyBtn.textContent = 'Copied!';
+        if (offlineCopyTimer) window.clearTimeout(offlineCopyTimer);
+        offlineCopyTimer = window.setTimeout(() => {
+          offlineCopyTimer = 0;
+          if (dom.copyBtn) dom.copyBtn.textContent = 'Copy';
+        }, 1500);
       });
     }
     if (dom.retryBtn) {
@@ -761,6 +771,29 @@
         setEnabled(true);
       });
     }
+    if (dom.popoverClose) {
+      dom.popoverClose.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setOfflinePopoverVisible(false);
+        if (dom.pill && typeof dom.pill.focus === 'function') dom.pill.focus();
+      });
+    }
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !dom.popover || dom.popover.hidden) return;
+      event.preventDefault();
+      setOfflinePopoverVisible(false);
+      if (dom.pill && typeof dom.pill.focus === 'function') dom.pill.focus();
+    });
+    document.addEventListener('click', (event) => {
+      if (!dom.popover || dom.popover.hidden) return;
+      const target = event.target;
+      if (target && typeof target === 'object') {
+        if (dom.popover.contains(target)) return;
+        if (dom.pill && dom.pill.contains(target)) return;
+      }
+      setOfflinePopoverVisible(false);
+    });
     window.addEventListener('gridmind:chaoschange', (event) => {
       const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
       const type = String(detail.type || '');

@@ -3,9 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#e9eff5">
+  <meta name="theme-color" content="#0E0E10">
   <title>Greater Chennai 6-Tier Power Grid · GRIDMIND</title>
   <meta name="description" content="Interactive 3D Greater Chennai 6-tier power distribution map — 400 kV generation and backbone, 230/110 kV hubs, 33/11 kV distribution, 427 Ward DTs, 415 V street mains and live building service drops.">
+  <meta property="og:title" content="GRIDMIND · Republic of Greater Chennai 3D Power Grid Playground">
+  <meta property="og:description" content="Interactive 3D 6-tier Greater Chennai power distribution digital twin with 24 live grid fault simulators and real-time M1–M5 ONNX telemetry.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -99,6 +101,7 @@
       <span class="gridmind-pill__badge" id="gridmindPillBadge" hidden>8 ONNX</span>
     </button>
     <div id="gridmindOfflinePopover" class="gridmind-popover" role="dialog" aria-label="GRIDMIND local bridge offline" aria-hidden="true" hidden>
+      <button type="button" class="gridmind-popover__close" id="gridmindOfflineClose" aria-label="Dismiss offline notice" title="Dismiss offline notice">×</button>
       <p class="gridmind-popover__status" id="gridmindOfflineStatus">Real Python/ONNX engine not reachable on 127.0.0.1:8765</p>
       <div class="gridmind-popover__row">
         <code class="gridmind-command" id="gridmindCommand">.venv/bin/python scripts/playground_gridmind_bridge.py</code>
