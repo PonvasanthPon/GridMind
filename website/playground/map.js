@@ -958,7 +958,6 @@
   const sidebarEl = document.getElementById('sidebar');
   const sidebarToggle = document.getElementById('sidebarToggle');
   const sidebarReopen = document.getElementById('sidebarReopen');
-  const layersBtn = document.getElementById('layersBtn');
   const resetLayersBtn = document.getElementById('resetLayers');
   const layerButtons = Array.from(document.querySelectorAll('.layer-row[data-layer]'));
   const presetButtons = Array.from(document.querySelectorAll('.preset-btn[data-preset]'));
@@ -975,9 +974,6 @@
   const readoutView = document.getElementById('readoutView');
   const inventoryCountsEl = document.getElementById('inventoryCounts');
   const inventoryWiredEl = document.getElementById('inventoryWired');
-  const flowStripEl = document.getElementById('flowStrip');
-  const flowStripToggle = document.getElementById('flowStripToggle');
-  const flowStripTrack = document.getElementById('flowStripTrack');
   const flowStageButtons = Array.from(document.querySelectorAll('[data-flow-stage]'));
   const flowChevrons = Array.from(document.querySelectorAll('.flow-chevron'));
   const inspectorDrawer = document.getElementById('inspectorDrawer');
@@ -3847,8 +3843,8 @@
     const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
     const sidebarOpen = !state.sidebarCollapsed;
     const pad = narrow
-      ? { top: 72, bottom: 320, left: 24, right: 24 }
-      : { top: 96, bottom: 72, left: sidebarOpen ? 336 : 48, right: 392 };
+      ? { top: 48, bottom: 320, left: 24, right: 24 }
+      : { top: 48, bottom: 48, left: sidebarOpen ? 336 : 48, right: 392 };
     expandJourneyMaxBounds(minLng, minLat, maxLng, maxLat);
     const span = Math.max(maxLng - minLng, maxLat - minLat);
     state.journeyFitting = true;
@@ -3917,12 +3913,12 @@
     }
     const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
     const padding = narrow
-      ? { top: 72, right: 16, bottom: 124, left: 16 }
+      ? { top: 48, right: 16, bottom: 16, left: 16 }
       : {
-          top: 70,
-          right: 56,
-          bottom: 104,
-          left: state.sidebarCollapsed ? 30 : 356
+          top: 48,
+          right: 48,
+          bottom: 48,
+          left: state.sidebarCollapsed ? 48 : 336
         };
     let target = null;
     try {
@@ -4100,7 +4096,6 @@
       sidebarToggle.setAttribute('aria-label', value ? 'Expand sidebar' : 'Collapse sidebar');
       sidebarToggle.title = value ? 'Expand map layers' : 'Collapse sidebar';
     }
-    if (layersBtn) layersBtn.setAttribute('aria-expanded', String(!value));
     if (sidebarReopen) {
       sidebarReopen.tabIndex = value ? 0 : -1;
       sidebarReopen.setAttribute('aria-hidden', String(!value));
@@ -4410,14 +4405,6 @@
     flowStageButtons.forEach((button) => {
       button.addEventListener('click', () => flyToFlowStage(button.dataset.flowStage));
     });
-    if (flowStripToggle && flowStripEl) {
-      flowStripToggle.addEventListener('click', () => {
-        const open = !flowStripEl.classList.contains('is-open');
-        flowStripEl.classList.toggle('is-open', open);
-        flowStripToggle.setAttribute('aria-expanded', String(open));
-        if (flowStripTrack) flowStripTrack.setAttribute('aria-hidden', String(!open));
-      });
-    }
     if (sidebarToggle) {
       sidebarToggle.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
     }
@@ -4426,9 +4413,6 @@
     }
     if (inspectorClose) {
       inspectorClose.addEventListener('click', () => closePopup());
-    }
-    if (layersBtn) {
-      layersBtn.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
     }
     if (compassBtn) {
       compassBtn.addEventListener('click', () => {
@@ -4482,11 +4466,6 @@
     syncThemeButtons();
     lastMobileLayout = window.innerWidth <= MOBILE_BREAKPOINT;
     setSidebarCollapsed(lastMobileLayout, { manageFocus: false });
-    if (flowStripEl && lastMobileLayout) {
-      flowStripEl.classList.remove('is-open');
-      if (flowStripToggle) flowStripToggle.setAttribute('aria-expanded', 'false');
-      if (flowStripTrack) flowStripTrack.setAttribute('aria-hidden', 'true');
-    }
     window.addEventListener('resize', () => {
       const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
       if (isMobile !== lastMobileLayout) {

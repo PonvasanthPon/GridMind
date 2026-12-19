@@ -1296,7 +1296,7 @@ body[data-theme="night"] .compass-needle__north {
 
 .map-status {
   position: absolute;
-  top: 66px;
+  top: 14px;
   left: 50%;
   z-index: 40;
   display: flex;
@@ -1372,10 +1372,10 @@ body[data-theme="night"] .compass-needle__north {
 
 .inspector-drawer {
   position: fixed;
-  top: 68px;
+  top: 16px;
   right: 16px;
   width: 356px;
-  max-height: calc(100vh - 140px);
+  max-height: calc(100vh - 32px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -1751,38 +1751,40 @@ body[data-theme="night"] .compass-needle__north {
   transform: translateY(1px);
 }
 
-/* ── Citywide Generation-to-Home Flow Strip ─────────────────────────────── */
+/* ── Drawer Power Flow Chain ────────────────────────────────────────────── */
 .flow-strip {
-  position: absolute;
-  top: 14px;
-  left: 348px;
-  right: 356px;
-  z-index: 6;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
+  position: static;
+  display: block;
+  width: 100%;
+  padding: 0;
+  pointer-events: auto;
 }
 
 .flow-strip__track {
   pointer-events: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: 5px 4px;
   max-width: 100%;
-  padding: 4px 6px;
-  overflow-x: auto;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 999px;
-  background: var(--paper);
-  box-shadow: var(--shadow-panel);
-  -webkit-backdrop-filter: blur(16px) saturate(125%);
-  backdrop-filter: blur(16px) saturate(125%);
-  scrollbar-width: none;
-  white-space: nowrap;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  white-space: normal;
 }
 
-.flow-strip__track::-webkit-scrollbar {
-  display: none;
+.flow-stage {
+  padding: 4px 7px;
+  font-size: 8.5px;
+}
+
+.flow-chevron {
+  font-size: 8px;
 }
 
 .flow-strip__toggle {
@@ -2067,6 +2069,145 @@ body[data-theme="night"] .flow-strip__track {
   opacity: 0.88;
 }
 
+/* ── Consolidated Left Drawer Header, Toolbar & Footer ──────────────────── */
+
+.sidebar__head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.sidebar__header {
+  padding: 13px 16px 8px;
+}
+
+.sidebar__toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 0 12px 11px;
+}
+
+.sidebar .segmented--drawer {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  height: 32px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--chip-bg);
+  border: 1px solid var(--hairline);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.sidebar .segmented--drawer .segmented__btn {
+  justify-content: center;
+  width: 100%;
+  height: 24px;
+  padding: 0 4px;
+  gap: 4px;
+  font-size: 10.5px;
+}
+
+.sidebar .segmented--drawer .segmented__btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.sidebar .view-tools {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  width: 100%;
+  height: 34px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  background: var(--chip-bg);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.sidebar .tool-btn {
+  width: 100%;
+  height: 32px;
+}
+
+.sidebar .tool-btn + .tool-btn::before {
+  top: 7px;
+  right: auto;
+  bottom: 7px;
+  left: 0;
+  width: 1px;
+  height: auto;
+}
+
+.sidebar__scroll .panel-section:first-child {
+  border-top: 0;
+}
+
+.panel-section--flow {
+  padding-bottom: 14px;
+}
+
+.sidebar__footer--hud {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 9px 12px 10px;
+  border-top: 1px solid var(--hairline);
+  background: var(--chip-bg);
+  white-space: normal;
+}
+
+.sidebar__footer--hud .inventory-card {
+  gap: 3px;
+}
+
+.sidebar .readout-card.sidebar__readout {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  padding: 7px 8px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--paper);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.sidebar .sidebar__readout .readout__cell {
+  padding: 0 7px;
+}
+
+.sidebar .sidebar__readout .readout dd {
+  font-size: 10.5px;
+}
+
+.sidebar .sidebar__readout .readout__meta {
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  margin-top: 5px;
+  padding-top: 4px;
+  overflow: visible;
+  white-space: normal;
+  font-size: 7.5px;
+}
+
+.sidebar .sidebar__readout .readout__credit {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.35;
+}
+
 /* ── Responsive adjustments ──────────────────────────────────────────────── */
 
 @media (max-width: 860px) {
@@ -2088,7 +2229,7 @@ body[data-theme="night"] .flow-strip__track {
   }
 
   .sidebar__header {
-    padding: 13px 42px 12px 14px;
+    padding: 12px 42px 8px 14px;
   }
 
   .version-chip {
@@ -2207,7 +2348,7 @@ body[data-theme="night"] .flow-strip__track {
   }
 
   .map-status {
-    top: 66px;
+    top: 14px;
     padding: 8px 11px;
     font-size: 10.5px;
   }
@@ -2216,40 +2357,22 @@ body[data-theme="night"] .flow-strip__track {
     min-width: 0;
   }
 
-  .flow-strip {
-    top: 12px;
-    right: auto;
-    left: 56px;
-    justify-content: flex-start;
-    z-index: 7;
+
+  .sidebar__toolbar {
+    padding: 0 10px 10px;
   }
 
-  .flow-strip__toggle {
-    display: inline-flex;
+  .sidebar__footer--hud {
+    padding: 8px 10px 9px;
+    gap: 6px;
   }
 
-  .flow-strip__chev {
-    display: none;
+  .sidebar .sidebar__readout .readout dd {
+    font-size: 10px;
   }
 
-  .flow-strip__track {
-    position: absolute;
-    top: 46px;
-    left: -44px;
-    display: none;
-    width: calc(100vw - 24px);
-    max-width: calc(100vw - 24px);
-    padding: 7px 8px;
-    border-radius: 14px;
-    box-shadow: var(--shadow-panel);
-  }
-
-  .flow-strip.is-open .flow-strip__track {
-    display: flex;
-  }
-
-  .flow-strip.is-open .flow-strip__toggle {
-    border-color: var(--accent);
+  .sidebar .sidebar__readout .readout__meta {
+    font-size: 7px;
   }
 
   .asset-card,
