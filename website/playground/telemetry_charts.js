@@ -10,13 +10,13 @@
   const TELEMETRY_PALETTES = {
     day: {
       surface: 'rgba(255, 255, 255, 0.36)',
-      border: '#dbe3ee',
-      card: '#f8fafc',
-      text: '#0f172a',
-      textSoft: '#334155',
-      muted: '#64748b',
-      grid: 'rgba(15, 23, 42, 0.14)',
-      borderSoft: 'rgba(15, 23, 42, 0.22)',
+      border: 'rgba(5, 6, 8, 0.14)',
+      card: '#ffffff',
+      text: '#050608',
+      textSoft: 'rgba(5, 6, 8, 0.65)',
+      muted: 'rgba(5, 6, 8, 0.55)',
+      grid: 'rgba(5, 6, 8, 0.14)',
+      borderSoft: 'rgba(5, 6, 8, 0.22)',
       primary: '#0284c7',
       emerald: '#059669',
       amber: '#d97706',
@@ -28,22 +28,22 @@
       sky: '#0ea5e9',
       cyan: '#0891b2',
       teal: '#0d9488',
-      slate: '#64748b',
+      slate: 'rgba(5, 6, 8, 0.65)',
       ring: '#ffffff',
-      tooltipBg: 'rgba(15, 23, 42, 0.95)',
-      tooltipText: '#f8fafc',
-      tooltipBorder: '#334155',
+      tooltipBg: 'rgba(255, 255, 255, 0.94)',
+      tooltipText: '#050608',
+      tooltipBorder: 'rgba(5, 6, 8, 0.14)',
       textHalo: 'rgba(255, 255, 255, 0.88)'
     },
     cad: {
       surface: 'rgba(255, 255, 255, 0.36)',
-      border: '#cbd5e1',
+      border: 'rgba(5, 6, 8, 0.14)',
       card: '#ffffff',
-      text: '#0f172a',
-      textSoft: '#334155',
-      muted: '#64748b',
-      grid: 'rgba(15, 23, 42, 0.14)',
-      borderSoft: 'rgba(15, 23, 42, 0.22)',
+      text: '#050608',
+      textSoft: 'rgba(5, 6, 8, 0.65)',
+      muted: 'rgba(5, 6, 8, 0.55)',
+      grid: 'rgba(5, 6, 8, 0.14)',
+      borderSoft: 'rgba(5, 6, 8, 0.22)',
       primary: '#0369a1',
       emerald: '#0f766e',
       amber: '#b45309',
@@ -55,20 +55,20 @@
       sky: '#0284c7',
       cyan: '#0e7490',
       teal: '#0f766e',
-      slate: '#64748b',
+      slate: 'rgba(5, 6, 8, 0.65)',
       ring: '#ffffff',
-      tooltipBg: 'rgba(15, 23, 42, 0.95)',
-      tooltipText: '#f8fafc',
-      tooltipBorder: '#334155',
+      tooltipBg: 'rgba(255, 255, 255, 0.94)',
+      tooltipText: '#050608',
+      tooltipBorder: 'rgba(5, 6, 8, 0.14)',
       textHalo: 'rgba(255, 255, 255, 0.88)'
     },
     night: {
       surface: 'rgba(5, 6, 8, 0.44)',
-      border: '#22252C',
-      card: '#111318',
+      border: 'rgba(255, 255, 255, 0.12)',
+      card: '#0a0b0e',
       text: '#f8fafc',
-      textSoft: '#cbd5e1',
-      muted: '#7c8596',
+      textSoft: 'rgba(248, 250, 252, 0.72)',
+      muted: 'rgba(248, 250, 252, 0.52)',
       grid: 'rgba(255, 255, 255, 0.12)',
       borderSoft: 'rgba(255, 255, 255, 0.22)',
       primary: '#38bdf8',
@@ -82,12 +82,12 @@
       sky: '#7dd3fc',
       cyan: '#22d3ee',
       teal: '#2dd4bf',
-      slate: '#94a3b8',
-      ring: '#0b0c0f',
-      tooltipBg: 'rgba(248, 250, 252, 0.97)',
-      tooltipText: '#0b0c0f',
-      tooltipBorder: '#cbd5e1',
-      textHalo: 'rgba(0, 0, 0, 0.86)'
+      slate: 'rgba(248, 250, 252, 0.72)',
+      ring: '#050608',
+      tooltipBg: 'rgba(5, 6, 8, 0.94)',
+      tooltipText: '#f8fafc',
+      tooltipBorder: 'rgba(255, 255, 255, 0.14)',
+      textHalo: 'rgba(5, 6, 8, 0.88)'
     }
   };
 
@@ -679,7 +679,7 @@
     if (by + boxH > bounds.h - 4) by = bounds.h - 4 - boxH;
     ctx.save();
     const prevHalo = ctx.__gmHaloColor;
-    ctx.__gmHaloColor = pal.tooltipBg;
+    ctx.__gmHaloColor = pal.textHalo;
     ctx.fillStyle = pal.tooltipBg;
     roundRectPath(ctx, bx, by, boxW, boxH, 6);
     ctx.fill();

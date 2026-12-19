@@ -283,19 +283,19 @@
       dtMetered: '#10b981',
       dtUnmetered: '#0ea5e9',
       streetDt: '#d97706',
-      structPad: '#cbd5e1',
-      structBuilding: '#94a3b8',
+      structPad: '#d4d4d4',
+      structBuilding: '#a3a3a3',
       structTransformer: '#d97706',
-      structGantry: '#334155',
+      structGantry: '#1c1c1c',
       structStack: '#b91c1c',
-      structBoiler: '#64748b',
+      structBoiler: '#6b6b6b',
       structContainer: '#0f766e',
       structSolar: '#1d4ed8',
-      damageBlackout: '#475569',
-      damageMeterBlackout: '#334155',
+      damageBlackout: '#262626',
+      damageMeterBlackout: '#141416',
       damageFault: '#ef4444',
       damageBrownout: '#f59e0b',
-      damageStructure: '#475569'
+      damageStructure: '#1c1c1c'
     },
     cad: {
       flowEht: '#f59e0b',
@@ -310,19 +310,19 @@
       dtMetered: '#10b981',
       dtUnmetered: '#0284c7',
       streetDt: '#d97706',
-      structPad: '#d7dfe8',
-      structBuilding: '#8da2b8',
+      structPad: '#d4d4d4',
+      structBuilding: '#8a8a8a',
       structTransformer: '#d97706',
-      structGantry: '#3f5872',
+      structGantry: '#3a3a3a',
       structStack: '#b3332a',
-      structBoiler: '#62778c',
+      structBoiler: '#666666',
       structContainer: '#0e7490',
       structSolar: '#1565c0',
-      damageBlackout: '#475569',
-      damageMeterBlackout: '#334155',
+      damageBlackout: '#262626',
+      damageMeterBlackout: '#141416',
       damageFault: '#ef4444',
       damageBrownout: '#f59e0b',
-      damageStructure: '#475569'
+      damageStructure: '#1c1c1c'
     },
     night: {
       flowEht: '#fbbf24',
@@ -337,19 +337,19 @@
       dtMetered: '#22c55e',
       dtUnmetered: '#38bdf8',
       streetDt: '#f59e0b',
-      structPad: '#1e293b',
-      structBuilding: '#334155',
+      structPad: '#0a0b0e',
+      structBuilding: '#141416',
       structTransformer: '#f59e0b',
-      structGantry: '#475569',
+      structGantry: '#1a1a1a',
       structStack: '#ef4444',
-      structBoiler: '#334155',
+      structBoiler: '#141416',
       structContainer: '#10b981',
       structSolar: '#3b82f6',
-      damageBlackout: '#1e2430',
-      damageMeterBlackout: '#111622',
+      damageBlackout: '#0a0b0e',
+      damageMeterBlackout: '#050608',
       damageFault: '#ef4444',
       damageBrownout: '#f59e0b',
-      damageStructure: '#1e2430'
+      damageStructure: '#0a0b0e'
     }
   };
   Object.keys(PALETTE_EXTRAS).forEach((mode) => {
@@ -1104,7 +1104,7 @@
     { name: 'gm-sub230', shape: 'square', fill: '#f9fbfa', stroke: '#1565c0', glyph: 'bulk' },
     { name: 'gm-sub110', shape: 'diamond', fill: '#f9fbfa', stroke: '#0d9488', glyph: 'bulk' },
     { name: 'gm-dist33', shape: 'square', fill: '#f9fbfa', stroke: '#c26919', glyph: 'xfm' },
-    { name: 'gm-street-dt', shape: 'square', fill: '#f59e0b', stroke: '#1e293b', glyph: 'bolt' }
+    { name: 'gm-street-dt', shape: 'square', fill: '#f59e0b', stroke: '#050608', glyph: 'bolt' }
   ];
 
   function roundRectPath(ctx, x, y, width, height, radius) {
@@ -1133,7 +1133,7 @@
 
   function drawMarkerBase(ctx, shape, fill, stroke) {
     ctx.save();
-    ctx.shadowColor = 'rgba(7, 22, 31, 0.34)';
+    ctx.shadowColor = 'rgba(5, 6, 8, 0.34)';
     ctx.shadowBlur = 4.2;
     ctx.shadowOffsetY = 1.3;
     ctx.fillStyle = fill;
@@ -1345,7 +1345,7 @@
       ctx.closePath();
       ctx.fill();
     } else if (glyph === 'bolt') {
-      ctx.fillStyle = '#1e293b';
+      ctx.fillStyle = '#050608';
       ctx.beginPath();
       ctx.moveTo(22.2, 9.4);
       ctx.lineTo(14.8, 20.2);
@@ -1368,7 +1368,7 @@
     const size = 24;
     const { canvas, ctx } = createCanvas2D(size, size);
     ctx.save();
-    ctx.shadowColor = 'rgba(7, 22, 31, 0.34)';
+    ctx.shadowColor = 'rgba(5, 6, 8, 0.34)';
     ctx.shadowBlur = 1.8;
     ctx.shadowOffsetY = 0.6;
     roundRectPath(ctx, 2.5, 2.5, 19, 19, 3.2);
@@ -1377,11 +1377,11 @@
     ctx.restore();
     ctx.save();
     roundRectPath(ctx, 2.5, 2.5, 19, 19, 3.2);
-    ctx.strokeStyle = '#1e293b';
+    ctx.strokeStyle = '#050608';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = '#050608';
     ctx.beginPath();
     ctx.moveTo(14.2, 4.9);
     ctx.lineTo(9.4, 12.4);
@@ -1767,7 +1767,7 @@
     setLine(['railway_transit_dashline', 'railway_minor_dashline', 'railway_dashline'], '#101216');
     setLine(
       ['boundary_state', 'boundary_country_z0-4', 'boundary_country_z5-'],
-      '#22252C'
+      '#222224'
     );
 
     setLabel(
@@ -1915,7 +1915,7 @@
       ['==', ['get', 'damage_state'], 'brownout'],
       palette.damageBrownout || '#f59e0b',
       ['==', ['get', 'damage_state'], 'blackout'],
-      palette.damageBlackout || '#475569',
+      palette.damageBlackout || '#262626',
       fallback
     ];
   }
@@ -1945,7 +1945,7 @@
       ['==', ['get', 'damage_state'], 'brownout'],
       '#f59e0b',
       ['==', ['get', 'damage_state'], 'blackout'],
-      (palette && palette.damageBlackout) || '#475569',
+      (palette && palette.damageBlackout) || '#262626',
       ['==', ['feature-state', 'status'], 'fault'],
       '#ef4444',
       ['==', ['feature-state', 'status'], 'overload'],
@@ -2618,7 +2618,7 @@
           '#f59e0b'
         ],
         'circle-radius': widthExpression([14.2, 2.5, 16.0, 4.2]),
-        'circle-stroke-color': '#1e293b',
+        'circle-stroke-color': '#050608',
         'circle-stroke-width': 1,
         'circle-opacity': ['case', ['==', ['get', 'damage_state'], 'blackout'], 0.55, 0.96],
         'circle-stroke-opacity': 0.9
