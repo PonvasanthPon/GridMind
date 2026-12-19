@@ -79,6 +79,8 @@ from gridmind.modules.transformer_intel import (  # noqa: E402
 from gridmind.protection_analytics import (  # noqa: E402
     FDI_INTERLOCK_REASON,
     FdiAssessment,
+    action_execution_mode,
+    action_requires_operator_approval,
     assess_fdi,
     assess_frequency_stability,
     assess_power_quality_harmonics,
@@ -413,6 +415,89 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+def _execution_steps_for_action(
+    action_type: str,
+    tie_id: str,
+    raw_metrics: dict[str, Any] | None = None,
+) -> list[str]:
+    """Return three crisp engineering execution steps for an action type."""
+
+    raw = raw_metrics if isinstance(raw_metrics, dict) else {}
+    if action_type == "M2_FLISR_TRANSFER":
+        return [
+            "Isolating faulted bus section",
+            f"Closing backup tie {tie_id}",
+            f"Back-feeding downstream load via {tie_id}",
+        ]
+    if action_type == "M2_HIF_ARC_ISOLATION":
+        return [
+            "Isolating high-impedance arc branch",
+            "Clamping residual arc current below 0.5 A",
+            "Restoring downstream load with THD < 3.2%",
+        ]
+    if action_type == "M1_PREEMPTIVE_RELIEF":
+        return [
+            "Thermal hot-spot risk detected",
+            "Dispatching M1 preemptive relief",
+            "Reducing transformer loading toward safe margin",
+        ]
+    if action_type == "M3_FAST_FREQ_RESPONSE":
+        freq_raw = raw.get("freq_hz")
+        freq_value = float(freq_raw) if isinstance(freq_raw, (int, float)) else 48.65
+        if freq_value < 50.0:
+            lead = f"Under-frequency {freq_value:.2f} Hz detected"
+        elif freq_value > 50.0:
+            lead = f"Over-frequency {freq_value:.2f} Hz detected"
+        else:
+            lead = "Frequency excursion detected"
+        return [
+            lead,
+            "Dispatching M3 BESS synthetic inertia",
+            "Grid frequency stabilized near 49.96 Hz",
+        ]
+    if action_type == "M3_HARMONIC_FILTER_DAMPING":
+        return [
+            "IEEE 519 harmonic storm detected",
+            "Engaging M3 active harmonic filter",
+            "Damping THD-V and THD-I below 4%",
+        ]
+    if action_type == "M3_VOLT_VAR_STABILIZATION":
+        return [
+            "Coherent three-phase undervoltage detected",
+            "Injecting IEEE 1547 Volt-VAR reactive support",
+            "Restoring bus voltage toward 0.97 p.u.",
+        ]
+    if action_type == "M3_BESS_RELIEF":
+        return [
+            "Peak loading and voltage stress detected",
+            "Solving M3 MILP BESS relief dispatch",
+            "Capping transformer peak with BESS discharge",
+        ]
+    if action_type == "M4_FDI_LOCKOUT_HOLD":
+        return [
+            "WLS residual contradiction detected",
+            "Locking out M2 FLISR breaker switching",
+            "Telemetry quarantined for verification",
+        ]
+    if action_type == "M4_BAD_DATA_ISOLATE_ADVISORY":
+        return [
+            "WLS state-estimator anomaly detected",
+            "Quarantining suspect sensor channel",
+            "Advisory raised — no breaker switching",
+        ]
+    if action_type == "M5_NTL_INSPECTION_TICKET":
+        return [
+            "AT&C NTL anomaly flagged (auto_disconnect: false)",
+            "Logging field inspection work order",
+            "Power continuity preserved (0 homes dark)",
+        ]
+    return [
+        "Signal detected by GRIDMIND",
+        "Running deterministic response",
+        "Verifying post-action telemetry",
+    ]
+
+
 def _arrhenius_aging_factor(hot_spot_c: float) -> float:
     temperature_k = max(253.0, hot_spot_c + 273.15)
     exponent = min(12.0, max(-12.0, 15000.0 * (1.0 / 383.0 - 1.0 / temperature_k)))
@@ -591,6 +676,21 @@ class RealGridMindEngine:
             },
             "governance": {
                 "requires_operator_approval": True,
+                "approval_scope": "M2 high-voltage switching only",
+                "approval_required_action_types": [
+                    "M2_HIF_ARC_ISOLATION",
+                    "M2_FLISR_TRANSFER",
+                ],
+                "autonomous_action_types": [
+                    "M1_PREEMPTIVE_RELIEF",
+                    "M3_BESS_RELIEF",
+                    "M3_FAST_FREQ_RESPONSE",
+                    "M3_HARMONIC_FILTER_DAMPING",
+                    "M3_VOLT_VAR_STABILIZATION",
+                    "M4_BAD_DATA_ISOLATE_ADVISORY",
+                    "M4_FDI_LOCKOUT_HOLD",
+                    "M5_NTL_INSPECTION_TICKET",
+                ],
                 "auto_disconnect": False,
                 "integration_mode": INTEGRATION_MODE,
                 "proprietary_sdk_used": False,
@@ -1417,7 +1517,8 @@ class RealGridMindEngine:
                     "thd_i_pct": round(float(pq_assess.thd_i_pct), 2),
                     "pq_risk_score": round(float(pq_assess.pq_risk_score), 4),
                     "k_factor_est": float(pq_assess.k_factor_est),
-                    "requires_operator_approval": True,
+                    "execution_mode": "autonomous",
+                    "requires_operator_approval": False,
                 }
                 return _module_result(
                     executed=True,
@@ -1837,12 +1938,12 @@ class RealGridMindEngine:
         if module_key == "M2":
             if modules["M2"]["raw_metrics"].get("action_type") == "M2_HIF_ARC_ISOLATION":
                 action_type = "M2_HIF_ARC_ISOLATION"
-                button = "Approve HIF Arc Isolation"
+                button = "Execute Switching (HIF Arc)"
                 title = "M2 High-Z Arc Isolation Ready"
                 summary = str(modules["M2"]["summary"])
             else:
                 action_type = "M2_FLISR_TRANSFER"
-                button = f"Approve FLISR Transfer ({tie_id})"
+                button = f"Execute Switching ({tie_id})"
                 title = "M2 FLISR Restoration Ready"
                 summary = (
                     f"Isolate faulted bus and back-feed healthy downstream load via {tie_id} "
@@ -1889,6 +1990,8 @@ class RealGridMindEngine:
             button = "Log M5 NTL Inspection"
             title = "M5 NTL Inspection Ticket"
             summary = str(modules["M5"]["summary"])
+        execution_mode = action_execution_mode(action_type)
+        requires_approval = action_requires_operator_approval(action_type)
         action: dict[str, Any] = {
             "action_id": action_id,
             "module": module_key,
@@ -1896,7 +1999,15 @@ class RealGridMindEngine:
             "button_label": button,
             "title": title,
             "summary": summary,
-            "requires_operator_approval": True,
+            "execution_mode": execution_mode,
+            "execution_steps": _execution_steps_for_action(
+                action_type,
+                tie_id,
+                modules.get(module_key, {}).get("raw_metrics")
+                if isinstance(modules.get(module_key, {}).get("raw_metrics"), dict)
+                else None,
+            ),
+            "requires_operator_approval": requires_approval,
             "auto_disconnect": False,
             "target_asset_id": req.asset_id,
             "flisr_tie_id": (
@@ -2025,7 +2136,16 @@ class RealGridMindEngine:
                 ),
             },
             "governance": {
-                "requires_operator_approval": True,
+                "execution_mode": (
+                    str(primary_action["execution_mode"])
+                    if primary_action is not None
+                    else "idle"
+                ),
+                "requires_operator_approval": bool(
+                    primary_action["requires_operator_approval"]
+                )
+                if primary_action is not None
+                else False,
                 "auto_disconnect": False,
                 "integration_mode": INTEGRATION_MODE,
                 "proprietary_sdk_used": False,
@@ -2153,6 +2273,8 @@ class RealGridMindEngine:
         }
         if module_key not in module_names:
             raise PayloadError("action_type module is unsupported")
+        execution_mode = action_execution_mode(action_type)
+        requires_approval = action_requires_operator_approval(action_type)
 
         lock_asset = body.get("asset_id")
         if not isinstance(lock_asset, str) or not lock_asset.strip():
@@ -2175,21 +2297,21 @@ class RealGridMindEngine:
                         lockout_active = True
             if self._asset_fdi_lock.get(lock_asset) is True:
                 lockout_active = True
-        if action_type == "M2_FLISR_TRANSFER" and lockout_active:
+        if (
+            action_type in ("M2_FLISR_TRANSFER", "M2_HIF_ARC_ISOLATION")
+            and lockout_active
+        ):
             raise GovernanceBlock(
                 422,
-                "FDI_LOCKOUT_ACTIVE: M2 FLISR switching blocked by M4 Cyber FDI interlock",
+                "FDI_LOCKOUT_ACTIVE: M2 switching blocked by M4 Cyber FDI interlock",
             )
 
-        if approved_raw is not True:
-            if module_key == "M2":
-                module_label = (
-                    "M2 FLISR"
-                    if action_type == "M2_FLISR_TRANSFER"
-                    else "M2 HIF Isolation"
-                )
-            else:
-                module_label = module_key
+        if requires_approval and approved_raw is not True:
+            module_label = (
+                "M2 FLISR"
+                if action_type == "M2_FLISR_TRANSFER"
+                else "M2 HIF Isolation"
+            )
             raise GovernanceBlock(
                 422,
                 f"OPERATOR_APPROVAL_REQUIRED: {module_label} requires explicit operator "
@@ -2226,6 +2348,11 @@ class RealGridMindEngine:
             tie_id = str(pending.get("tie_id") or "TIE-11")
         eval_num = self._parse_eval_number(evaluation_id)
         work_order_id = f"GM-WO-{eval_num:06d}"
+        pending_steps = pending.get("execution_steps") if pending is not None else None
+        if isinstance(pending_steps, list) and len(pending_steps) == 3:
+            execution_steps = [str(step) for step in pending_steps]
+        else:
+            execution_steps = _execution_steps_for_action(action_type, tie_id)
 
         if action_type == "M2_FLISR_TRANSFER":
             map_effect: dict[str, Any] = {
@@ -2260,7 +2387,7 @@ class RealGridMindEngine:
                 "relief_scale": 0.78,
                 "inspection_flag": False,
             }
-            summary = "Operator approved M1 preemptive thermal relief dispatch."
+            summary = "M1 preemptive thermal relief executed autonomously."
         elif action_type == "M3_BESS_RELIEF":
             map_effect = {
                 "mode": "bess_relief",
@@ -2269,7 +2396,7 @@ class RealGridMindEngine:
                 "relief_scale": 0.72,
                 "inspection_flag": False,
             }
-            summary = "Operator approved M3 MILP BESS relief dispatch."
+            summary = "M3 MILP BESS relief executed autonomously."
         elif action_type == "M3_HARMONIC_FILTER_DAMPING":
             map_effect = {
                 "mode": "harmonic_damped",
@@ -2280,7 +2407,7 @@ class RealGridMindEngine:
                 "inspection_flag": False,
             }
             summary = (
-                "Operator approved M3 active harmonic filter damping; THD-V and THD-I "
+                "M3 active harmonic filter damping executed autonomously; THD-V and THD-I "
                 "driven below 4%."
             )
         elif action_type == "M3_FAST_FREQ_RESPONSE":
@@ -2293,7 +2420,7 @@ class RealGridMindEngine:
                 "inspection_flag": False,
             }
             summary = (
-                "Operator approved M3 fast frequency response; BESS active power "
+                "M3 fast frequency response executed autonomously; BESS active power "
                 "recovers frequency toward 49.96 Hz."
             )
         elif action_type == "M3_VOLT_VAR_STABILIZATION":
@@ -2306,7 +2433,7 @@ class RealGridMindEngine:
                 "inspection_flag": False,
             }
             summary = (
-                "Operator approved M3 Volt-VAR stabilization; reactive support lifts "
+                "M3 Volt-VAR stabilization executed autonomously; reactive support lifts "
                 "voltage toward 0.97 p.u."
             )
         elif action_type == "M4_BAD_DATA_ISOLATE_ADVISORY":
@@ -2317,7 +2444,7 @@ class RealGridMindEngine:
                 "relief_scale": 0.0,
                 "inspection_flag": False,
             }
-            summary = "Operator acknowledged M4 state-estimation advisory."
+            summary = "M4 state-estimation advisory executed autonomously."
         elif action_type == "M4_FDI_LOCKOUT_HOLD":
             map_effect = {
                 "mode": "fdi_lockout",
@@ -2329,7 +2456,7 @@ class RealGridMindEngine:
                 "lockout_reason": FDI_INTERLOCK_REASON,
             }
             summary = (
-                f"Operator accepted M4 cyber FDI lockout ({FDI_INTERLOCK_REASON}); "
+                f"M4 cyber FDI lockout executed autonomously ({FDI_INTERLOCK_REASON}); "
                 "FLISR LOCKED · CYBER FDI; 0 homes blacked out."
             )
         else:
@@ -2341,7 +2468,7 @@ class RealGridMindEngine:
                 "inspection_flag": True,
             }
             summary = (
-                f"Operator logged M5 NTL inspection work order {work_order_id}; "
+                f"M5 NTL inspection work order {work_order_id} logged autonomously; "
                 "no customer disconnection (auto_disconnect=False)."
             )
 
@@ -2355,7 +2482,9 @@ class RealGridMindEngine:
             "asset_id": asset_id,
             "work_order_id": work_order_id,
             "flisr_tie_id": tie_id if action_type == "M2_FLISR_TRANSFER" else None,
-            "requires_operator_approval": True,
+            "execution_mode": execution_mode,
+            "execution_steps": execution_steps,
+            "requires_operator_approval": requires_approval,
             "auto_disconnect": False,
             "map_effect": map_effect,
             "summary": summary,
@@ -2371,7 +2500,8 @@ class RealGridMindEngine:
                     "action_type": action_type,
                     "module": module_key,
                     "asset_id": asset_id,
-                    "approved": True,
+                    "approved": approved_raw is True,
+                    "execution_mode": execution_mode,
                     "work_order_id": work_order_id,
                     "flisr_tie_id": response["flisr_tie_id"],
                     "auto_disconnect": False,

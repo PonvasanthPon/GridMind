@@ -3069,6 +3069,7 @@
     const list = Array.isArray(chaos.mitigations) ? chaos.mitigations : [];
     if (markerSource) {
       const labels = {
+        flisr_tie_energizing: 'TIE ENERGIZED',
         flisr_restored: 'FLISR RESTORED',
         hif_isolated: 'HIF ISOLATED',
         harmonic_damped: 'HARMONIC DAMPED',

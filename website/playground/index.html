@@ -94,12 +94,27 @@
   <section id="destructionDock" class="destruction-dock" aria-hidden="true" aria-label="Grid Destruction and Edge-Case Arsenal" data-open="false"></section>
 
   <div id="gridmindHud" aria-live="polite">
-    <button id="gridmindPill" type="button" aria-expanded="false" aria-controls="gridmindOfflinePopover" aria-label="Toggle GRIDMIND real engine bridge">
-      <span class="gridmind-pill__dot" id="gridmindPillDot" aria-hidden="true"></span>
-      <span class="gridmind-pill__brand">GRIDMIND</span>
-      <span class="gridmind-pill__state" id="gridmindPillState">OFF</span>
-      <span class="gridmind-pill__badge" id="gridmindPillBadge" hidden>8 ONNX</span>
-    </button>
+    <section id="gridmindIsland" class="gm-island" data-state="off" data-status="off" data-tone="neutral" data-phase="IDLE" data-expanded="false" aria-label="GRIDMIND real engine status">
+      <div class="gm-island__bar">
+        <button id="gridmindPill" type="button" aria-expanded="false" aria-controls="gridmindOfflinePopover" aria-label="Toggle GRIDMIND real engine bridge">
+          <span class="gridmind-pill__dot" id="gridmindPillDot" aria-hidden="true"></span>
+          <span class="gridmind-pill__brand" id="gridmindPillBrand">GRIDMIND</span>
+          <span class="gridmind-pill__state" id="gridmindPillState">OFF</span>
+          <span class="gridmind-pill__badge" id="gridmindPillBadge" hidden>8 ONNX</span>
+          <span class="gridmind-pill__active" id="gridmindPillActive" hidden></span>
+        </button>
+        <button type="button" class="gm-audio-btn" id="gridmindAudioBtn" aria-pressed="false" aria-label="Mute GRIDMIND alert audio" title="Mute alert audio">
+          <svg class="gm-audio-btn__on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6h2.2L8 3.4v9.2L4.7 10H2.5z"/><path d="M10.3 5.7a3.2 3.2 0 0 1 0 4.6M12.2 3.8a5.8 5.8 0 0 1 0 8.4"/></svg>
+          <svg class="gm-audio-btn__off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6h2.2L8 3.4v9.2L4.7 10H2.5z"/><path d="m10.4 6.1 3.2 3.8M13.6 6.1l-3.2 3.8"/></svg>
+        </button>
+        <button type="button" class="gm-expand-btn" id="gridmindIslandExpand" aria-label="Expand GRIDMIND work order details" aria-expanded="false" title="Inspect work order details" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.2 3.5 3.6 3.5-3.6"/></svg>
+        </button>
+      </div>
+      <div class="gm-island__body" id="gridmindIslandBody">
+        <div class="gm-island__inner" id="gridmindIslandInner"></div>
+      </div>
+    </section>
     <div id="gridmindOfflinePopover" class="gridmind-popover" role="dialog" aria-label="GRIDMIND local bridge offline" aria-hidden="true" hidden>
       <button type="button" class="gridmind-popover__close" id="gridmindOfflineClose" aria-label="Dismiss offline notice" title="Dismiss offline notice">×</button>
       <p class="gridmind-popover__status" id="gridmindOfflineStatus">Real Python/ONNX engine not reachable on 127.0.0.1:8765</p>
@@ -115,8 +130,8 @@
         <button type="button" class="gridmind-action-btn gridmind-retry" id="gridmindRetryBtn">Retry</button>
       </div>
     </div>
-    <div id="gridmindActionCard" class="gridmind-card" role="region" aria-label="GRIDMIND operator action" aria-hidden="true" hidden></div>
   </div>
+  <div id="gridmindAlertVignette" aria-hidden="true"></div>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="chennai_grid_data.js"></script>

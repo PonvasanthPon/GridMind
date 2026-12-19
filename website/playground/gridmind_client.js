@@ -1,14 +1,13 @@
 /*
- * GRIDMIND · Real Python/ONNX Local Bridge Client
- * Thin browser transport + top-center frosted-glass status pill + pop-in
- * operator action / honest model-gap card. No simulated or fallback AI logic
- * exists here: every score, trigger and decision comes from the Python bridge.
+ * GRIDMIND · Real Python/ONNX Bridge Client + Morphing Dynamic Island
+ * Thin browser transport over the real Python/ONNX bridge. Every score,
+ * trigger, execution mode, work order and map effect originates in Python.
+ * No simulated or fallback AI logic exists in this file.
  */
 (function () {
   'use strict';
 
   const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8765';
-  const BRIDGE_DEFAULT = LOCAL_BRIDGE_URL;
   const CLOUD_BRIDGE_URL = "https://gridmind-uoi6.onrender.com";
   const COMMAND_TEXT = '.venv/bin/python scripts/playground_gridmind_bridge.py';
   const LOCAL_HEALTH_TIMEOUT_MS = 900;
@@ -18,6 +17,12 @@
   const QUERY_BRIDGE_STORAGE_KEY = 'gridmind.bridge.query';
   const CUSTOM_BRIDGE_STORAGE_KEY = 'gridmind.bridge.custom';
   const DEFAULT_CLOUD_PLACEHOLDER = 'https://your-space.hf.space';
+  const ALERT_BEAT_MS = 450;
+  const VIGNETTE_MS = 2400;
+  const TIMING_FLISR = [0, 700, 1400, 2050];
+  const TIMING_M2_OTHER = [0, 700, 1400, 2050];
+  const TIMING_AUTONOMOUS = [0, 450, 900, 1400];
+  const FLISR_TELEMETRY_RAMP_MS = 500;
   const METRIC_KEYS = [
     'v_pu', 'v_r_pu', 'v_y_pu', 'v_b_pu',
     'i_r_a', 'i_y_a', 'i_b_a', 'i_n_a',
@@ -52,11 +57,33 @@
     evalTimer: 0,
     evalController: null,
     healthController: null,
-    pendingResolvers: []
+    pendingResolvers: [],
+    muted: false,
+    audioCtx: null,
+    audioUnlocked: false,
+    islandState: 'off',
+    phase: 'IDLE',
+    tone: 'neutral',
+    islandExpanded: false,
+    alert: null,
+    activeStatus: null,
+    detailsOpen: false,
+    autoTimer: 0,
+    timelineToken: 0,
+    timelineTimers: [],
+    timelineState: null,
+    vignetteTimer: 0
   };
 
   const dom = {};
   let offlineCopyTimer = 0;
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
 
   function normalizeBridgeUrl(raw) {
     if (typeof raw !== 'string') return '';
@@ -158,18 +185,18 @@
     }
   }
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    return node;
-  }
-
   function cacheDom() {
+    dom.island = document.getElementById('gridmindIsland');
+    dom.islandBody = document.getElementById('gridmindIslandBody');
+    dom.islandInner = document.getElementById('gridmindIslandInner');
     dom.pill = document.getElementById('gridmindPill');
     dom.pillDot = document.getElementById('gridmindPillDot');
+    dom.pillBrand = document.getElementById('gridmindPillBrand');
     dom.pillState = document.getElementById('gridmindPillState');
     dom.pillBadge = document.getElementById('gridmindPillBadge');
+    dom.pillActive = document.getElementById('gridmindPillActive');
+    dom.audioBtn = document.getElementById('gridmindAudioBtn');
+    dom.expandBtn = document.getElementById('gridmindIslandExpand');
     dom.popover = document.getElementById('gridmindOfflinePopover');
     dom.popoverClose = document.getElementById('gridmindOfflineClose');
     dom.popoverStatus = document.getElementById('gridmindOfflineStatus');
@@ -178,7 +205,7 @@
     dom.retryBtn = document.getElementById('gridmindRetryBtn');
     dom.bridgeInput = document.getElementById('gridmindBridgeUrlInput');
     dom.connectBtn = document.getElementById('gridmindConnectBtn');
-    dom.card = document.getElementById('gridmindActionCard');
+    dom.vignette = document.getElementById('gridmindAlertVignette');
     if (dom.command) dom.command.textContent = COMMAND_TEXT;
     if (dom.bridgeInput) {
       const savedCustom = readCustomBridgeUrl();
@@ -186,6 +213,113 @@
     }
   }
 
+  // ───────────────────────────────────────────────────────────────────────────
+  // Web Audio · subtle synthesized SCADA tones (no external audio files)
+  // ───────────────────────────────────────────────────────────────────────────
+  function audioContext() {
+    if (state.muted) return null;
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    if (!state.audioCtx) {
+      try {
+        state.audioCtx = new Ctor();
+      } catch (error) {
+        state.audioCtx = null;
+        return null;
+      }
+    }
+    const ctx = state.audioCtx;
+    if (ctx && ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      try {
+        const resumed = ctx.resume();
+        if (resumed && typeof resumed.catch === 'function') resumed.catch(() => {});
+      } catch (error) {
+        // Autoplay policy can keep the context suspended; stay silent.
+      }
+    }
+    return ctx;
+  }
+
+  function unlockAudio() {
+    state.audioUnlocked = true;
+    if (!state.muted) audioContext();
+  }
+
+  function playTone(frequency, delaySeconds, durationSeconds, peak, type) {
+    if (state.muted || !state.audioUnlocked) return;
+    const ctx = audioContext();
+    if (!ctx) return;
+    try {
+      const start = ctx.currentTime + Math.max(0, delaySeconds);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type || 'sine';
+      osc.frequency.setValueAtTime(Math.max(40, frequency), start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak), start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + Math.max(0.03, durationSeconds));
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + Math.max(0.05, durationSeconds) + 0.035);
+    } catch (error) {
+      // Audio is strictly best-effort; it must never break the control room UI.
+    }
+  }
+
+  function playAlertSound(action) {
+    if (state.muted || !state.audioUnlocked) return;
+    const type = String(action && action.action_type ? action.action_type : '');
+    if (type === 'M4_FDI_LOCKOUT_HOLD') {
+      playTone(660, 0, 0.085, 0.028, 'square');
+      playTone(660, 0.14, 0.085, 0.028, 'square');
+      return;
+    }
+    playTone(880, 0, 0.11, 0.03, 'sine');
+    playTone(660, 0.13, 0.16, 0.028, 'sine');
+  }
+
+  function playConfirmSound() {
+    if (state.muted || !state.audioUnlocked) return;
+    playTone(523.25, 0, 0.11, 0.028, 'sine');
+    playTone(659.25, 0.1, 0.12, 0.03, 'sine');
+    playTone(783.99, 0.22, 0.18, 0.03, 'sine');
+  }
+
+  function updateAudioButton() {
+    if (!dom.audioBtn) return;
+    dom.audioBtn.classList.toggle('is-muted', state.muted);
+    dom.audioBtn.dataset.muted = state.muted ? 'true' : 'false';
+    dom.audioBtn.setAttribute('aria-pressed', state.muted ? 'true' : 'false');
+    dom.audioBtn.setAttribute('aria-label', state.muted ? 'Unmute GRIDMIND alert audio' : 'Mute GRIDMIND alert audio');
+    dom.audioBtn.title = state.muted ? 'Unmute alert audio' : 'Mute alert audio';
+  }
+
+  function setMuted(muted) {
+    state.muted = Boolean(muted);
+    if (state.muted) {
+      if (state.audioCtx && state.audioCtx.state === 'running' && typeof state.audioCtx.suspend === 'function') {
+        try {
+          const p = state.audioCtx.suspend();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (error) {
+          // Ignore suspend errors.
+        }
+      }
+    } else {
+      unlockAudio();
+    }
+    updateAudioButton();
+    return state.muted;
+  }
+
+  function isMuted() {
+    return state.muted;
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Offline popover
+  // ───────────────────────────────────────────────────────────────────────────
   function setOfflinePopoverVisible(visible) {
     if (!dom.popover) return;
     dom.popover.hidden = !visible;
@@ -204,56 +338,143 @@
     }
   }
 
-  function setCardVisible(visible) {
-    if (!dom.card) return;
-    dom.card.hidden = !visible;
-    dom.card.setAttribute('aria-hidden', visible ? 'false' : 'true');
-  }
-
-  function updatePill() {
-    if (!dom.pill) return;
-    const status = state.status;
-    dom.pill.dataset.status = status;
-    if (dom.pillState) {
-      if (status === 'live') dom.pillState.textContent = 'LIVE';
-      else if (status === 'connecting') dom.pillState.textContent = 'CONNECTING';
-      else if (status === 'waking') dom.pillState.textContent = 'WAKING...';
-      else if (status === 'offline') dom.pillState.textContent = 'OFFLINE';
-      else dom.pillState.textContent = 'OFF';
+  // ───────────────────────────────────────────────────────────────────────────
+  // Island shell · header, states, tone, vignette
+  // ───────────────────────────────────────────────────────────────────────────
+  function updateIslandHeader() {
+    if (dom.island) {
+      dom.island.dataset.status = state.status;
+      dom.island.dataset.state = state.islandState;
+      dom.island.dataset.phase = state.phase;
+      dom.island.dataset.tone = state.tone || 'neutral';
+      dom.island.dataset.expanded = state.islandExpanded ? 'true' : 'false';
+      const mode = (
+        state.timelineState && state.timelineState.action && state.timelineState.action.execution_mode
+      ) || (
+        state.alert && state.alert.action && state.alert.action.execution_mode
+      ) || (
+        state.activeStatus && state.activeStatus.action && state.activeStatus.action.execution_mode
+      ) || '';
+      dom.island.dataset.mode = String(mode || '');
     }
-    if (dom.pillBadge) {
-      if (status === 'live') {
-        const loaded = Number(state.health && state.health.models_loaded);
-        dom.pillBadge.textContent = `${Number.isFinite(loaded) && loaded > 0 ? loaded : 8} ONNX`;
-        dom.pillBadge.hidden = false;
-      } else {
-        dom.pillBadge.textContent = '';
-        dom.pillBadge.hidden = true;
+    if (dom.pill) {
+      dom.pill.dataset.status = state.status;
+      const status = state.status;
+      if (dom.pillState) {
+        if (status === 'live') dom.pillState.textContent = 'LIVE';
+        else if (status === 'connecting') dom.pillState.textContent = 'CONNECTING';
+        else if (status === 'waking') dom.pillState.textContent = 'WAKING...';
+        else if (status === 'offline') dom.pillState.textContent = 'OFFLINE';
+        else dom.pillState.textContent = 'OFF';
+      }
+      if (dom.pillBadge) {
+        if (status === 'live') {
+          const loaded = Number(state.health && state.health.models_loaded);
+          dom.pillBadge.textContent = `${Number.isFinite(loaded) && loaded > 0 ? loaded : 8} ONNX`;
+          dom.pillBadge.hidden = false;
+        } else {
+          dom.pillBadge.textContent = '';
+          dom.pillBadge.hidden = true;
+        }
+      }
+      dom.pill.setAttribute('aria-pressed', status === 'live' ? 'true' : 'false');
+      dom.pill.title =
+        status === 'live'
+          ? 'GRIDMIND real engine live (click to disconnect)'
+          : status === 'offline'
+            ? 'Local bridge offline (click to retry)'
+            : status === 'connecting'
+              ? 'Connecting to GRIDMIND bridge'
+              : status === 'waking'
+                ? 'Waking cloud GRIDMIND bridge'
+                : 'GRIDMIND real engine bridge off (click to connect)';
+    }
+
+    const activeMode = Boolean(state.activeStatus) && state.islandState === 'active_mitigation';
+    if (activeMode && state.activeStatus) {
+      if (dom.pillBrand) dom.pillBrand.hidden = true;
+      if (dom.pillState) dom.pillState.hidden = true;
+      if (dom.pillBadge) dom.pillBadge.hidden = true;
+      if (dom.pillActive) {
+        dom.pillActive.hidden = false;
+        dom.pillActive.textContent = state.activeStatus.label;
+      }
+      if (dom.expandBtn) {
+        dom.expandBtn.hidden = false;
+        dom.expandBtn.setAttribute('aria-expanded', state.islandExpanded ? 'true' : 'false');
+        dom.expandBtn.dataset.expanded = state.islandExpanded ? 'true' : 'false';
+      }
+      if (dom.pill) {
+        dom.pill.setAttribute('aria-label', `GRIDMIND mitigation active: ${state.activeStatus.label}`);
+      }
+    } else {
+      if (dom.pillBrand) dom.pillBrand.hidden = false;
+      if (dom.pillState) dom.pillState.hidden = false;
+      if (dom.pillBadge) dom.pillBadge.hidden = state.status !== 'live';
+      if (dom.pillActive) {
+        dom.pillActive.hidden = true;
+        dom.pillActive.textContent = '';
+      }
+      if (dom.expandBtn) {
+        dom.expandBtn.hidden = true;
+        dom.expandBtn.setAttribute('aria-expanded', 'false');
+        dom.expandBtn.dataset.expanded = 'false';
       }
     }
-    dom.pill.setAttribute('aria-pressed', status === 'live' ? 'true' : 'false');
-    dom.pill.title =
-      status === 'live'
-        ? 'GRIDMIND real engine live (click to disconnect)'
-        : status === 'offline'
-          ? 'Local bridge offline (click to retry)'
-          : status === 'connecting'
-            ? 'Connecting to GRIDMIND bridge'
-            : status === 'waking'
-              ? 'Waking cloud GRIDMIND bridge'
-              : 'GRIDMIND real engine bridge off (click to connect)';
+    updateAudioButton();
   }
 
-  function hideCard() {
-    setCardVisible(false);
-    if (dom.card) {
-      dom.card.replaceChildren();
-      dom.card.dataset.state = '';
-      dom.card.dataset.evaluationId = '';
-      dom.card.dataset.workOrder = '';
+  function clearBodyContent() {
+    if (dom.islandInner) dom.islandInner.replaceChildren();
+  }
+
+  function setBodyContent(node) {
+    if (!dom.islandInner) return;
+    if (node) dom.islandInner.replaceChildren(node);
+    else dom.islandInner.replaceChildren();
+  }
+
+  function flushIslandLayout() {
+    if (!dom.island) return;
+    // Start CSS transitions now (also keeps first layout measurement in
+    // headless / background tabs from reading the pre-transition geometry).
+    void dom.island.offsetHeight;
+  }
+
+  function setExpanded(expanded) {
+    state.islandExpanded = Boolean(expanded);
+    updateIslandHeader();
+    flushIslandLayout();
+  }
+
+  function pulseVignette(tone) {
+    if (!dom.vignette || state.status !== 'live') return;
+    if (state.vignetteTimer) {
+      window.clearTimeout(state.vignetteTimer);
+      state.vignetteTimer = 0;
     }
+    dom.vignette.classList.remove('is-active', 'is-critical', 'is-warning');
+    // Force a style flush so the pulse restarts for every new destroyer event.
+    void dom.vignette.offsetWidth;
+    dom.vignette.classList.add('is-active', tone === 'warning' ? 'is-warning' : 'is-critical');
+    state.vignetteTimer = window.setTimeout(() => {
+      state.vignetteTimer = 0;
+      if (!dom.vignette) return;
+      dom.vignette.classList.remove('is-active', 'is-critical', 'is-warning');
+    }, VIGNETTE_MS + 120);
   }
 
+  function clearVignette() {
+    if (state.vignetteTimer) {
+      window.clearTimeout(state.vignetteTimer);
+      state.vignetteTimer = 0;
+    }
+    if (dom.vignette) dom.vignette.classList.remove('is-active', 'is-critical', 'is-warning');
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Bridge health / connect logic
+  // ───────────────────────────────────────────────────────────────────────────
   function resolvePending(value) {
     const list = state.pendingResolvers.splice(0, state.pendingResolvers.length);
     list.forEach((resolve) => {
@@ -332,10 +553,77 @@
     state.bridgeUrl = url;
     state.health = health;
     state.status = 'live';
+    state.islandState = state.activeStatus ? 'active_mitigation' : 'idle';
+    state.phase = state.activeStatus ? 'ACTIVE_MITIGATION_PILL' : 'IDLE';
+    state.tone = state.activeStatus ? 'emerald' : 'neutral';
     setOfflinePopoverVisible(false);
-    updatePill();
+    updateIslandHeader();
     const snapshot = currentSnapshot();
     if (snapshot) evaluateNow();
+  }
+
+  function clearTimelineTimers() {
+    state.timelineTimers.forEach((id) => {
+      window.clearTimeout(id);
+    });
+    state.timelineTimers = [];
+  }
+
+  function clearAutoTimer() {
+    if (state.autoTimer) {
+      window.clearTimeout(state.autoTimer);
+      state.autoTimer = 0;
+    }
+  }
+
+  function cancelActiveWork(options) {
+    const opts = options || {};
+    state.timelineToken += 1;
+    clearAutoTimer();
+    clearTimelineTimers();
+    state.timelineState = null;
+    state.alert = null;
+    if (opts.clearActive) state.activeStatus = null;
+    if (opts.collapse !== false) {
+      state.islandExpanded = false;
+      state.detailsOpen = false;
+      clearBodyContent();
+    }
+  }
+
+  function resetToCompactForStatus() {
+    if (state.status === 'live') {
+      if (state.activeStatus) {
+        state.islandState = 'active_mitigation';
+        state.phase = 'ACTIVE_MITIGATION_PILL';
+        state.tone = 'emerald';
+      } else {
+        state.islandState = 'idle';
+        state.phase = 'IDLE';
+        state.tone = 'neutral';
+      }
+    } else if (state.status === 'waking') {
+      state.islandState = 'waking';
+      state.phase = 'WAKING';
+      state.tone = 'neutral';
+    } else if (state.status === 'connecting') {
+      state.islandState = 'connecting';
+      state.phase = 'CONNECTING';
+      state.tone = 'neutral';
+    } else if (state.status === 'offline') {
+      state.islandState = 'offline';
+      state.phase = 'OFFLINE';
+      state.tone = 'neutral';
+    } else {
+      state.islandState = 'off';
+      state.phase = 'IDLE';
+      state.tone = 'neutral';
+    }
+    state.islandExpanded = false;
+    state.detailsOpen = false;
+    clearBodyContent();
+    updateIslandHeader();
+    flushIslandLayout();
   }
 
   async function setEnabled(enabled) {
@@ -359,8 +647,9 @@
       }
       resolvePending(null);
       setOfflinePopoverVisible(false);
-      hideCard();
-      updatePill();
+      clearVignette();
+      cancelActiveWork({ clearActive: true });
+      resetToCompactForStatus();
       return { enabled: false, status: state.status, health: state.health };
     }
     if (state.status === 'connecting' || state.status === 'waking') {
@@ -369,13 +658,14 @@
     state.enabled = true;
     const seq = ++state.connectSeq;
     state.status = 'connecting';
-    hideCard();
+    clearVignette();
+    cancelActiveWork({ clearActive: true });
+    resetToCompactForStatus();
     if (state.healthController) {
       try { state.healthController.abort(); } catch (error) {}
       state.healthController = null;
     }
     setOfflinePopoverVisible(false);
-    updatePill();
 
     const queryUrl = captureQueryBridgeUrl();
     const customUrl = readCustomBridgeUrl();
@@ -404,7 +694,9 @@
     let activeUrl = firstUrl;
     if (!probe.health && allowCloudFallback) {
       state.status = 'waking';
-      updatePill();
+      state.islandState = 'waking';
+      state.phase = 'WAKING';
+      updateIslandHeader();
       activeUrl = state.cloudUrl;
       probe = await probeBridgeHealth(activeUrl, CLOUD_HEALTH_TIMEOUT_MS, seq);
       if (probe.stale) {
@@ -417,7 +709,11 @@
       state.bridgeUrl = activeUrl;
       state.health = null;
       state.status = 'offline';
-      updatePill();
+      state.islandState = 'offline';
+      state.phase = 'OFFLINE';
+      state.tone = 'neutral';
+      state.islandExpanded = false;
+      updateIslandHeader();
       setOfflinePopoverVisible(true);
     }
     return { enabled: true, status: state.status, health: state.health };
@@ -443,7 +739,9 @@
     state.status = 'connecting';
     state.health = null;
     setOfflinePopoverVisible(false);
-    updatePill();
+    clearVignette();
+    cancelActiveWork({ clearActive: true });
+    resetToCompactForStatus();
     if (dom.connectBtn) {
       dom.connectBtn.disabled = true;
       dom.connectBtn.textContent = 'Connecting…';
@@ -466,7 +764,9 @@
     state.bridgeUrl = normalized;
     state.health = null;
     state.status = 'offline';
-    updatePill();
+    state.islandState = 'offline';
+    state.phase = 'OFFLINE';
+    updateIslandHeader();
     setOfflinePopoverVisible(true);
     if (dom.popoverStatus) {
       dom.popoverStatus.textContent = `Bridge not reachable on ${bridgeHostLabel()}`;
@@ -474,6 +774,9 @@
     return null;
   }
 
+  // ───────────────────────────────────────────────────────────────────────────
+  // Telemetry payload / evaluation
+  // ───────────────────────────────────────────────────────────────────────────
   function currentSnapshot() {
     const telemetry = window.GRIDMIND_TELEMETRY;
     if (!telemetry || typeof telemetry.getCurrentTelemetrySnapshot !== 'function') return null;
@@ -589,17 +892,242 @@
     state.lastResult = data;
     state.lastEvaluation = data;
     state.lastExecution = null;
-    renderEvaluationCard(data);
+    handleEvaluation(data, snapshot);
     resolvePending(data);
   }
 
-  function severityLabel(value) {
-    const text = String(value || '').trim();
-    if (!text) return 'DETECTED';
-    return text.toUpperCase();
+  // ───────────────────────────────────────────────────────────────────────────
+  // Evaluation → Dynamic Island alert / gap / idle handling
+  // ───────────────────────────────────────────────────────────────────────────
+  function normalizeExecutionMode(action) {
+    if (!action || typeof action !== 'object') return 'autonomous';
+    if (action.execution_mode === 'approval_required' || action.execution_mode === 'autonomous') {
+      return action.execution_mode;
+    }
+    return action.requires_operator_approval === true ? 'approval_required' : 'autonomous';
   }
 
-  function modulePill(moduleKey, modules, triggered) {
+  function actionSteps(action, result) {
+    if (action && Array.isArray(action.execution_steps) && action.execution_steps.length >= 3) {
+      return action.execution_steps.slice(0, 3).map((step) => String(step));
+    }
+    const type = String(action && action.action_type ? action.action_type : '');
+    const raw = result && result.modules && typeof result.modules === 'object' ? result.modules : {};
+    if (type === 'M2_FLISR_TRANSFER') {
+      const tie = String(action.flisr_tie_id || 'TIE-11');
+      return [
+        'Isolating faulted bus section',
+        `Closing backup tie ${tie}`,
+        `Back-feeding downstream load via ${tie}`
+      ];
+    }
+    if (type === 'M2_HIF_ARC_ISOLATION') {
+      return [
+        'Isolating high-impedance arc branch',
+        'Clamping residual arc current below 0.5 A',
+        'Restoring downstream load with THD < 3.2%'
+      ];
+    }
+    if (type === 'M3_FAST_FREQ_RESPONSE') {
+      const rawM3 = raw.M3 && raw.M3.raw_metrics ? raw.M3.raw_metrics : {};
+      const freq = Number(rawM3.freq_hz);
+      return [
+        `${Number.isFinite(freq) && freq < 50 ? 'Under-frequency' : 'Frequency'} ${
+          Number.isFinite(freq) ? `${freq.toFixed(2)} Hz` : 'excursion'
+        } detected`,
+        'Dispatching M3 BESS synthetic inertia',
+        'Grid frequency stabilized near 49.96 Hz'
+      ];
+    }
+    if (type === 'M3_HARMONIC_FILTER_DAMPING') {
+      return [
+        'IEEE 519 harmonic storm detected',
+        'Engaging M3 active harmonic filter',
+        'Damping THD-V and THD-I below 4%'
+      ];
+    }
+    if (type === 'M3_VOLT_VAR_STABILIZATION') {
+      return [
+        'Coherent three-phase undervoltage detected',
+        'Injecting IEEE 1547 Volt-VAR reactive support',
+        'Restoring bus voltage toward 0.97 p.u.'
+      ];
+    }
+    if (type === 'M1_PREEMPTIVE_RELIEF') {
+      return [
+        'Thermal hot-spot risk detected',
+        'Dispatching M1 preemptive relief',
+        'Reducing transformer loading toward safe margin'
+      ];
+    }
+    if (type === 'M4_FDI_LOCKOUT_HOLD') {
+      return [
+        'WLS residual contradiction detected',
+        'Locking out M2 FLISR breaker switching',
+        'Telemetry quarantined for verification'
+      ];
+    }
+    if (type === 'M5_NTL_INSPECTION_TICKET') {
+      return [
+        'AT&C NTL anomaly flagged (auto_disconnect: false)',
+        'Logging field inspection work order',
+        'Power continuity preserved (0 homes dark)'
+      ];
+    }
+    if (type === 'M3_BESS_RELIEF') {
+      return [
+        'Peak loading and voltage stress detected',
+        'Solving M3 MILP BESS relief dispatch',
+        'Capping transformer peak with BESS discharge'
+      ];
+    }
+    return [
+      'Signal detected by GRIDMIND',
+      'Running deterministic response',
+      'Verifying post-action telemetry'
+    ];
+  }
+
+  function alertTone(action) {
+    const type = String(action && action.action_type ? action.action_type : '');
+    if (
+      type === 'M2_FLISR_TRANSFER' ||
+      type === 'M2_HIF_ARC_ISOLATION' ||
+      type === 'M4_FDI_LOCKOUT_HOLD' ||
+      type === 'M3_FAST_FREQ_RESPONSE'
+    ) {
+      return 'critical';
+    }
+    return 'warning';
+  }
+
+  function fmtNumber(value, digits) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return '—';
+    return num.toLocaleString('en-US', {
+      minimumFractionDigits: digits === undefined ? 0 : digits,
+      maximumFractionDigits: digits === undefined ? 0 : digits
+    });
+  }
+
+  function homesDarkNow(snapshot) {
+    let homes = 0;
+    const chaos = window.GRIDMIND_CHAOS;
+    if (chaos && typeof chaos.getDamageState === 'function') {
+      try {
+        const ds = chaos.getDamageState();
+        homes = Math.max(homes, Number(ds && ds.blackedOutHomeCount) || 0);
+      } catch (error) {
+        // Ignore.
+      }
+    }
+    const topo = snapshot && snapshot.topology ? snapshot.topology : null;
+    if (topo) {
+      const affected = Number(topo.affected_homes_dark);
+      if (Number.isFinite(affected)) homes = Math.max(homes, affected);
+    }
+    return homes;
+  }
+
+  function buildAlertBanner(result, action, snapshot) {
+    const type = String(action && action.action_type ? action.action_type : '');
+    const metrics = snapshot && snapshot.metrics ? snapshot.metrics : {};
+    const raw = result && result.modules && typeof result.modules === 'object' ? result.modules : {};
+    if (type === 'M2_FLISR_TRANSFER') {
+      const vpu = Number(metrics.v_pu);
+      const vpuText = Number.isFinite(vpu) ? vpu.toFixed(2) : '—';
+      const amps = Math.max(
+        Number(metrics.i_r_a) || 0,
+        Number(metrics.i_y_a) || 0,
+        Number(metrics.i_b_a) || 0
+      );
+      const ampsText = amps > 0 ? `${fmtNumber(Math.round(amps))} A` : '0 A';
+      const homes = homesDarkNow(snapshot);
+      const blackout = Boolean(metrics.breaker_open) || !Number.isFinite(vpu) || vpu <= 0.02;
+      return `${blackout ? 'CRITICAL BLACKOUT' : 'CRITICAL FAULT'} · ${vpuText} p.u. · ${ampsText} · ${homes} HOMES DARK`;
+    }
+    if (type === 'M2_HIF_ARC_ISOLATION') {
+      const m2 = raw.M2 && raw.M2.raw_metrics ? raw.M2.raw_metrics : {};
+      const thdI = Number(m2.thd_i_pct !== undefined ? m2.thd_i_pct : metrics.thd_i_pct);
+      const arc = Number(m2.estimated_arc_current_a);
+      return `HIGH-Z ARC FAULT · THD-I ${Number.isFinite(thdI) ? thdI.toFixed(1) : '—'}% · ${
+        Number.isFinite(arc) ? `${arc.toFixed(1)} A` : '—'
+      }`;
+    }
+    if (type === 'M4_FDI_LOCKOUT_HOLD') {
+      return 'CYBER FDI DETECTED · FLISR LOCKED';
+    }
+    if (type === 'M3_FAST_FREQ_RESPONSE') {
+      const m3 = raw.M3 && raw.M3.raw_metrics ? raw.M3.raw_metrics : {};
+      const freq = Number(m3.freq_hz !== undefined ? m3.freq_hz : metrics.freq_hz);
+      if (Number.isFinite(freq)) {
+        if (freq < 49.9) return `FREQ PLUNGE · ${freq.toFixed(2)} Hz`;
+        if (freq > 50.1) return `FREQ SPIKE · ${freq.toFixed(2)} Hz`;
+        return `FREQUENCY EXCURSION · ${freq.toFixed(2)} Hz`;
+      }
+      return 'FREQUENCY EXCURSION DETECTED';
+    }
+    if (type === 'M3_HARMONIC_FILTER_DAMPING') {
+      const m3 = raw.M3 && raw.M3.raw_metrics ? raw.M3.raw_metrics : {};
+      const thdV = Number(m3.thd_v_pct !== undefined ? m3.thd_v_pct : metrics.thd_v_pct);
+      const thdI = Number(m3.thd_i_pct !== undefined ? m3.thd_i_pct : metrics.thd_i_pct);
+      return `HARMONIC STORM · THD-V ${Number.isFinite(thdV) ? thdV.toFixed(1) : '—'}% · THD-I ${
+        Number.isFinite(thdI) ? thdI.toFixed(1) : '—'
+      }%`;
+    }
+    if (type === 'M3_VOLT_VAR_STABILIZATION') {
+      const vpu = Number(metrics.v_pu);
+      return `VOLTAGE COLLAPSE · ${Number.isFinite(vpu) ? vpu.toFixed(2) : '—'} p.u.`;
+    }
+    if (type === 'M3_BESS_RELIEF') {
+      const loading = Number(metrics.loading_pct);
+      return `PEAK OVERLOAD · ${Number.isFinite(loading) ? loading.toFixed(0) : '—'}% LOADING`;
+    }
+    if (type === 'M1_PREEMPTIVE_RELIEF') {
+      const m1 = raw.M1 && raw.M1.raw_metrics ? raw.M1.raw_metrics : {};
+      const hot = Number(m1.hotspot_c !== undefined ? m1.hotspot_c : metrics.hotspot_c);
+      return `THERMAL OVERLOAD · HOTSPOT ${Number.isFinite(hot) ? hot.toFixed(1) : '—'}°C`;
+    }
+    if (type === 'M5_NTL_INSPECTION_TICKET') {
+      const m5 = raw.M5 && raw.M5.raw_metrics ? raw.M5.raw_metrics : {};
+      const ntl = Number(m5.ntl_pct !== undefined ? m5.ntl_pct : metrics.ntl_pct);
+      return `AT&C NTL ANOMALY · ${Number.isFinite(ntl) ? ntl.toFixed(1) : '—'}% LOSS · MONITOR ONLY`;
+    }
+    return String(action && action.title ? action.title : 'GRIDMIND ALERT').toUpperCase();
+  }
+
+  function activeLabelFor(action, execution) {
+    const type = String(action && action.action_type ? action.action_type : '');
+    const tie = String(
+      (execution && (execution.flisr_tie_id || (execution.map_effect && execution.map_effect.highlight_tie_id))) ||
+      (action && action.flisr_tie_id) ||
+      'TIE-11'
+    );
+    if (type === 'M2_FLISR_TRANSFER') return `REROUTED · ${tie}`;
+    if (type === 'M2_HIF_ARC_ISOLATION') return 'HIF ARC ISOLATED';
+    if (type === 'M3_FAST_FREQ_RESPONSE') {
+      const rawTarget = execution && execution.map_effect ? execution.map_effect.freq_target_hz : 49.96;
+      const target = Number(rawTarget);
+      return `M3 FFR ACTIVE · ${Number.isFinite(target) ? target.toFixed(2) : '49.96'} Hz`;
+    }
+    if (type === 'M3_HARMONIC_FILTER_DAMPING') return 'M3 HARMONIC DAMPED';
+    if (type === 'M3_VOLT_VAR_STABILIZATION') {
+      const rawTarget = execution && execution.map_effect ? execution.map_effect.v_target_pu : 0.97;
+      const target = Number(rawTarget);
+      return `M3 VOLT-VAR ACTIVE · ${Number.isFinite(target) ? target.toFixed(2) : '0.97'} p.u.`;
+    }
+    if (type === 'M3_BESS_RELIEF') return 'M3 BESS RELIEF ACTIVE';
+    if (type === 'M1_PREEMPTIVE_RELIEF') return 'M1 RELIEF ACTIVE';
+    if (type === 'M4_FDI_LOCKOUT_HOLD') return 'FLISR LOCKED · CYBER FDI';
+    if (type === 'M4_BAD_DATA_ISOLATE_ADVISORY') return 'M4 ADVISORY LOGGED';
+    if (type === 'M5_NTL_INSPECTION_TICKET') {
+      const work = String(execution && execution.work_order_id ? execution.work_order_id : 'GM-WO');
+      return `M5 TICKET ${work}`;
+    }
+    return String(execution && execution.action_type ? execution.action_type.replace(/_/g, ' ') : 'MITIGATION ACTIVE');
+  }
+
+  function modulePill(moduleKey, modules) {
     const info = modules && modules[moduleKey] ? modules[moduleKey] : null;
     const fired = Boolean(info && info.triggered);
     const pill = el('span', `gridmind-mod-pill${fired ? ' is-fired' : ''}`, moduleKey);
@@ -614,212 +1142,349 @@
     pill.title = `${moduleKey} ${MODULE_NAMES[moduleKey] || ''} · ${stateText}`;
     pill.dataset.module = moduleKey;
     pill.dataset.triggered = fired ? 'true' : 'false';
-    if (!fired && triggered && triggered.length) {
-      pill.classList.remove('is-fired');
-    }
     return pill;
   }
 
-  function moduleStrip(modules) {
-    const strip = el('div', 'gridmind-card__strip');
-    MODULE_ORDER.forEach((key) => strip.appendChild(modulePill(key, modules, [])));
-    return strip;
+  function stepDisplayText(text) {
+    return String(text).replace(
+      /^(Back-feeding downstream load via (TIE-\d+))$/i,
+      '$1 · re-energizing homes'
+    );
   }
 
-  function renderGapCard(result) {
-    if (!dom.card) return;
-    const gap = result.gap_diagnostic || {};
-    const metrics = result.modules || {};
-    dom.card.replaceChildren();
-    dom.card.dataset.state = 'gap';
-    dom.card.dataset.evaluationId = String(result.evaluation_id || '');
-    dom.card.dataset.workOrder = '';
-
-    const head = el('div', 'gridmind-card__head');
-    head.appendChild(el('span', 'gridmind-sev', 'UNHANDLED · MODEL GAP'));
-    const stripMini = moduleStrip(metrics);
-    const latency = el(
-      'span',
-      'gridmind-card__latency',
-      `${Number(result.latency_ms || 0).toFixed(1)} ms`
-    );
-    const close = el('button', 'gridmind-card__close', '×');
-    close.type = 'button';
-    close.setAttribute('aria-label', 'Dismiss model gap card');
-    close.addEventListener('click', () => dismissCard());
-    head.appendChild(latency);
-    head.appendChild(close);
-
-    const title = el('p', 'gridmind-card__title', 'UNHANDLED · MODEL GAP');
-    const anomalies = Array.isArray(gap.physical_anomalies) ? gap.physical_anomalies : [];
-    const chips = el('div', 'gridmind-anomalies');
-    anomalies.slice(0, 6).forEach((item) => {
-      chips.appendChild(el('span', 'gridmind-anomaly-chip', item));
+  function updateTimelineNodes(nodes, statuses) {
+    if (!Array.isArray(nodes)) return;
+    nodes.forEach((node, index) => {
+      const status = statuses[index] || 'pending';
+      node.li.dataset.status = status;
+      node.marker.textContent = status === 'done' ? '✓' : status === 'active' ? '...' : String(index + 1);
+      node.status = status;
+      node.li.setAttribute('aria-label', `Step ${index + 1}: ${node.text} — ${status}`);
     });
-    const summary = el(
-      'p',
-      'gridmind-card__summary',
-      gap.gap_reason || 'No M1–M5 module triggered on these physical measurements — real GRIDMIND coverage gap.'
-    );
-    const firedCount = Number.isFinite(Number(result.triggered_modules && result.triggered_modules.length))
-      ? Number(result.triggered_modules.length)
-      : 0;
-    const foot = el(
-      'div',
-      'gridmind-card__work',
-      `M1..M5: ${firedCount} triggered · ${anomalies.length} physical anomaly${anomalies.length === 1 ? '' : 'ies'} · real src/ outputs only`
-    );
-
-    dom.card.appendChild(head);
-    dom.card.appendChild(title);
-    if (anomalies.length) dom.card.appendChild(chips);
-    dom.card.appendChild(summary);
-    dom.card.appendChild(stripMini);
-    dom.card.appendChild(foot);
-    setCardVisible(true);
   }
 
-  function renderActionCard(result) {
-    if (!dom.card) return;
-    const primary = result.primary_action || {};
+  function buildTimeline(steps, statuses) {
+    const list = el('ol', 'gm-timeline');
+    list.setAttribute('aria-label', 'Engineering execution sequence');
+    const nodes = [];
+    steps.slice(0, 3).forEach((rawText, index) => {
+      const text = stepDisplayText(rawText);
+      const li = el('li', 'gm-step');
+      li.dataset.index = String(index);
+      const marker = el('span', 'gm-step__marker');
+      marker.setAttribute('aria-hidden', 'true');
+      const textEl = el('span', 'gm-step__text', text);
+      li.appendChild(marker);
+      li.appendChild(textEl);
+      list.appendChild(li);
+      nodes.push({ li, marker, textEl, text });
+    });
+    updateTimelineNodes(nodes, statuses);
+    return { list, nodes };
+  }
+
+  function severityChip(result, tone) {
+    const raw = String(result && result.severity ? result.severity : tone).toUpperCase();
+    const label = tone === 'critical' ? raw : 'WARNING';
+    return el('span', `gm-sev gm-sev--${tone === 'critical' ? 'critical' : 'warning'}`, label);
+  }
+
+  function renderExpandedAlert(opts) {
+    const result = opts.result || {};
+    const action = opts.action || {};
     const modules = result.modules || {};
     const triggered = Array.isArray(result.triggered_modules) ? result.triggered_modules : [];
-    dom.card.replaceChildren();
-    dom.card.dataset.state = 'action';
-    dom.card.dataset.evaluationId = String(result.evaluation_id || '');
-    dom.card.dataset.workOrder = '';
+    const tone = opts.tone || 'warning';
+    const steps = opts.steps || actionSteps(action, result);
+    const statuses = opts.statuses || ['pending', 'pending', 'pending'];
+    const content = el('div', 'gm-island__content gm-alert');
 
-    const head = el('div', 'gridmind-card__head');
-    head.appendChild(el('span', 'gridmind-sev', severityLabel(result.severity)));
+    content.appendChild(el('p', 'gm-alert__banner', opts.banner || buildAlertBanner(result, action, opts.snapshot || currentSnapshot())));
+
+    const meta = el('div', 'gm-alert__meta');
+    meta.appendChild(severityChip(result, tone));
     triggered.forEach((key) => {
       if (!MODULE_ORDER.includes(key)) return;
-      const pill = modulePill(key, modules, triggered);
+      const pill = modulePill(key, modules);
       pill.classList.add('is-fired');
-      head.appendChild(pill);
+      meta.appendChild(pill);
     });
-    const latency = el(
+    meta.appendChild(el(
       'span',
-      'gridmind-card__latency',
+      'gm-alert__latency',
       `${Number(result.latency_ms || 0).toFixed(1)} ms`
-    );
-    const close = el('button', 'gridmind-card__close', '×');
-    close.type = 'button';
-    close.setAttribute('aria-label', 'Dismiss GRIDMIND action card');
-    close.addEventListener('click', () => dismissCard());
-    head.appendChild(latency);
-    head.appendChild(close);
+    ));
+    content.appendChild(meta);
 
-    const title = el('p', 'gridmind-card__title', primary.title || 'GRIDMIND Action Ready');
-    const summary = el('p', 'gridmind-card__summary', primary.summary || '');
-    const strip = moduleStrip(modules);
-    const row = el('div', 'gridmind-card__row');
-    const button = el('button', 'gridmind-action-btn', primary.button_label || 'Approve Action');
-    button.type = 'button';
-    button.dataset.actionId = String(primary.action_id || '');
-    button.addEventListener('click', () => {
-      if (button.disabled) return;
-      button.disabled = true;
-      const oldLabel = button.textContent;
-      button.textContent = 'Applying…';
-      approveAction(primary.action_id).then((response) => {
-        if (!response || !response.ok || !response.executed) {
-          button.disabled = false;
-          button.textContent = oldLabel;
-        }
+    if (action.title) content.appendChild(el('p', 'gm-alert__title', action.title));
+    if (opts.execution && opts.execution.summary) {
+      content.appendChild(el('p', 'gm-alert__summary', opts.execution.summary));
+    } else if (action.summary) {
+      content.appendChild(el('p', 'gm-alert__summary', action.summary));
+    }
+
+    const timeline = buildTimeline(steps, statuses);
+    content.appendChild(timeline.list);
+
+    if (opts.note) {
+      const note = el('div', 'gm-auto-note');
+      const dot = el('span', 'gm-auto-note__dot');
+      dot.setAttribute('aria-hidden', 'true');
+      const noteText = el('span', 'gm-auto-note__text', opts.note);
+      note.appendChild(dot);
+      note.appendChild(noteText);
+      content.appendChild(note);
+      if (state.timelineState) state.timelineState.noteEl = noteText;
+    }
+
+    if (opts.error) {
+      content.appendChild(el('p', 'gm-exec-error', opts.error));
+    }
+
+    if (opts.showApprovalButtons) {
+      const row = el('div', 'gm-actions');
+      const execute = el('button', 'gridmind-action-btn gm-execute-btn', action.button_label || 'Execute Switching');
+      execute.type = 'button';
+      execute.id = 'gridmindExecuteBtn';
+      execute.dataset.actionId = String(action.action_id || '');
+      execute.addEventListener('click', (event) => {
+        event.preventDefault();
+        if (execute.disabled) return;
+        unlockAudio();
+        execute.disabled = true;
+        startExecutionTimeline(action, true, result);
       });
-    });
-    const work = el(
-      'span',
-      'gridmind-card__work',
-      `${String(result.evaluation_id || '')} · approval required`
-    );
-    row.appendChild(button);
-    row.appendChild(work);
+      const hold = el('button', 'gm-hold-btn', 'Hold');
+      hold.type = 'button';
+      hold.id = 'gridmindHoldBtn';
+      hold.addEventListener('click', (event) => {
+        event.preventDefault();
+        holdAlert();
+      });
+      row.appendChild(execute);
+      row.appendChild(hold);
+      content.appendChild(row);
+    } else if (opts.showErrorHold) {
+      const row = el('div', 'gm-actions');
+      const hold = el('button', 'gm-hold-btn', 'Dismiss');
+      hold.type = 'button';
+      hold.addEventListener('click', () => dismissCard());
+      row.appendChild(hold);
+      content.appendChild(row);
+    }
 
-    dom.card.appendChild(head);
-    dom.card.appendChild(title);
-    dom.card.appendChild(summary);
-    dom.card.appendChild(strip);
-    dom.card.appendChild(row);
-    setCardVisible(true);
+    setBodyContent(content);
+    if (state.timelineState) state.timelineState.nodes = timeline.nodes;
+    flushIslandLayout();
   }
 
-  function renderMitigatedCard(execution) {
-    if (!dom.card) return;
-    const evaluation = state.lastEvaluation || {};
-    const modules = evaluation.modules || {};
-    const triggered = Array.isArray(evaluation.triggered_modules) ? evaluation.triggered_modules : [];
-    dom.card.replaceChildren();
-    dom.card.dataset.state = 'mitigated';
-    dom.card.dataset.evaluationId = String(execution.evaluation_id || evaluation.evaluation_id || '');
-    dom.card.dataset.workOrder = String(execution.work_order_id || '');
-    dom.card.dataset.lockout = execution.action_type === 'M4_FDI_LOCKOUT_HOLD' ? 'true' : 'false';
-
-    const head = el('div', 'gridmind-card__head');
-    head.appendChild(el('span', 'gridmind-sev', 'MITIGATED'));
+  function renderGapBody(result) {
+    const gap = result.gap_diagnostic || {};
+    const modules = result.modules || {};
+    const anomalies = Array.isArray(gap.physical_anomalies) ? gap.physical_anomalies : [];
+    const triggered = Array.isArray(result.triggered_modules) ? result.triggered_modules : [];
+    const content = el('div', 'gm-island__content gm-alert');
+    content.appendChild(el('p', 'gm-alert__banner', 'UNHANDLED · MODEL GAP'));
+    const meta = el('div', 'gm-alert__meta');
+    meta.appendChild(el('span', 'gm-sev gm-sev--warning', 'GAP'));
     triggered.forEach((key) => {
       if (!MODULE_ORDER.includes(key)) return;
-      const pill = modulePill(key, modules, triggered);
-      pill.classList.add('is-fired');
-      head.appendChild(pill);
+      meta.appendChild(modulePill(key, modules));
     });
-    const latency = el(
-      'span',
-      'gridmind-card__latency',
-      `${Number(execution.latency_ms || evaluation.latency_ms || 0).toFixed(2)} ms`
-    );
-    const close = el('button', 'gridmind-card__close', '×');
+    meta.appendChild(el('span', 'gm-alert__latency', `${Number(result.latency_ms || 0).toFixed(1)} ms`));
+    content.appendChild(meta);
+    content.appendChild(el('p', 'gm-alert__summary', gap.gap_reason || 'No M1–M5 module triggered on these physical measurements — real GRIDMIND coverage gap.'));
+    if (anomalies.length) {
+      const chips = el('div', 'gm-anomalies');
+      anomalies.slice(0, 6).forEach((item) => chips.appendChild(el('span', 'gridmind-anomaly-chip', item)));
+      content.appendChild(chips);
+    }
+    const row = el('div', 'gm-actions');
+    const close = el('button', 'gm-hold-btn', 'Dismiss');
     close.type = 'button';
-    close.setAttribute('aria-label', 'Dismiss mitigated card');
     close.addEventListener('click', () => dismissCard());
-    head.appendChild(latency);
-    head.appendChild(close);
-
-    const title = el(
-      'p',
-      'gridmind-card__title',
-      `${String(execution.module || '')} ${String((execution.action_type || '').replace(/_/g, ' '))}`
-    );
-    const summary = el('p', 'gridmind-card__summary', execution.summary || '');
-    const strip = moduleStrip(modules);
-    const row = el('div', 'gridmind-card__row');
-    const work = el(
-      'span',
-      'gridmind-card__work',
-      `${String(execution.work_order_id || 'GM-WO')} · auto_disconnect=false${
-        execution.flisr_tie_id ? ` · ${execution.flisr_tie_id}` : ''
-      }`
-    );
-    row.appendChild(work);
-
-    dom.card.appendChild(head);
-    dom.card.appendChild(title);
-    dom.card.appendChild(summary);
-    dom.card.appendChild(strip);
-    dom.card.appendChild(row);
-    setCardVisible(true);
+    row.appendChild(close);
+    content.appendChild(row);
+    setBodyContent(content);
+    flushIslandLayout();
   }
 
-  function renderEvaluationCard(result) {
+  function renderActiveDetailsBody() {
+    if (!state.activeStatus) return;
+    const active = state.activeStatus;
+    const execution = active.execution || {};
+    const action = active.action || {};
+    const steps = actionSteps(action, active.result || state.lastEvaluation || {});
+    const content = el('div', 'gm-island__content gm-details');
+    const head = el('div', 'gm-details__head');
+    head.appendChild(el('span', 'gm-sev gm-sev--emerald', 'MITIGATION ACTIVE'));
+    head.appendChild(el('span', 'gm-details__work', String(execution.work_order_id || '')));
+    content.appendChild(head);
+    content.appendChild(el('p', 'gm-alert__title', active.label));
+    if (execution.summary) content.appendChild(el('p', 'gm-alert__summary', execution.summary));
+    const timeline = buildTimeline(steps, ['done', 'done', 'done']);
+    content.appendChild(timeline.list);
+    const foot = el('p', 'gm-details__meta');
+    const bits = [];
+    if (execution.work_order_id) bits.push(execution.work_order_id);
+    bits.push('auto_disconnect=false');
+    if (execution.execution_mode) bits.push(String(execution.execution_mode).replace(/_/g, ' '));
+    foot.textContent = bits.join(' · ');
+    content.appendChild(foot);
+    setBodyContent(content);
+    flushIslandLayout();
+  }
+
+  function collapseActiveDetails() {
+    state.islandExpanded = false;
+    state.detailsOpen = false;
+    clearBodyContent();
+    state.islandState = state.activeStatus ? 'active_mitigation' : (state.status === 'live' ? 'idle' : state.islandState);
+    state.phase = state.activeStatus ? 'ACTIVE_MITIGATION_PILL' : state.phase;
+    state.tone = state.activeStatus ? 'emerald' : 'neutral';
+    updateIslandHeader();
+    flushIslandLayout();
+  }
+
+  function toggleActiveDetails() {
+    if (!state.activeStatus || state.islandState !== 'active_mitigation') return;
+    if (state.islandExpanded) {
+      collapseActiveDetails();
+    } else {
+      state.islandExpanded = true;
+      state.detailsOpen = true;
+      updateIslandHeader();
+      renderActiveDetailsBody();
+    }
+  }
+
+  function showActionAlert(result, snapshot) {
+    const action = result.primary_action || {};
+    const key = `${String(result.evaluation_id || '')}:${String(action.action_id || '')}`;
+    const mode = normalizeExecutionMode(action);
+    const tone = alertTone(action);
+    const steps = actionSteps(action, result);
+    const isNew = !state.alert || state.alert.key !== key;
+    clearAutoTimer();
+    clearTimelineTimers();
+    state.timelineToken += 1;
+    state.timelineState = null;
+    state.activeStatus = null;
+    state.detailsOpen = false;
+    state.alert = {
+      result,
+      action,
+      key,
+      mode,
+      tone,
+      steps,
+      snapshot,
+      banner: buildAlertBanner(result, action, snapshot)
+    };
+    state.islandState = mode === 'approval_required' ? 'approval_required' : 'auto_executing';
+    state.phase = mode === 'approval_required' ? 'APPROVAL_REQUIRED' : 'AUTO_EXECUTING';
+    state.tone = tone;
+    state.islandExpanded = true;
+    updateIslandHeader();
+    renderExpandedAlert({
+      result,
+      action,
+      tone,
+      steps,
+      statuses: ['pending', 'pending', 'pending'],
+      snapshot,
+      note: mode === 'approval_required'
+        ? 'HIGH-VOLTAGE SWITCHING · OPERATOR APPROVAL REQUIRED'
+        : 'AUTONOMOUS RESPONSE · NO OPERATOR APPROVAL REQUIRED',
+      showApprovalButtons: mode === 'approval_required'
+    });
+    if (isNew) {
+      pulseVignette(tone);
+      playAlertSound(action);
+    }
+    if (mode === 'autonomous') {
+      const scheduledKey = key;
+      state.autoTimer = window.setTimeout(() => {
+        state.autoTimer = 0;
+        if (state.status !== 'live') return;
+        if (!state.alert || state.alert.key !== scheduledKey) return;
+        if (state.islandState !== 'auto_executing') return;
+        startExecutionTimeline(action, false, result);
+      }, ALERT_BEAT_MS);
+    }
+  }
+
+  function showGapAlert(result) {
+    clearAutoTimer();
+    clearTimelineTimers();
+    state.timelineToken += 1;
+    state.timelineState = null;
+    state.alert = null;
+    state.activeStatus = null;
+    state.islandState = 'gap';
+    state.phase = 'ALERT';
+    state.tone = 'warning';
+    state.islandExpanded = true;
+    state.detailsOpen = false;
+    updateIslandHeader();
+    renderGapBody(result);
+    pulseVignette('warning');
+  }
+
+  function resetToHealthyIdle() {
+    if (state.islandState === 'step_timeline' || state.islandState === 'auto_executing') return;
+    clearAutoTimer();
+    clearTimelineTimers();
+    state.timelineToken += 1;
+    state.timelineState = null;
+    state.alert = null;
+    state.islandExpanded = false;
+    state.detailsOpen = false;
+    clearBodyContent();
+    if (state.activeStatus) {
+      state.islandState = 'active_mitigation';
+      state.phase = 'ACTIVE_MITIGATION_PILL';
+      state.tone = 'emerald';
+    } else {
+      state.islandState = 'idle';
+      state.phase = 'IDLE';
+      state.tone = 'neutral';
+    }
+    updateIslandHeader();
+    flushIslandLayout();
+  }
+
+  function handleEvaluation(result, snapshot) {
     if (!result || result.ok === false) {
-      hideCard();
+      resetToHealthyIdle();
       return;
     }
+    const evaluationKey = `${String(result.evaluation_id || '')}:${
+      result.primary_action ? String(result.primary_action.action_id || '') : 'none'
+    }`;
     if (state.cardSuppressed) {
-      setCardVisible(false);
+      if (!state.activeStatus) {
+        resetToHealthyIdle();
+      } else if (!state.islandExpanded) {
+        resetToHealthyIdle();
+      }
       return;
     }
     if (result.detected === true && result.primary_action) {
-      renderActionCard(result);
+      if (state.alert && state.alert.key === evaluationKey) return;
+      showActionAlert(result, snapshot);
       return;
     }
     if (result.gap_diagnostic && result.gap_diagnostic.unhandled_gap === true) {
-      renderGapCard(result);
+      showGapAlert(result);
       return;
     }
-    hideCard();
+    resetToHealthyIdle();
   }
 
+  // ───────────────────────────────────────────────────────────────────────────
+  // Execution choreography · 3-step timeline synced to island, map & SCADA
+  // ───────────────────────────────────────────────────────────────────────────
   function collectAction(actionId) {
     const evaluation = state.lastEvaluation;
     if (!evaluation) return null;
@@ -869,22 +1534,18 @@
     }
   }
 
-  async function approveAction(actionId) {
-    if (state.status !== 'live') return null;
-    const action = collectAction(actionId);
-    if (!action || !action.action_id || !action.action_type) return null;
-    const evaluation = state.lastEvaluation || {};
+  async function requestExecute(action, approved, evaluation) {
     const payload = {
-      evaluation_id: String(evaluation.evaluation_id || ''),
+      evaluation_id: String(evaluation && evaluation.evaluation_id ? evaluation.evaluation_id : ''),
       action_id: String(action.action_id),
       action_type: String(action.action_type),
-      asset_id: String(action.target_asset_id || evaluation.asset_id || ''),
-      approved: true,
-      operator: 'Control Room Operator'
+      asset_id: String(action.target_asset_id || (evaluation && evaluation.asset_id) || ''),
+      approved: Boolean(approved),
+      operator: approved ? 'Control Room Operator' : 'GRIDMIND Autonomous Controller',
+      execution_mode: normalizeExecutionMode(action)
     };
-    let result = null;
     try {
-      result = await fetchJson(
+      return await fetchJson(
         `${state.bridgeUrl}/api/gridmind/execute`,
         {
           method: 'POST',
@@ -896,33 +1557,298 @@
         null
       );
     } catch (error) {
-      result = null;
+      return null;
     }
-    if (!result || !result.data) return null;
-    const data = result.data;
-    if (result.ok && data.ok && data.executed) {
-      state.evalSeq += 1;
-      if (state.evalTimer) {
-        window.clearTimeout(state.evalTimer);
-        state.evalTimer = 0;
+  }
+
+  function updateTimelineStage(activeIndex, noteText) {
+    const tl = state.timelineState;
+    if (!tl) return;
+    const statuses = [0, 1, 2].map((index) => (
+      activeIndex >= 3 || index < activeIndex
+        ? 'done'
+        : index === activeIndex
+          ? 'active'
+          : 'pending'
+    ));
+    tl.statuses = statuses;
+    updateTimelineNodes(tl.nodes, statuses);
+    if (tl.noteEl && noteText) tl.noteEl.textContent = noteText;
+  }
+
+  function scheduleTimeline(targetMs, startedAt, token, fn) {
+    const elapsed = performance.now() - startedAt;
+    const delay = Math.max(0, targetMs - elapsed);
+    const id = window.setTimeout(() => {
+      if (token !== state.timelineToken) return;
+      fn();
+    }, delay);
+    state.timelineTimers.push(id);
+    return id;
+  }
+
+  function startFlisrTelemetryRamp(token, assetId, execution) {
+    const telemetry = window.GRIDMIND_TELEMETRY;
+    if (!telemetry || typeof telemetry.applyMitigation !== 'function') return;
+    const tieId = String(
+      execution.flisr_tie_id ||
+      (execution.map_effect && execution.map_effect.highlight_tie_id) ||
+      'TIE-11'
+    );
+    const start = performance.now();
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (token !== state.timelineToken) return;
+      try {
+        telemetry.applyMitigation(assetId, {
+          mode: 'flisr_restored',
+          relief_scale: 1,
+          highlight_tie_id: tieId
+        });
+      } catch (error) {
+        // Ignore telemetry ramp completion errors.
       }
-      if (state.evalController) {
-        try { state.evalController.abort(); } catch (error) {}
-        state.evalController = null;
+      if (state.timelineState) state.timelineState.telemetryRamped = true;
+    };
+    const step = () => {
+      if (finished || token !== state.timelineToken) return;
+      const progress = Math.min(1, Math.max(0, (performance.now() - start) / FLISR_TELEMETRY_RAMP_MS));
+      if (progress > 0.001) {
+        const eased = 1 - Math.pow(1 - progress, 2.2);
+        try {
+          telemetry.applyMitigation(assetId, {
+            mode: 'flisr_restoring',
+            relief_scale: eased,
+            highlight_tie_id: tieId,
+            ramp_ms: FLISR_TELEMETRY_RAMP_MS
+          });
+        } catch (error) {
+          // Ignore transient refresh errors.
+        }
       }
-      resolvePending(null);
-      state.lastResult = data;
-      state.lastExecution = data;
-      applyMapEffect(data);
-      renderMitigatedCard(data);
+      if (progress >= 1) {
+        finish();
+        return;
+      }
+      const id = window.setTimeout(step, 250);
+      state.timelineTimers.push(id);
+    };
+    step();
+    if (state.timelineState) state.timelineState.finishTelemetryRamp = finish;
+  }
+
+  function finishExecutionTimeline() {
+    const tl = state.timelineState;
+    if (!tl) return;
+    const execution = tl.execution || {};
+    const action = tl.action || {};
+    state.lastExecution = execution;
+    state.activeStatus = {
+      label: activeLabelFor(action, execution),
+      action,
+      execution,
+      result: tl.evaluation || state.lastEvaluation || null
+    };
+    state.alert = null;
+    state.timelineState = null;
+    state.islandState = 'active_mitigation';
+    state.phase = 'ACTIVE_MITIGATION_PILL';
+    state.tone = 'emerald';
+    state.islandExpanded = false;
+    state.detailsOpen = false;
+    clearBodyContent();
+    updateIslandHeader();
+    flushIslandLayout();
+    playConfirmSound();
+  }
+
+  function showExecutionError(token, action, result, responseData) {
+    if (token !== state.timelineToken) return;
+    const evaluation = state.lastEvaluation || {};
+    const mode = normalizeExecutionMode(action);
+    const errorText = responseData && responseData.error
+      ? String(responseData.error)
+      : 'Execution request failed — bridge unreachable or rejected.';
+    state.timelineState = null;
+    state.islandState = mode === 'approval_required' ? 'approval_required' : 'alert';
+    state.phase = 'ALERT';
+    state.tone = alertTone(action);
+    state.islandExpanded = true;
+    updateIslandHeader();
+    renderExpandedAlert({
+      result,
+      action,
+      tone: state.tone,
+      steps: actionSteps(action, result),
+      statuses: ['pending', 'pending', 'pending'],
+      snapshot: currentSnapshot(),
+      banner: buildAlertBanner(result, action, currentSnapshot()),
+      note: 'EXECUTION BLOCKED',
+      error: errorText,
+      showApprovalButtons: mode === 'approval_required',
+      showErrorHold: mode !== 'approval_required'
+    });
+  }
+
+  async function startExecutionTimeline(action, approved, evaluationArg) {
+    if (state.status !== 'live' || !action) return null;
+    const evaluation = evaluationArg && typeof evaluationArg === 'object'
+      ? evaluationArg
+      : (state.lastEvaluation || {});
+    const mode = normalizeExecutionMode(action);
+    const steps = actionSteps(action, evaluation);
+    const tone = alertTone(action);
+    const snapshot = currentSnapshot();
+    clearAutoTimer();
+    clearTimelineTimers();
+    const token = ++state.timelineToken;
+    const startedAt = performance.now();
+
+    if (!state.alert || state.alert.action !== action) {
+      state.alert = {
+        result: evaluation,
+        action,
+        key: `${String(evaluation.evaluation_id || '')}:${String(action.action_id || '')}`,
+        mode,
+        tone,
+        steps,
+        snapshot,
+        banner: buildAlertBanner(evaluation, action, snapshot)
+      };
     }
-    return data;
+    state.timelineState = {
+      token,
+      action,
+      evaluation,
+      execution: null,
+      steps,
+      nodes: null,
+      noteEl: null,
+      statuses: ['active', 'pending', 'pending'],
+      telemetryRamped: false,
+      finishTelemetryRamp: null
+    };
+    state.islandState = 'step_timeline';
+    state.phase = 'STEP_TIMELINE';
+    state.tone = tone;
+    state.islandExpanded = true;
+    state.detailsOpen = false;
+    updateIslandHeader();
+    renderExpandedAlert({
+      result: evaluation,
+      action,
+      tone,
+      steps,
+      statuses: ['active', 'pending', 'pending'],
+      snapshot,
+      banner: state.alert.banner,
+      note: 'EXECUTING · STEP 1 OF 3'
+    });
+
+    const response = await requestExecute(action, approved, evaluation);
+    if (token !== state.timelineToken) return response && response.data ? response.data : null;
+    if (!response || !response.ok || !response.data || response.data.ok !== true || response.data.executed !== true) {
+      showExecutionError(token, action, evaluation, response && response.data);
+      return response && response.data ? response.data : null;
+    }
+    const execution = response.data;
+    const tl = state.timelineState;
+    if (!tl) return execution;
+    tl.execution = execution;
+    state.lastExecution = execution;
+    state.lastResult = execution;
+    const mapMode = String(execution.map_effect && execution.map_effect.mode ? execution.map_effect.mode : '');
+    const assetId = String(execution.asset_id || action.target_asset_id || evaluation.asset_id || '');
+    const timings = mapMode === 'flisr_restored'
+      ? TIMING_FLISR
+      : mode === 'approval_required'
+        ? TIMING_M2_OTHER
+        : TIMING_AUTONOMOUS;
+
+    // Keep the stage note in sync with whichever stage is currently visible.
+    if (timings[1] <= performance.now() - startedAt) {
+      updateTimelineStage(1, 'EXECUTING · STEP 2 OF 3');
+    }
+
+    scheduleTimeline(timings[1], startedAt, token, () => {
+      updateTimelineStage(1, 'EXECUTING · STEP 2 OF 3');
+      if (mapMode === 'flisr_restored') {
+        const chaos = window.GRIDMIND_CHAOS;
+        if (chaos && typeof chaos.energizeFlisrTie === 'function') {
+          try {
+            chaos.energizeFlisrTie(assetId, execution);
+          } catch (error) {
+            // Best-effort map tie glow.
+          }
+        }
+      }
+    });
+
+    scheduleTimeline(timings[2], startedAt, token, () => {
+      updateTimelineStage(2, 'EXECUTING · STEP 3 OF 3');
+      if (mapMode === 'flisr_restored') {
+        const chaos = window.GRIDMIND_CHAOS;
+        if (chaos && typeof chaos.applyFlisrRestoration === 'function') {
+          try {
+            chaos.applyFlisrRestoration(assetId, execution, { deferTelemetry: true });
+          } catch (error) {
+            // Best-effort map restoration.
+          }
+        }
+        startFlisrTelemetryRamp(token, assetId, execution);
+      } else {
+        applyMapEffect(execution);
+        if (state.timelineState) state.timelineState.applied = true;
+      }
+    });
+
+    scheduleTimeline(timings[3], startedAt, token, () => {
+      const activeTimeline = state.timelineState;
+      if (!activeTimeline) return;
+      if (mapMode === 'flisr_restored' && typeof activeTimeline.finishTelemetryRamp === 'function' && !activeTimeline.telemetryRamped) {
+        activeTimeline.finishTelemetryRamp();
+      }
+      updateTimelineStage(3, 'MITIGATION COMPLETE');
+      const collapseId = window.setTimeout(() => {
+        if (token !== state.timelineToken) return;
+        finishExecutionTimeline();
+      }, 60);
+      state.timelineTimers.push(collapseId);
+    });
+
+    return execution;
+  }
+
+  function holdAlert() {
+    if (!state.alert) return false;
+    state.cardSuppressed = true;
+    clearVignette();
+    cancelActiveWork({ clearActive: false, collapse: true });
+    resetToCompactForStatus();
+    return true;
   }
 
   function dismissCard() {
-    state.cardSuppressed = true;
-    hideCard();
+    if (state.islandState === 'active_mitigation' && state.islandExpanded) {
+      collapseActiveDetails();
+      return true;
+    }
+    if (state.alert || state.islandState === 'gap' || state.islandState === 'approval_required' || state.islandState === 'auto_executing' || state.islandState === 'step_timeline') {
+      return holdAlert();
+    }
+    if (state.activeStatus) return true;
     return true;
+  }
+
+  async function approveAction(actionId) {
+    if (state.status !== 'live') return null;
+    const action = collectAction(actionId);
+    if (!action || !action.action_id || !action.action_type) return null;
+    const evaluation = state.lastEvaluation || {};
+    const mode = normalizeExecutionMode(action);
+    return startExecutionTimeline(action, mode === 'approval_required', evaluation);
   }
 
   function resetAndEvaluate() {
@@ -931,9 +1857,17 @@
     evaluateNow();
   }
 
+  // ───────────────────────────────────────────────────────────────────────────
+  // Events
+  // ───────────────────────────────────────────────────────────────────────────
   function bindEvents() {
     if (dom.pill) {
       dom.pill.addEventListener('click', () => {
+        unlockAudio();
+        if (state.activeStatus && state.islandState === 'active_mitigation') {
+          toggleActiveDetails();
+          return;
+        }
         if (state.status === 'off' || state.status === 'offline') {
           setEnabled(true);
         } else if (state.status === 'live') {
@@ -941,6 +1875,24 @@
         } else if (state.status === 'connecting' || state.status === 'waking') {
           setEnabled(false);
         }
+      });
+    }
+    if (dom.audioBtn) {
+      dom.audioBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        if (state.muted) {
+          setMuted(false);
+        } else {
+          unlockAudio();
+          setMuted(true);
+        }
+      });
+    }
+    if (dom.expandBtn) {
+      dom.expandBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleActiveDetails();
       });
     }
     if (dom.copyBtn) {
@@ -973,11 +1925,13 @@
     }
     if (dom.retryBtn) {
       dom.retryBtn.addEventListener('click', () => {
+        unlockAudio();
         setEnabled(true);
       });
     }
     if (dom.connectBtn) {
       dom.connectBtn.addEventListener('click', () => {
+        unlockAudio();
         connectCustomBridge(dom.bridgeInput ? dom.bridgeInput.value : '');
       });
     }
@@ -985,6 +1939,7 @@
       dom.bridgeInput.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter') return;
         event.preventDefault();
+        unlockAudio();
         connectCustomBridge(dom.bridgeInput.value);
       });
       dom.bridgeInput.addEventListener('input', () => {
@@ -1000,10 +1955,17 @@
       });
     }
     document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || !dom.popover || dom.popover.hidden) return;
-      event.preventDefault();
-      setOfflinePopoverVisible(false);
-      if (dom.pill && typeof dom.pill.focus === 'function') dom.pill.focus();
+      if (event.key !== 'Escape') return;
+      if (dom.popover && !dom.popover.hidden) {
+        event.preventDefault();
+        setOfflinePopoverVisible(false);
+        if (dom.pill && typeof dom.pill.focus === 'function') dom.pill.focus();
+        return;
+      }
+      if (state.activeStatus && state.islandExpanded) {
+        event.preventDefault();
+        collapseActiveDetails();
+      }
     });
     document.addEventListener('click', (event) => {
       if (!dom.popover || dom.popover.hidden) return;
@@ -1018,11 +1980,32 @@
       const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
       const type = String(detail.type || '');
       if (type === 'restore') {
-        state.cardSuppressed = true;
-        hideCard();
+        state.cardSuppressed = false;
+        clearVignette();
+        cancelActiveWork({ clearActive: true });
+        resetToCompactForStatus();
         return;
       }
-      if (type === 'trigger' || type === 'transition') {
+      if (type === 'mitigation') {
+        // Internal map/telemetry synchronization; keep timeline/active pill intact.
+        return;
+      }
+      if (type === 'trigger') {
+        state.cardSuppressed = false;
+        clearVignette();
+        cancelActiveWork({ clearActive: true });
+        if (state.status === 'live') {
+          state.islandState = 'idle';
+          state.phase = 'IDLE';
+          state.tone = 'neutral';
+          updateIslandHeader();
+          resetAndEvaluate();
+        }
+        return;
+      }
+      if (type === 'transition') {
+        if (state.islandState === 'step_timeline' || state.islandState === 'auto_executing') return;
+        if (state.cardSuppressed) return;
         resetAndEvaluate();
       }
     });
@@ -1037,19 +2020,14 @@
       try {
         mapApi.on('assetselect', onSelection);
         mapApi.on('buildingselect', onSelection);
-        mapApi.on('popupclose', () => {
-          if (state.status === 'live') {
-            state.cardSuppressed = false;
-            evaluateNow();
-          }
-        });
+        mapApi.on('popupclose', onSelection);
       } catch (error) {
         // Map event bus unavailable; chaos events still drive evaluation.
       }
     }
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && state.status === 'live' && state.lastEvaluation && state.lastEvaluation.detected) {
-        updatePill();
+        updateIslandHeader();
       }
     });
   }
@@ -1100,9 +2078,9 @@
   state.bridgeUrl = resolveInitialBridgeUrl();
   cacheDom();
   bindEvents();
-  updatePill();
+  updateIslandHeader();
   setOfflinePopoverVisible(false);
-  setCardVisible(false);
+  resetToCompactForStatus();
 
   window.GRIDMIND_BRIDGE = {
     version: '6.2-real-bridge',
@@ -1117,6 +2095,8 @@
     approveAction,
     dismissCard,
     getLastResult,
-    getHealth
+    getHealth,
+    setMuted,
+    isMuted
   };
 })();

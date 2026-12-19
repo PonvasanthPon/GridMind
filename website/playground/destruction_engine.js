@@ -1523,10 +1523,38 @@
     };
   }
 
-  function applyFlisrRestoration(targetId, effect) {
+  function energizeFlisrTie(targetId, effect) {
     const id = String(targetId || '');
     const eff = effect && typeof effect === 'object' ? effect : {};
     const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    if (!id) return { ok: false, error: 'no target asset' };
+    const tieId = String(
+      mapEffect.highlight_tie_id || mapEffect.tie_id || eff.flisr_tie_id || 'TIE-11'
+    );
+    const record = state.activeFaults.get(id);
+    if (record) {
+      clearRecordTimers(record);
+      record.phase = 'tie_energizing';
+    }
+    const mitigation = {
+      mode: 'flisr_tie_energizing',
+      highlight_tie_id: tieId,
+      tie_id: tieId,
+      relief_scale: 0,
+      work_order_id: eff.work_order_id || null
+    };
+    state.mitigations.set(id, mitigation);
+    if (record) record.mitigation = mitigation;
+    const summary = pushToMap({});
+    emitChaosEvent('mitigation', id);
+    return { ok: true, mode: 'flisr_tie_energizing', targetId: id, tieId, summary };
+  }
+
+  function applyFlisrRestoration(targetId, effect, options) {
+    const id = String(targetId || '');
+    const eff = effect && typeof effect === 'object' ? effect : {};
+    const mapEffect = eff.map_effect && typeof eff.map_effect === 'object' ? eff.map_effect : eff;
+    const opts = options && typeof options === 'object' ? options : {};
     if (!id) return { ok: false, error: 'no target asset' };
     const tieId = String(
       mapEffect.highlight_tie_id || mapEffect.tie_id || eff.flisr_tie_id || 'TIE-11'
@@ -1548,7 +1576,7 @@
     state.mitigations.set(id, mitigation);
     if (record) record.mitigation = mitigation;
     const telem = TELEM();
-    if (telem && typeof telem.applyMitigation === 'function') {
+    if (!opts.deferTelemetry && telem && typeof telem.applyMitigation === 'function') {
       try {
         telem.applyMitigation(id, { mode: 'flisr_restored', relief_scale: 1, highlight_tie_id: tieId });
       } catch (error) {
@@ -1970,6 +1998,7 @@
     closeDock,
     refreshImpact,
     applyFlisrRestoration,
+    energizeFlisrTie,
     applyBessRelief,
     markNtlInspection,
     markAdvisory,

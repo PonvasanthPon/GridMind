@@ -2707,6 +2707,38 @@
     const base = sourceMetrics && typeof sourceMetrics === 'object' ? { ...sourceMetrics } : {};
     if (!mit) return base;
     const mode = String(mit.mode || '');
+    if (mode === 'flisr_restoring') {
+      const p = reliefScaleOf(mit);
+      const natural = sim && (sim.healthyMetrics || sim.naturalMetrics)
+        ? (sim.healthyMetrics || sim.naturalMetrics)
+        : base;
+      const out = { ...natural };
+      const blendKeys = [
+        'vpu', 'vR', 'vY', 'vB', 'voltagePu', 'vln', 'vll', 'voltageKv',
+        'vRln', 'vYln', 'vBln', 'pMw', 'pKw', 'powerMw', 'liveKw', 'sMva',
+        'sKva', 'S', 'mva', 'mw', 'kw', 'IR', 'IY', 'IB', 'IN', 'iMean',
+        'currentA', 'pf', 'thdI', 'thdV', 'frequencyHz', 'freq',
+        'imbalancePct', 'imbPct', 'unbPct', 'hotSpotC', 'oilC', 'm1Risk',
+        'efficiency', 'socPct', 'envPct', 'pct', 'loadPct', 'dispatchPct'
+      ];
+      blendKeys.forEach((key) => {
+        if (!Number.isFinite(base[key])) return;
+        if (Number.isFinite(natural[key])) {
+          out[key] = base[key] + (natural[key] - base[key]) * p;
+        } else if (key === 'vpu' || key === 'voltagePu') {
+          out[key] = base[key] + (1.0 - base[key]) * p;
+        }
+      });
+      const restored = p >= 0.999;
+      out.breakerOpen = restored ? false : Boolean(base.breakerOpen);
+      out.outage = restored ? false : Boolean(base.outage);
+      out.zeroKw = restored ? false : Boolean(base.zeroKw);
+      out.faultActive = !restored;
+      out.faultPhase = 'restoring';
+      out.faultMode = 'flisr_restoring';
+      out.faultTripped = !restored;
+      return out;
+    }
     if (mode === 'flisr_restored') {
       const natural = sim && (sim.healthyMetrics || sim.naturalMetrics)
         ? (sim.healthyMetrics || sim.naturalMetrics)
@@ -2931,6 +2963,18 @@
       if (!trace || !Array.isArray(trace.data)) return;
       trace.data = shapeFaultTrace(sim, fa, trace.key, trace.unit, trace.data, ctx);
     });
+    if (mode === 'flisr_restoring') {
+      const scale = reliefScaleOf(mit);
+      cfg.traces.forEach((trace, traceIndex) => {
+        if (!trace || !Array.isArray(trace.data)) return;
+        const orig = originals[traceIndex] || [];
+        trace.data = trace.data.map((value, index) => {
+          const natural = Number.isFinite(orig[index]) ? orig[index] : value;
+          if (!Number.isFinite(value)) return natural;
+          return value + (natural - value) * scale;
+        });
+      });
+    }
     if (mode === 'bess_relief' || mode === 'thermal_relief') {
       const scale = reliefScaleOf(mit);
       cfg.traces.forEach((trace, traceIndex) => {
@@ -3996,7 +4040,9 @@
       state.sim.refresh(false);
       state.lastMetrics = { ...state.sim.metrics };
       redrawCharts();
-      window.requestAnimationFrame(() => { if (state.open) redrawCharts(); });
+      if (record.mode !== 'flisr_restoring') {
+        window.requestAnimationFrame(() => { if (state.open) redrawCharts(); });
+      }
     }
     return true;
   }

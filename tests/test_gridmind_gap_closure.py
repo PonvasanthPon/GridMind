@@ -27,6 +27,8 @@ import pytest
 from gridmind import protection_analytics as pa
 from gridmind.protection_analytics import (
     FDI_INTERLOCK_REASON,
+    action_execution_mode,
+    action_requires_operator_approval,
     assess_fdi,
     assess_frequency_stability,
     assess_power_quality_harmonics,
@@ -279,6 +281,61 @@ def _nominal_payloads() -> dict[str, dict[str, Any]]:
         "der": _payload("DER-TEST-01", "der", 5.0, 33.0, der),
         "plant": _payload("PLANT-TEST-01", "plant", 1000.0, 400.0, plant),
     }
+
+
+def _thermal_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 0.933,
+            "v_r_pu": 0.94,
+            "v_y_pu": 0.93,
+            "v_b_pu": 0.93,
+            "i_r_a": 1100.0,
+            "i_y_a": 1089.0,
+            "i_b_a": 1078.0,
+            "p_mw": 329.2,
+            "q_mvar": 108.0,
+            "s_mva": 346.5,
+            "loading_pct": 110.0,
+            "hotspot_c": 132.0,
+            "oil_c": 108.0,
+            "ambient_c": 34.0,
+            "thd_v_pct": 4.5,
+            "thd_i_pct": 7.5,
+            "imbalance_pct": 5.0,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
+def _ntl_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 0.955,
+            "v_r_pu": 0.96,
+            "v_y_pu": 0.95,
+            "v_b_pu": 0.955,
+            "i_r_a": 600.0,
+            "i_y_a": 590.0,
+            "i_b_a": 585.0,
+            "p_mw": 0.82,
+            "q_mvar": 0.25,
+            "s_mva": 0.86,
+            "loading_pct": 82.0,
+            "hotspot_c": 66.0,
+            "oil_c": 52.0,
+            "thd_v_pct": 4.4,
+            "thd_i_pct": 9.2,
+            "imbalance_pct": 14.5,
+            "ntl_pct": 48.0,
+            "tech_loss_pct": 3.5,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
 
 
 def _cyber_payload() -> dict[str, Any]:
@@ -554,10 +611,18 @@ def test_cyber_fdi_lockout_interlock_and_execute_http(bridge_server: str) -> Non
     assert primary is not None
     assert primary["action_type"] == "M4_FDI_LOCKOUT_HOLD"
     assert primary["module"] == "M4"
-    assert primary["requires_operator_approval"] is True
+    assert primary["execution_mode"] == "autonomous"
+    assert primary["requires_operator_approval"] is False
     assert primary["auto_disconnect"] is False
     assert primary["switching_blocked"] is True
     assert primary["lockout_reason"] == FDI_INTERLOCK_REASON
+    assert primary["execution_steps"] == [
+        "WLS residual contradiction detected",
+        "Locking out M2 FLISR breaker switching",
+        "Telemetry quarantined for verification",
+    ]
+    assert result["governance"]["execution_mode"] == "autonomous"
+    assert result["governance"]["requires_operator_approval"] is False
     assert result["modules"]["M4"]["raw_metrics"]["fdi_suspected"] is True
     assert result["modules"]["M4"]["raw_metrics"]["lock_flisr"] is True
     assert result["modules"]["M4"]["raw_metrics"]["switching_blocked"] is True
@@ -582,6 +647,19 @@ def test_cyber_fdi_lockout_interlock_and_execute_http(bridge_server: str) -> Non
     assert lock_code == 422
     assert "FDI_LOCKOUT_ACTIVE" in lock_result["error"]
 
+    hif_lock_code, hif_lock_result = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {
+            "evaluation_id": result["evaluation_id"],
+            "action_type": "M2_HIF_ARC_ISOLATION",
+            "asset_id": "GM-230-03",
+            "approved": True,
+        },
+    )
+    assert hif_lock_code == 422
+    assert "FDI_LOCKOUT_ACTIVE" in hif_lock_result["error"]
+
     fdi_code, fdi_result = _request_json(
         bridge_server,
         "/api/gridmind/execute",
@@ -590,11 +668,13 @@ def test_cyber_fdi_lockout_interlock_and_execute_http(bridge_server: str) -> Non
             "action_id": primary["action_id"],
             "action_type": primary["action_type"],
             "asset_id": "GM-230-03",
-            "approved": True,
         },
     )
     assert fdi_code == 200
     assert fdi_result["executed"] is True
+    assert fdi_result["execution_mode"] == "autonomous"
+    assert fdi_result["requires_operator_approval"] is False
+    assert fdi_result["execution_steps"] == primary["execution_steps"]
     assert fdi_result["map_effect"]["mode"] == "fdi_lockout"
     assert fdi_result["map_effect"]["switching_blocked"] is True
     assert fdi_result["auto_disconnect"] is False
@@ -607,7 +687,15 @@ def test_cyber_fdi_does_not_lock_real_faults(bridge_server: str) -> None:
         assert result["fdi_lockout_active"] is False, name
         assert result["modules"]["M4"]["raw_metrics"]["fdi_suspected"] is False, name
         assert result["modules"]["M2"]["raw_metrics"]["switching_blocked"] is False, name
-        assert result["primary_action"]["action_type"] == "M2_FLISR_TRANSFER", name
+        primary = result["primary_action"]
+        assert primary["action_type"] == "M2_FLISR_TRANSFER", name
+        assert primary["execution_mode"] == "approval_required", name
+        assert primary["requires_operator_approval"] is True, name
+        assert len(primary["execution_steps"]) == 3, name
+        assert primary["execution_steps"][0] == "Isolating faulted bus section", name
+        assert primary["button_label"].startswith("Execute Switching (TIE-"), name
+        assert result["governance"]["execution_mode"] == "approval_required", name
+        assert result["governance"]["requires_operator_approval"] is True, name
 
 
 def test_high_impedance_arc_detector_and_bridge(bridge_server: str) -> None:
@@ -636,8 +724,12 @@ def test_high_impedance_arc_detector_and_bridge(bridge_server: str) -> None:
     assert result["detected"] is True
     assert result["gap_diagnostic"]["unhandled_gap"] is False
     assert result["primary_action"]["action_type"] == "M2_HIF_ARC_ISOLATION"
+    assert result["primary_action"]["execution_mode"] == "approval_required"
+    assert result["primary_action"]["requires_operator_approval"] is True
     assert result["modules"]["M2"]["raw_metrics"]["arc_fault_detected"] is True
     action = result["primary_action"]
+    assert len(action["execution_steps"]) == 3
+    assert action["execution_steps"][0] == "Isolating high-impedance arc branch"
     exec_code, exec_result = _request_json(
         bridge_server,
         "/api/gridmind/execute",
@@ -650,6 +742,9 @@ def test_high_impedance_arc_detector_and_bridge(bridge_server: str) -> None:
         },
     )
     assert exec_code == 200
+    assert exec_result["execution_mode"] == "approval_required"
+    assert exec_result["requires_operator_approval"] is True
+    assert exec_result["execution_steps"] == action["execution_steps"]
     assert exec_result["map_effect"]["mode"] == "hif_isolated"
     assert exec_result["map_effect"]["restore_downstream"] is True
     unapproved_code, unapproved = _request_json(
@@ -682,6 +777,13 @@ def test_power_quality_harmonic_detector_and_bridge(bridge_server: str) -> None:
     assert code == 200
     assert result["detected"] is True
     assert result["primary_action"]["action_type"] == "M3_HARMONIC_FILTER_DAMPING"
+    assert result["primary_action"]["execution_mode"] == "autonomous"
+    assert result["primary_action"]["requires_operator_approval"] is False
+    assert result["primary_action"]["execution_steps"] == [
+        "IEEE 519 harmonic storm detected",
+        "Engaging M3 active harmonic filter",
+        "Damping THD-V and THD-I below 4%",
+    ]
     action = result["primary_action"]
     exec_code, exec_result = _request_json(
         bridge_server,
@@ -691,10 +793,13 @@ def test_power_quality_harmonic_detector_and_bridge(bridge_server: str) -> None:
             "action_id": action["action_id"],
             "action_type": action["action_type"],
             "asset_id": "GM-230-03",
-            "approved": True,
         },
     )
     assert exec_code == 200
+    assert exec_result["executed"] is True
+    assert exec_result["execution_mode"] == "autonomous"
+    assert exec_result["requires_operator_approval"] is False
+    assert exec_result["execution_steps"] == action["execution_steps"]
     assert exec_result["map_effect"]["mode"] == "harmonic_damped"
     assert exec_result["map_effect"]["thd_target_pct"] == 3.2
 
@@ -720,6 +825,13 @@ def test_frequency_stability_detector_and_bridge(bridge_server: str) -> None:
     assert code == 200
     assert result["detected"] is True
     assert result["primary_action"]["action_type"] == "M3_FAST_FREQ_RESPONSE"
+    assert result["primary_action"]["execution_mode"] == "autonomous"
+    assert result["primary_action"]["requires_operator_approval"] is False
+    assert result["primary_action"]["execution_steps"] == [
+        "Under-frequency 48.65 Hz detected",
+        "Dispatching M3 BESS synthetic inertia",
+        "Grid frequency stabilized near 49.96 Hz",
+    ]
     action = result["primary_action"]
     exec_code, exec_result = _request_json(
         bridge_server,
@@ -729,10 +841,12 @@ def test_frequency_stability_detector_and_bridge(bridge_server: str) -> None:
             "action_id": action["action_id"],
             "action_type": action["action_type"],
             "asset_id": "GM-230-03",
-            "approved": True,
         },
     )
     assert exec_code == 200
+    assert exec_result["executed"] is True
+    assert exec_result["execution_mode"] == "autonomous"
+    assert exec_result["requires_operator_approval"] is False
     assert exec_result["map_effect"]["mode"] == "ffr_stabilized"
     assert exec_result["map_effect"]["freq_target_hz"] == 49.96
 
@@ -769,6 +883,13 @@ def test_coherent_undervoltage_volt_var_and_bridge(bridge_server: str) -> None:
     assert code == 200
     assert result["detected"] is True
     assert result["primary_action"]["action_type"] == "M3_VOLT_VAR_STABILIZATION"
+    assert result["primary_action"]["execution_mode"] == "autonomous"
+    assert result["primary_action"]["requires_operator_approval"] is False
+    assert result["primary_action"]["execution_steps"] == [
+        "Coherent three-phase undervoltage detected",
+        "Injecting IEEE 1547 Volt-VAR reactive support",
+        "Restoring bus voltage toward 0.97 p.u.",
+    ]
     m4_raw = result["modules"]["M4"]["raw_metrics"]
     assert m4_raw["coherent_undervoltage"] is True
     assert m4_raw["bad_data_flag"] is False
@@ -784,10 +905,12 @@ def test_coherent_undervoltage_volt_var_and_bridge(bridge_server: str) -> None:
             "action_id": action["action_id"],
             "action_type": action["action_type"],
             "asset_id": "GM-230-03",
-            "approved": True,
         },
     )
     assert exec_code == 200
+    assert exec_result["executed"] is True
+    assert exec_result["execution_mode"] == "autonomous"
+    assert exec_result["requires_operator_approval"] is False
     assert exec_result["map_effect"]["mode"] == "volt_var_boosted"
     assert exec_result["map_effect"]["v_target_pu"] == 0.97
 
@@ -796,6 +919,71 @@ def test_coherent_undervoltage_volt_var_and_bridge(bridge_server: str) -> None:
     )
     assert flood_code == 200
     assert flood_result["primary_action"]["action_type"] == "M3_VOLT_VAR_STABILIZATION"
+
+
+def test_m1_m5_autonomous_governance_split(bridge_server: str) -> None:
+    for payload, action_type, expected_mode in (
+        (_thermal_payload(), "M1_PREEMPTIVE_RELIEF", "thermal_relief"),
+        (_ntl_payload(), "M5_NTL_INSPECTION_TICKET", "ntl_inspection"),
+    ):
+        code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+        assert code == 200
+        assert result["detected"] is True
+        primary = result["primary_action"]
+        assert primary is not None
+        assert primary["action_type"] == action_type
+        assert primary["execution_mode"] == "autonomous"
+        assert primary["requires_operator_approval"] is False
+        assert primary["auto_disconnect"] is False
+        assert isinstance(primary["execution_steps"], list)
+        assert len(primary["execution_steps"]) == 3
+        assert all(isinstance(step, str) and step for step in primary["execution_steps"])
+        assert result["governance"]["execution_mode"] == "autonomous"
+        assert result["governance"]["requires_operator_approval"] is False
+        if action_type == "M5_NTL_INSPECTION_TICKET":
+            assert primary["execution_steps"] == [
+                "AT&C NTL anomaly flagged (auto_disconnect: false)",
+                "Logging field inspection work order",
+                "Power continuity preserved (0 homes dark)",
+            ]
+        exec_code, exec_result = _request_json(
+            bridge_server,
+            "/api/gridmind/execute",
+            {
+                "evaluation_id": result["evaluation_id"],
+                "action_id": primary["action_id"],
+                "action_type": primary["action_type"],
+                "asset_id": "GM-230-03",
+                "approved": False,
+            },
+        )
+        assert exec_code == 200
+        assert exec_result["executed"] is True
+        assert exec_result["execution_mode"] == "autonomous"
+        assert exec_result["requires_operator_approval"] is False
+        assert exec_result["auto_disconnect"] is False
+        assert exec_result["map_effect"]["mode"] == expected_mode
+        assert exec_result["execution_steps"] == primary["execution_steps"]
+        assert exec_result["work_order_id"].startswith("GM-WO-")
+
+
+def test_execution_mode_mapping_only_m2_requires_approval() -> None:
+    assert action_execution_mode("M2_FLISR_TRANSFER") == "approval_required"
+    assert action_execution_mode("M2_HIF_ARC_ISOLATION") == "approval_required"
+    assert action_requires_operator_approval("M2_FLISR_TRANSFER") is True
+    assert action_requires_operator_approval("M2_HIF_ARC_ISOLATION") is True
+    for action_type in (
+        "M1_PREEMPTIVE_RELIEF",
+        "M3_FAST_FREQ_RESPONSE",
+        "M3_HARMONIC_FILTER_DAMPING",
+        "M3_VOLT_VAR_STABILIZATION",
+        "M3_BESS_RELIEF",
+        "M4_FDI_LOCKOUT_HOLD",
+        "M4_BAD_DATA_ISOLATE_ADVISORY",
+        "M5_NTL_INSPECTION_TICKET",
+    ):
+        assert action_execution_mode(action_type) == "autonomous"
+        assert action_requires_operator_approval(action_type) is False
 
 
 def test_governance_and_anti_cheat(bridge_server: str) -> None:

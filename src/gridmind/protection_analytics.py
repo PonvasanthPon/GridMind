@@ -642,6 +642,47 @@ def compute_volt_var_support(
     )
 
 
+ExecutionMode = Literal["approval_required", "autonomous"]
+
+APPROVAL_REQUIRED_ACTION_TYPES: frozenset[str] = frozenset(
+    {
+        "M2_FLISR_TRANSFER",
+        "M2_HIF_ARC_ISOLATION",
+    }
+)
+AUTONOMOUS_ACTION_TYPES: frozenset[str] = frozenset(
+    {
+        "M1_PREEMPTIVE_RELIEF",
+        "M3_FAST_FREQ_RESPONSE",
+        "M3_HARMONIC_FILTER_DAMPING",
+        "M3_VOLT_VAR_STABILIZATION",
+        "M3_BESS_RELIEF",
+        "M4_FDI_LOCKOUT_HOLD",
+        "M4_BAD_DATA_ISOLATE_ADVISORY",
+        "M5_NTL_INSPECTION_TICKET",
+    }
+)
+
+
+def action_execution_mode(action_type: str) -> ExecutionMode:
+    """Return the governance mode for a GRIDMIND response action.
+
+    Only high-voltage M2 breaker switching requires explicit operator approval.
+    Non-switching watch/hold/filter/relief/inspection responses are autonomous.
+    """
+
+    normalized = str(action_type or "").strip().upper()
+    if normalized in APPROVAL_REQUIRED_ACTION_TYPES:
+        return "approval_required"
+    return "autonomous"
+
+
+def action_requires_operator_approval(action_type: str) -> bool:
+    """True only for M2 switching actions that require explicit approval."""
+
+    return action_execution_mode(action_type) == "approval_required"
+
+
 def select_primary_action(
     *,
     fdi_lockout_active: bool = False,
@@ -696,7 +737,10 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
+    "APPROVAL_REQUIRED_ACTION_TYPES",
+    "AUTONOMOUS_ACTION_TYPES",
     "CeaStage",
+    "ExecutionMode",
     "FDI_INTERLOCK_REASON",
     "FdiAssessment",
     "FlisrFdiInterlock",
@@ -705,6 +749,8 @@ __all__ = [
     "PowerQualityAssessment",
     "UndervoltageDiscrimination",
     "VoltVarSupport",
+    "action_execution_mode",
+    "action_requires_operator_approval",
     "assess_fdi",
     _FDI_FUNCTION_ALIAS,
     "assess_frequency_stability",
