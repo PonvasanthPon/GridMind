@@ -9,10 +9,10 @@
 
   const LOCAL_BRIDGE_URL = 'http://127.0.0.1:8765';
   const BRIDGE_DEFAULT = LOCAL_BRIDGE_URL;
-  const CLOUD_BRIDGE_URL = "";
+  const CLOUD_BRIDGE_URL = "https://gridmind-uoi6.onrender.com";
   const COMMAND_TEXT = '.venv/bin/python scripts/playground_gridmind_bridge.py';
   const LOCAL_HEALTH_TIMEOUT_MS = 900;
-  const CLOUD_HEALTH_TIMEOUT_MS = 15000;
+  const CLOUD_HEALTH_TIMEOUT_MS = 65000;
   const EVAL_TIMEOUT_MS = 12000;
   const DEBOUNCE_MS = 120;
   const QUERY_BRIDGE_STORAGE_KEY = 'gridmind.bridge.query';
