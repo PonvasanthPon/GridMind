@@ -612,7 +612,8 @@
   const SPARK_MAX_COUNT = 600;
   const SPARK_GRID_COLS = 16;
   const SPARK_GRID_ROWS = 10;
-  const SPARK_CYCLE_SECONDS = 4.4;
+  const SPARK_CYCLE_SECONDS = 5.5;
+  const SPARK_START_VISIBLE_PROGRESS = 0.16;
 
   function hashFlowKey(value) {
     const str = String(value || '');
@@ -811,13 +812,14 @@
       clearHomeFlowSparks();
       return;
     }
-    const features = new Array(sample.length);
+    const features = [];
     for (let i = 0; i < sample.length; i += 1) {
       const item = sample[i];
       const progress = sparkProgressAt(item.phase, timeSeconds);
+      if (progress < SPARK_START_VISIBLE_PROGRESS) continue;
       const lng = item.start[0] + (item.end[0] - item.start[0]) * progress;
       const lat = item.start[1] + (item.end[1] - item.start[1]) * progress;
-      features[i] = {
+      features.push({
         type: 'Feature',
         id: `SPARK-${item.buildingId}`,
         properties: {
@@ -837,7 +839,7 @@
             Math.round(lat * 1e6) / 1e6
           ]
         }
-      };
+      });
     }
     source.setData({ type: 'FeatureCollection', features });
     flowAnim.sparksPopulated = true;
