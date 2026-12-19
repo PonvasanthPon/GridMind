@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    GRIDMIND · Greater Chennai Power Grid Atlas
-   Step 01 — 3D cartographic map HUD
+   Step 01.5 — Isolated 3-skin 3D cartographic map HUD
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root {
@@ -39,7 +39,7 @@
   --gold: #d99a1c;
 
   /* Controls */
-  --canvas-bg: #dce7e6;
+  --canvas-bg: #dce8f2;
   --switch-on: #193443;
   --switch-off: rgba(22, 40, 50, 0.22);
   --switch-thumb: #ffffff;
@@ -56,6 +56,51 @@
   --sensor-unmetered-fg: #8b4a10;
 }
 
+body[data-theme="cad"] {
+  color-scheme: light;
+  --mark-bg: #102c4a;
+  --mark-line: rgba(228, 241, 252, 0.5);
+  --mark-node: #6cc0ff;
+  --mark-node-hot: #ffffff;
+
+  --paper: rgba(247, 250, 253, 0.95);
+  --paper-solid: #f7fafd;
+  --ink: #122236;
+  --ink-soft: #40556c;
+  --muted: #6a7c90;
+  --hairline: rgba(18, 34, 54, 0.14);
+  --hairline-strong: rgba(18, 34, 54, 0.27);
+  --row-hover: rgba(18, 34, 54, 0.052);
+  --row-active: rgba(18, 34, 54, 0.082);
+  --chip-bg: rgba(18, 34, 54, 0.045);
+  --shadow-panel: 0 16px 44px rgba(15, 42, 70, 0.18), 0 2px 6px rgba(15, 42, 70, 0.08);
+
+  --accent: #1565c0;
+  --accent-soft: rgba(21, 101, 192, 0.14);
+  --cobalt: #1148d8;
+  --teal: #007e8a;
+  --amber: #bf5a0e;
+  --slate: #3f5872;
+  --danger: #b3332a;
+  --green: #1d7a55;
+  --gold: #b87a0a;
+
+  --canvas-bg: #e8eef5;
+  --switch-on: #153d64;
+  --switch-off: rgba(18, 34, 54, 0.22);
+  --switch-thumb: #ffffff;
+  --switch-thumb-off: #6a7c90;
+  --seg-active-bg: #132b45;
+  --seg-active-fg: #f7fafd;
+
+  --popup-bg: #f9fbfd;
+  --popup-shadow: 0 20px 50px rgba(8, 28, 48, 0.26), 0 2px 6px rgba(8, 28, 48, 0.13);
+  --sensor-metered-bg: rgba(12, 124, 104, 0.11);
+  --sensor-metered-fg: #0a6a5b;
+  --sensor-unmetered-bg: rgba(178, 97, 22, 0.12);
+  --sensor-unmetered-fg: #8b4a10;
+}
+
 body[data-theme="night"] {
   color-scheme: dark;
   --mark-bg: #e7f1f5;
@@ -63,42 +108,42 @@ body[data-theme="night"] {
   --mark-node: #1a61d8;
   --mark-node-hot: #0b1922;
 
-  --paper: rgba(14, 23, 30, 0.925);
-  --paper-solid: #111b23;
-  --ink: #edf5f7;
-  --ink-soft: #b7c8d1;
-  --muted: #879ba7;
-  --hairline: rgba(215, 235, 243, 0.15);
-  --hairline-strong: rgba(215, 235, 243, 0.28);
-  --row-hover: rgba(225, 242, 249, 0.07);
-  --row-active: rgba(225, 242, 249, 0.1);
-  --chip-bg: rgba(225, 242, 249, 0.055);
+  --paper: rgba(12, 24, 41, 0.93);
+  --paper-solid: #0d1b2e;
+  --ink: #e9f2fb;
+  --ink-soft: #b4c8da;
+  --muted: #8399b0;
+  --hairline: rgba(190, 221, 246, 0.16);
+  --hairline-strong: rgba(190, 221, 246, 0.3);
+  --row-hover: rgba(205, 230, 252, 0.07);
+  --row-active: rgba(205, 230, 252, 0.11);
+  --chip-bg: rgba(205, 230, 252, 0.06);
   --shadow-panel: 0 24px 56px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
 
-  --accent: #79abff;
-  --accent-soft: rgba(121, 171, 255, 0.16);
-  --cobalt: #6e9fff;
-  --teal: #4ac8cf;
-  --amber: #f0a558;
-  --slate: #9cb1be;
-  --danger: #ff8e80;
-  --green: #70c7a1;
-  --gold: #f2bd57;
+  --accent: #67b6ff;
+  --accent-soft: rgba(103, 182, 255, 0.16);
+  --cobalt: #6ea8ff;
+  --teal: #43d3dc;
+  --amber: #ff9f4a;
+  --slate: #a9bdd0;
+  --danger: #ff8274;
+  --green: #74c9a5;
+  --gold: #ffd166;
 
-  --canvas-bg: #0a1218;
-  --switch-on: #82b4ff;
-  --switch-off: rgba(215, 235, 243, 0.22);
-  --switch-thumb: #0d1921;
-  --switch-thumb-off: #8fa3ae;
-  --seg-active-bg: #e9f3f6;
-  --seg-active-fg: #0e1a22;
+  --canvas-bg: #0b1526;
+  --switch-on: #67b6ff;
+  --switch-off: rgba(190, 221, 246, 0.22);
+  --switch-thumb: #0b1526;
+  --switch-thumb-off: #8fa8c0;
+  --seg-active-bg: #e8f1fb;
+  --seg-active-fg: #0b1526;
 
-  --popup-bg: #121e27;
+  --popup-bg: #0f1e33;
   --popup-shadow: 0 24px 56px rgba(0, 0, 0, 0.58), 0 2px 6px rgba(0, 0, 0, 0.32);
-  --sensor-metered-bg: rgba(79, 206, 181, 0.13);
-  --sensor-metered-fg: #86e3d0;
-  --sensor-unmetered-bg: rgba(240, 165, 88, 0.14);
-  --sensor-unmetered-fg: #f4bc76;
+  --sensor-metered-bg: rgba(67, 211, 220, 0.14);
+  --sensor-metered-fg: #8be8eb;
+  --sensor-unmetered-bg: rgba(255, 159, 74, 0.15);
+  --sensor-unmetered-fg: #ffc185;
 }
 
 *,

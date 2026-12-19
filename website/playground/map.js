@@ -1,6 +1,6 @@
 /*
  * GRIDMIND · Greater Chennai Power Grid Atlas
- * Step 01 — isolated MapLibre GL JS map controller.
+ * Step 01.5 — isolated 3-skin MapLibre GL JS map controller.
  *
  * Public integration hook: window.GRIDMIND_MAP
  *   .map                         MapLibre Map instance
@@ -13,7 +13,7 @@
  *   .off(event, handler)         Unsubscribe
  *   .setLayerVisibility(key, on) Toggle a named layer group
  *   .showAllLayers()             Turn every layer group on
- *   .setTheme('day' | 'night')   Switch OpenFreeMap basemap
+ *   .setTheme('day' | 'cad' | 'night')  Switch OpenFreeMap basemap skin
  *   .flyToPreset(key)            overview | ennore | ambattur | guindy | omr | egmore
  *   .fitGreaterChennai()         Fit the full metropolitan mask in view
  *   .setSidebarCollapsed(bool)   Collapse / expand the left layer dock
@@ -54,9 +54,18 @@
   // ───────────────────────────────────────────────────────────────────────────
   // Configuration
   // ───────────────────────────────────────────────────────────────────────────
+  const THEME_MODES = ['day', 'cad', 'night'];
+
   const STYLE_URLS = {
-    day: 'https://tiles.openfreemap.org/styles/liberty',
-    night: 'https://tiles.openfreemap.org/styles/dark'
+    day: 'https://tiles.openfreemap.org/styles/bright',
+    cad: 'https://tiles.openfreemap.org/styles/positron',
+    night: 'https://tiles.openfreemap.org/styles/fiord'
+  };
+
+  const THEME_META_COLORS = {
+    day: '#e9eff5',
+    cad: '#e8eef5',
+    night: '#0b1526'
   };
 
   const CAMERA = {
@@ -88,7 +97,7 @@
 
   const LAYER_GROUPS = {
     buildings: ['gm-real-buildings-3d'],
-    mask: ['gm-isolation-fill', 'gm-isolation-glow', 'gm-isolation-outline'],
+    mask: ['gm-isolation-fill', 'gm-isolation-edge', 'gm-isolation-outline'],
     plants: ['gm-footprints-plants', 'gm-plants-icons', 'gm-plants-labels'],
     bulk: ['gm-footprints-bulk', 'gm-bulk-icons', 'gm-bulk-labels'],
     distribution: ['gm-footprints-distribution', 'gm-dist-icons', 'gm-dist-labels'],
@@ -203,56 +212,82 @@
 
   const PALETTES = {
     day: {
-      maskFill: '#c7d4d7',
-      maskOpacity: 0.62,
-      maskGlow: '#397b95',
-      maskLine: '#214b60',
-      casing: '#f9fbfa',
+      maskFill: '#dce8f2',
+      maskEdge: '#123e6b',
+      maskEdgeOpacity: 0.2,
+      maskLine: '#1565c0',
+      casing: '#fcfdfe',
       line230: '#1d4ed8',
       line110: '#0b7c86',
       line33: '#c26919',
-      line11: '#526875',
+      line11: '#546b80',
       tie: '#b23a2e',
-      buildings: '#d5dedf',
-      buildingsOpacity: 0.82,
+      buildings: '#d4dde8',
+      buildingsOpacity: 0.84,
       footprints: {
         plants: '#263a4a',
         bulk: '#2d5a82',
         distribution: '#a06122',
         der: '#2f6f5b'
       },
-      footprintSelected: '#f0a91b',
+      footprintSelected: '#e89b12',
       footprintOpacity: 0.95,
-      labelColor: '#14242e',
-      labelHalo: '#f9fbfa',
+      labelColor: '#13283b',
+      labelHalo: '#f7fafd',
       pulseHaloOpacity: 0.26,
       selection: '#c27c0a'
     },
+    cad: {
+      maskFill: '#e8eef5',
+      maskEdge: '#123e6b',
+      maskEdgeOpacity: 0.18,
+      maskLine: '#1565c0',
+      casing: '#ffffff',
+      line230: '#1148d8',
+      line110: '#007e8a',
+      line33: '#bf5a0e',
+      line11: '#3f5872',
+      tie: '#b3332a',
+      buildings: '#d9e2ec',
+      buildingsOpacity: 0.86,
+      footprints: {
+        plants: '#23384d',
+        bulk: '#275a8e',
+        distribution: '#9c5d1e',
+        der: '#2a6f61'
+      },
+      footprintSelected: '#d88c00',
+      footprintOpacity: 0.95,
+      labelColor: '#0f2438',
+      labelHalo: '#f7fafd',
+      pulseHaloOpacity: 0.24,
+      selection: '#b87400'
+    },
     night: {
-      maskFill: '#02070c',
-      maskOpacity: 0.66,
-      maskGlow: '#4a9ec7',
-      maskLine: '#9ccfe5',
-      casing: '#081015',
-      line230: '#6e9fff',
-      line110: '#4ac8cf',
-      line33: '#f0a558',
-      line11: '#9cb1be',
-      tie: '#ff8e80',
-      buildings: '#26333e',
+      maskFill: '#0b1526',
+      maskEdge: '#38bdf8',
+      maskEdgeOpacity: 0.22,
+      maskLine: '#38bdf8',
+      casing: '#071221',
+      line230: '#6ea8ff',
+      line110: '#43d3dc',
+      line33: '#ff9f4a',
+      line11: '#a9bdd0',
+      tie: '#ff8274',
+      buildings: '#203149',
       buildingsOpacity: 0.9,
       footprints: {
-        plants: '#4c6075',
-        bulk: '#466f98',
-        distribution: '#8b6a4f',
-        der: '#477e6b'
+        plants: '#465c78',
+        bulk: '#3f6e9f',
+        distribution: '#8d6848',
+        der: '#3e7f72'
       },
-      footprintSelected: '#f6c35b',
-      footprintOpacity: 0.93,
-      labelColor: '#e9f2f5',
-      labelHalo: '#0b1319',
-      pulseHaloOpacity: 0.3,
-      selection: '#f6c35b'
+      footprintSelected: '#ffd166',
+      footprintOpacity: 0.94,
+      labelColor: '#e8f1fa',
+      labelHalo: '#091322',
+      pulseHaloOpacity: 0.34,
+      selection: '#ffd166'
     }
   };
 
@@ -296,7 +331,7 @@
   // State & DOM references
   // ───────────────────────────────────────────────────────────────────────────
   const state = {
-    theme: document.body.dataset.theme === 'night' ? 'night' : 'day',
+    theme: THEME_MODES.includes(document.body.dataset.theme) ? document.body.dataset.theme : 'day',
     layers: {
       buildings: true,
       mask: true,
@@ -810,6 +845,299 @@
     return ['interpolate', ['linear'], ['zoom'], ...values];
   }
 
+  // Day skin (OpenFreeMap Bright + runtime cool Google-Maps-inspired recolor).
+  function createDayBaseOverrides() {
+    const o = {
+      background: { 'background-color': '#F4F6F9' },
+      'landuse-residential': { 'fill-color': '#EEF1F5' },
+      'landuse-suburb': { 'fill-color': '#F1F4F7' },
+      'landuse-commercial': { 'fill-color': '#E9EEF5' },
+      'landuse-industrial': { 'fill-color': '#E5EBF2' },
+      'landuse-cemetery': { 'fill-color': '#DDE9E2' },
+      'landuse-hospital': { 'fill-color': '#F1EEF4' },
+      'landuse-school': { 'fill-color': '#ECF0F7' },
+      'landuse-railway': { 'fill-color': '#E6EBF2' },
+      park: { 'fill-color': '#D8F3DC', 'fill-opacity': 0.82 },
+      'landcover-wood': {
+        'fill-color': '#CFEBD5',
+        'fill-opacity': 0.55,
+        'fill-outline-color': 'rgba(92, 142, 112, 0.12)'
+      },
+      'landcover-grass': { 'fill-color': '#D8F3DC', 'fill-opacity': 0.78 },
+      'landcover-grass-park': { 'fill-color': '#D8F3DC', 'fill-opacity': 0.72 },
+      'landcover-sand': { 'fill-color': '#E2E9F0', 'fill-opacity': 1 },
+      'landcover-ice-shelf': { 'fill-color': '#F4F6F9', 'fill-opacity': 0.8 },
+      'landcover-glacier': { 'fill-color': '#F4F6F9' },
+      water: { 'fill-color': '#8AD2F4' },
+      'water-intermittent': { 'fill-color': '#A9DDF7', 'fill-opacity': 0.85 },
+      building: { 'fill-color': '#E1E6EE' },
+      'building-top': { 'fill-color': '#E9EDF3', 'fill-outline-color': '#D7DFE9' },
+      'highway-area': { 'fill-color': '#E8EDF4', 'fill-outline-color': '#D5DEE9' },
+      'road_area_pier': { 'fill-color': '#E3E9F1' },
+      'road_pier': { 'line-color': '#E3E9F1' },
+      'aeroway-area': { 'fill-color': '#F8FAFD', 'fill-opacity': 1 },
+      'aeroway-runway-casing': { 'line-color': '#C7D2E0' },
+      'aeroway-taxiway-casing': { 'line-color': '#C7D2E0' },
+      'aeroway-runway': { 'line-color': '#F1F5FA' },
+      'aeroway-taxiway': { 'line-color': '#F1F5FA' },
+      'boundary_3': { 'line-color': '#C3CEDC' },
+      'boundary_2': { 'line-color': '#9FB2C7' },
+      'boundary_disputed': { 'line-color': '#D49A95' }
+    };
+
+    const setLine = (ids, color) => {
+      ids.forEach((id) => {
+        o[id] = { ...(o[id] || {}), 'line-color': color };
+      });
+    };
+    const setLabel = (ids, color, halo, haloWidth) => {
+      ids.forEach((id) => {
+        o[id] = {
+          ...(o[id] || {}),
+          'text-color': color,
+          'text-halo-color': halo,
+          'text-halo-width': haloWidth
+        };
+      });
+    };
+
+    // Rivers, canals and reservoirs
+    setLine(
+      [
+        'waterway_tunnel',
+        'waterway-other',
+        'waterway-other-intermittent',
+        'waterway-stream-canal',
+        'waterway-stream-canal-intermittent',
+        'waterway-river',
+        'waterway-river-intermittent'
+      ],
+      '#7CC8EC'
+    );
+
+    // Motorways — cool slate blue
+    setLine(
+      [
+        'highway-motorway',
+        'highway-motorway-link',
+        'tunnel-motorway',
+        'tunnel-motorway-link',
+        'bridge-motorway',
+        'bridge-motorway-link'
+      ],
+      '#7B92B2'
+    );
+    setLine(
+      [
+        'highway-motorway-casing',
+        'highway-motorway-link-casing',
+        'tunnel-motorway-casing',
+        'tunnel-motorway-link-casing',
+        'bridge-motorway-casing',
+        'bridge-motorway-link-casing'
+      ],
+      '#6C84A5'
+    );
+
+    // Trunk, primary and link roads — lighter slate blue
+    setLine(
+      [
+        'highway-trunk',
+        'highway-primary',
+        'highway-link',
+        'tunnel-trunk-primary',
+        'tunnel-link',
+        'bridge-trunk-primary',
+        'bridge-link'
+      ],
+      '#94A8C4'
+    );
+    setLine(
+      [
+        'highway-trunk-casing',
+        'highway-primary-casing',
+        'highway-link-casing',
+        'tunnel-trunk-primary-casing',
+        'tunnel-link-casing',
+        'bridge-trunk-primary-casing',
+        'bridge-link-casing'
+      ],
+      '#8095B3'
+    );
+
+    // Secondary roads — crisp white with cool casing
+    setLine(
+      [
+        'highway-secondary-tertiary',
+        'tunnel-secondary-tertiary',
+        'bridge-secondary-tertiary'
+      ],
+      '#FFFFFF'
+    );
+    setLine(
+      [
+        'highway-secondary-tertiary-casing',
+        'tunnel-secondary-tertiary-casing',
+        'bridge-secondary-tertiary-casing'
+      ],
+      '#D3DCE8'
+    );
+
+    // Local streets — white with subtle #DDE3EC casing
+    setLine(
+      ['highway-minor', 'tunnel-minor', 'bridge-minor', 'tunnel-service-track'],
+      '#FFFFFF'
+    );
+    setLine(
+      [
+        'highway-minor-casing',
+        'tunnel-minor-casing',
+        'bridge-minor-casing',
+        'tunnel-service-track-casing'
+      ],
+      '#DDE3EC'
+    );
+
+    // Footpaths, railways & minor infrastructure
+    setLine(['highway-path', 'tunnel-path', 'bridge-path'], '#B6C4D5');
+    setLine(['bridge-path-casing'], '#E2E8F0');
+    setLine(
+      [
+        'railway-transit',
+        'railway-transit-hatching',
+        'railway-service',
+        'railway-service-hatching',
+        'railway',
+        'railway-hatching',
+        'bridge-railway',
+        'bridge-railway-hatching',
+        'tunnel-railway',
+        'cablecar',
+        'cablecar-dash'
+      ],
+      '#A6B4C6'
+    );
+
+    // Typography — cool ink and clean white halos (no warm cream halos)
+    setLabel(['waterway_line_label'], '#3F86AC', '#F4FAFE', 1.4);
+    setLabel(['water_name_point_label', 'water_name_line_label'], '#387795', '#F4FAFE', 1.4);
+    setLabel(['poi_r20', 'poi_r7', 'poi_r1', 'poi_transit'], '#526479', '#F8FAFD', 1);
+    setLabel(['highway-name-path'], '#607286', '#F8FAFD', 1);
+    setLabel(['highway-name-minor', 'highway-name-major'], '#586B80', '#F8FAFD', 1.2);
+    setLabel(['airport'], '#4B6078', '#F8FAFD', 1);
+    setLabel(
+      ['label_other', 'label_village', 'label_town', 'label_state', 'label_city', 'label_city_capital'],
+      '#243A51',
+      '#F8FAFD',
+      1
+    );
+    setLabel(
+      ['label_country_3', 'label_country_2', 'label_country_1'],
+      '#1D334A',
+      '#F8FAFD',
+      1
+    );
+
+    return o;
+  }
+
+  // CAD skin (OpenFreeMap Positron + cool silver / blueprint purity tuning).
+  function createCadBaseOverrides() {
+    const o = {
+      background: { 'background-color': '#EEF2F6' },
+      park: { 'fill-color': '#E2EDF3', 'fill-opacity': 0.85 },
+      water: { 'fill-color': '#C7DDF0' },
+      waterway: { 'line-color': '#C7DDF0' },
+      landcover_wood: { 'fill-color': '#DDE9F0' },
+      landuse_residential: { 'fill-color': '#EEF2F6' },
+      building: { 'fill-color': '#DEE5ED', 'fill-outline-color': '#D2DBE5' },
+      road_area_pier: { 'fill-color': '#E4EBF3' },
+      road_pier: { 'line-color': '#E4EBF3' },
+      highway_path: { 'line-color': '#C3CFDD' },
+      highway_minor: { 'line-color': '#F8FAFD' },
+      highway_major_casing: { 'line-color': '#C5D0DE' },
+      highway_major_inner: { 'line-color': '#FFFFFF' },
+      highway_major_subtle: { 'line-color': '#DCE4ED' },
+      highway_motorway_casing: { 'line-color': '#AEBFD3' },
+      highway_motorway_inner: { 'line-color': '#FFFFFF' },
+      highway_motorway_subtle: { 'line-color': '#DCE4ED' },
+      highway_motorway_bridge_casing: { 'line-color': '#AEBFD3' },
+      highway_motorway_bridge_inner: { 'line-color': '#FFFFFF' },
+      tunnel_motorway_casing: { 'line-color': '#B5C4D6' },
+      tunnel_motorway_inner: { 'line-color': '#FFFFFF' },
+      'aeroway-area': { 'fill-color': '#F8FAFD', 'fill-opacity': 1 },
+      'aeroway-runway-casing': { 'line-color': '#C5D0DE' },
+      'aeroway-taxiway-casing': { 'line-color': '#C5D0DE' },
+      'aeroway-runway': { 'line-color': '#FFFFFF' },
+      'aeroway-taxiway': { 'line-color': '#FFFFFF' },
+      boundary_2: { 'line-color': '#A6B5C7' },
+      boundary_3: { 'line-color': '#C3CFDD' },
+      boundary_disputed: { 'line-color': '#D0A5A0' }
+    };
+
+    const setLine = (ids, color) => {
+      ids.forEach((id) => {
+        o[id] = { ...(o[id] || {}), 'line-color': color };
+      });
+    };
+    const setLabel = (ids, color, halo) => {
+      ids.forEach((id) => {
+        o[id] = {
+          ...(o[id] || {}),
+          'text-color': color,
+          'text-halo-color': halo,
+          'text-halo-width': 1
+        };
+      });
+    };
+
+    setLine(
+      [
+        'railway_transit',
+        'railway_transit_dashline',
+        'railway_service',
+        'railway_service_dashline',
+        'railway',
+        'railway_dashline'
+      ],
+      '#C3CFDD'
+    );
+
+    setLabel(['waterway_line_label'], '#5B86A0', '#F8FAFD');
+    setLabel(['water_name_point_label', 'water_name_line_label'], '#4B738D', '#F8FAFD');
+    setLabel(['highway-name-path', 'highway-name-minor', 'highway-name-major'], '#5C6F85', '#F8FAFD');
+    setLabel(['airport', 'label_other', 'label_village', 'label_town'], '#3D5268', '#F8FAFD');
+    setLabel(
+      ['label_state', 'label_city', 'label_city_capital', 'label_country_3', 'label_country_2', 'label_country_1'],
+      '#1A324A',
+      '#F8FAFD'
+    );
+
+    return o;
+  }
+
+  const DAY_BASE_OVERRIDES = createDayBaseOverrides();
+  const CAD_BASE_OVERRIDES = createCadBaseOverrides();
+
+  function applyPaintOverrides(overrides) {
+    if (!map) return;
+    Object.entries(overrides).forEach(([layerId, properties]) => {
+      if (!map.getLayer(layerId)) return;
+      Object.entries(properties).forEach(([property, value]) => {
+        try {
+          map.setPaintProperty(layerId, property, value);
+        } catch (error) {
+          console.warn(`[GRIDMIND] Could not tune ${layerId}.${property}`, error);
+        }
+      });
+    });
+  }
+
+  function applyBaseSkinTuning() {
+    if (state.theme === 'day') applyPaintOverrides(DAY_BASE_OVERRIDES);
+    else if (state.theme === 'cad') applyPaintOverrides(CAD_BASE_OVERRIDES);
+  }
+
   function buildRealBuildingsLayer(palette) {
     return {
       id: 'gm-real-buildings-3d',
@@ -1071,15 +1399,15 @@
       filter: ['==', ['geometry-type'], 'Polygon'],
       paint: {
         'fill-color': palette.maskFill,
-        'fill-opacity': palette.maskOpacity,
+        'fill-opacity': 1.0,
         'fill-antialias': true
       }
     };
   }
 
-  function buildMaskGlowLayer(palette) {
+  function buildMaskEdgeLayer(palette) {
     return {
-      id: 'gm-isolation-glow',
+      id: 'gm-isolation-edge',
       type: 'line',
       source: 'gm-isolation',
       filter: ['==', ['geometry-type'], 'LineString'],
@@ -1088,10 +1416,10 @@
         'line-join': 'round'
       },
       paint: {
-        'line-color': palette.maskGlow,
-        'line-width': widthExpression([10.8, 5, 14, 10]),
-        'line-blur': 4,
-        'line-opacity': 0.42
+        'line-color': palette.maskEdge,
+        'line-width': widthExpression([10.8, 7, 14.2, 12]),
+        'line-blur': 3,
+        'line-opacity': palette.maskEdgeOpacity
       }
     };
   }
@@ -1108,8 +1436,8 @@
       },
       paint: {
         'line-color': palette.maskLine,
-        'line-width': widthExpression([10.8, 1.4, 14, 2.0]),
-        'line-opacity': 0.95
+        'line-width': widthExpression([10.8, 1.5, 12.4, 1.8, 14.2, 2.2]),
+        'line-opacity': 1
       }
     };
   }
@@ -1178,6 +1506,8 @@
       map.setLayoutProperty('building-3d', 'visibility', 'none');
     }
 
+    applyBaseSkinTuning();
+
     const palette = currentPalette();
 
     ensureSource('gm-isolation', { type: 'geojson', data: data.isolation, tolerance: 0.5 });
@@ -1203,21 +1533,26 @@
       map.addLayer(layer);
     }
 
-    // Under base map symbols (keeps street & place labels legible on top).
+    // 1. Real OpenFreeMap buildings sit above base polygons but under base labels
+    //    and under the isolation fill, so nothing leaks outside Chennai.
     addUnder(buildRealBuildingsLayer(palette));
+
+    // 2. 100% opaque isolation mask: ABOVE every base-map layer (roads, water,
+    //    labels, symbols) and BELOW all GRIDMIND power-grid layers.
+    addTop(buildMaskFillLayer(palette));
+
+    // 3. GRIDMIND custom Chennai power-grid layers — always above the mask.
     ['distribution', 'der', 'bulk', 'plants'].forEach((group) => {
-      addUnder(buildFootprintLayer(group, palette));
+      addTop(buildFootprintLayer(group, palette));
     });
     ['11', '33', '110', '230'].forEach((voltage) => {
-      addUnder(buildLineCasingLayer(voltage, palette));
-      addUnder(buildLineLayer(voltage, palette));
+      addTop(buildLineCasingLayer(voltage, palette));
+      addTop(buildLineLayer(voltage, palette));
     });
-    addUnder(buildTieCasingLayer(palette));
-    addUnder(buildTieLinesLayer(palette));
-    addUnder(buildPulseHaloLayer(palette));
-    addUnder(buildPulseCoreLayer(palette));
-
-    // Above base symbols: grid assets, selection ring, tie badges, isolation mask.
+    addTop(buildTieCasingLayer(palette));
+    addTop(buildTieLinesLayer(palette));
+    addTop(buildPulseHaloLayer(palette));
+    addTop(buildPulseCoreLayer(palette));
     ['distribution', 'der', 'landmarks', 'bulk', 'plants'].forEach((group) => {
       addTop(buildAssetIconLayer(group, palette));
       addTop(buildAssetLabelLayer(group));
@@ -1225,8 +1560,9 @@
     addTop(buildSelectionGlowLayer(palette));
     addTop(buildSelectionRingLayer(palette));
     addTop(buildTieLabelsLayer());
-    addTop(buildMaskFillLayer(palette));
-    addTop(buildMaskGlowLayer(palette));
+
+    // 4. Soft drop-edge + crisp perimeter line frame the isolated city on top.
+    addTop(buildMaskEdgeLayer(palette));
     addTop(buildMaskOutlineLayer(palette));
 
     state.styleReady = true;
@@ -1637,12 +1973,12 @@
   }
 
   function applyTheme(mode) {
-    if (mode !== 'day' && mode !== 'night') return false;
+    if (!THEME_MODES.includes(mode)) return false;
     if (state.theme === mode) return false;
     state.theme = mode;
     document.body.dataset.theme = mode;
     const themeMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeMeta) themeMeta.setAttribute('content', mode === 'day' ? '#e9efee' : '#0b1218');
+    if (themeMeta) themeMeta.setAttribute('content', THEME_META_COLORS[mode] || '#e9eff5');
     syncThemeButtons();
     closePopup();
     emit('themechange', { theme: mode });
@@ -1689,7 +2025,7 @@
   // Public API
   // ───────────────────────────────────────────────────────────────────────────
   const api = {
-    version: '6.2-step01',
+    version: '6.2-step01.5',
     map: null,
     data,
     assets: ASSET_LIST,
