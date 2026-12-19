@@ -517,8 +517,48 @@
     return adjacency;
   }
 
+  function getDownstreamSubgraph(assetId) {
+    const rootId = String(assetId || '');
+    const nodeIds = new Set();
+    const edgeIds = new Set();
+    if (!rootId) return { nodeIds: [], edgeIds: [] };
+    if (nodes.has(rootId) || streetDts.has(rootId)) nodeIds.add(rootId);
+    const isDescendant = (node) => {
+      if (!node) return false;
+      if (node.id === rootId || node.parentId === rootId) return true;
+      return Array.isArray(node.upstreamChain) && node.upstreamChain.includes(rootId);
+    };
+    nodes.forEach((node, id) => {
+      if (id === rootId || isDescendant(node)) {
+        nodeIds.add(id);
+        if (node.parentEdgeId) edgeIds.add(String(node.parentEdgeId));
+      }
+    });
+    streetDts.forEach((sd, id) => {
+      if (id === rootId || isDescendant(sd)) {
+        nodeIds.add(id);
+        edgeIds.add(`SPUR-${id}`);
+      }
+    });
+    streetSpurs.forEach((spur, id) => {
+      const props = (spur && spur.properties) || {};
+      if (props.to === rootId || props.from === rootId) edgeIds.add(String(props.id || id));
+      else if (nodeIds.has(String(props.to || props.assetId || ''))) edgeIds.add(String(props.id || id));
+    });
+    edges.forEach((edge, id) => {
+      if (edge.kind === 'tie') return;
+      if (nodeIds.has(String(edge.from)) || nodeIds.has(String(edge.to))) edgeIds.add(id);
+    });
+    nodeIds.forEach((id) => {
+      const n = nodes.get(id);
+      if (n && n.parentEdgeId) edgeIds.add(String(n.parentEdgeId));
+    });
+    return { nodeIds: Array.from(nodeIds), edgeIds: Array.from(edgeIds) };
+  }
+
   window.GRIDMIND_TOPOLOGY = {
     version: '6.2-step02',
+    getDownstreamSubgraph,
     boundary,
     nodes,
     edges,

@@ -290,7 +290,12 @@
       structStack: '#b91c1c',
       structBoiler: '#64748b',
       structContainer: '#0f766e',
-      structSolar: '#1d4ed8'
+      structSolar: '#1d4ed8',
+      damageBlackout: '#475569',
+      damageMeterBlackout: '#334155',
+      damageFault: '#ef4444',
+      damageBrownout: '#f59e0b',
+      damageStructure: '#475569'
     },
     cad: {
       flowEht: '#f59e0b',
@@ -312,7 +317,12 @@
       structStack: '#b3332a',
       structBoiler: '#62778c',
       structContainer: '#0e7490',
-      structSolar: '#1565c0'
+      structSolar: '#1565c0',
+      damageBlackout: '#475569',
+      damageMeterBlackout: '#334155',
+      damageFault: '#ef4444',
+      damageBrownout: '#f59e0b',
+      damageStructure: '#475569'
     },
     night: {
       flowEht: '#fbbf24',
@@ -334,7 +344,12 @@
       structStack: '#ef4444',
       structBoiler: '#334155',
       structContainer: '#10b981',
-      structSolar: '#3b82f6'
+      structSolar: '#3b82f6',
+      damageBlackout: '#1e2430',
+      damageMeterBlackout: '#111622',
+      damageFault: '#ef4444',
+      damageBrownout: '#f59e0b',
+      damageStructure: '#1e2430'
     }
   };
   Object.keys(PALETTE_EXTRAS).forEach((mode) => {
@@ -555,21 +570,27 @@
   function buildPulseCollection(timeSeconds) {
     return {
       type: 'FeatureCollection',
-      features: pulseItems.map((item) => {
-        const cycle = ((timeSeconds / item.route.duration + item.phase) % 1 + 1) % 1;
-        const position = pointAtDistance(item.route, cycle * item.route.totalMeters);
-        return {
-          type: 'Feature',
-          properties: {
+      features: pulseItems
+        .map((item) => {
+          const damage = chaos.edgeStates.get(String(item.route.id)) || null;
+          if (damage === 'blackout') return null;
+          const cycle = ((timeSeconds / item.route.duration + item.phase) % 1 + 1) % 1;
+          const position = pointAtDistance(item.route, cycle * item.route.totalMeters);
+          const properties = {
             voltage: item.route.voltage,
             route: item.route.id
-          },
-          geometry: {
-            type: 'Point',
-            coordinates: [Math.round(position[0] * 1e6) / 1e6, Math.round(position[1] * 1e6) / 1e6]
-          }
-        };
-      })
+          };
+          if (damage) properties.damage_state = damage;
+          return {
+            type: 'Feature',
+            properties,
+            geometry: {
+              type: 'Point',
+              coordinates: [Math.round(position[0] * 1e6) / 1e6, Math.round(position[1] * 1e6) / 1e6]
+            }
+          };
+        })
+        .filter(Boolean)
     };
   }
 
@@ -623,6 +644,19 @@
     sparkSample: [],
     sparkSampleDirty: true,
     sparksPopulated: false
+  };
+
+  const chaos = {
+    active: false,
+    lastPayload: null,
+    nodeStates: new Map(),
+    edgeStates: new Map(),
+    homeStates: new Map(),
+    beacons: [],
+    shockwaves: [],
+    animRaf: 0,
+    beaconT: 0,
+    restamping: false
   };
 
   const SPARK_MAX_COUNT = 600;
@@ -780,6 +814,9 @@
       const buildingId = String(
         props.buildingId || props.assetId || feature.id || `${start[0]},${start[1]}`
       );
+      if (props.damage_state === 'blackout' || chaos.homeStates.get(buildingId) === 'blackout') {
+        continue;
+      }
       const hash = hashFlowKey(buildingId);
       buckets[row * SPARK_GRID_COLS + col].push({
         dropId: String(feature.id || `DROP-${buildingId}`),
@@ -831,6 +868,7 @@
     const features = [];
     for (let i = 0; i < sample.length; i += 1) {
       const item = sample[i];
+      if (chaos.homeStates.get(item.buildingId) === 'blackout') continue;
       const progress = sparkProgressAt(item.phase, timeSeconds);
       if (progress < SPARK_START_VISIBLE_PROGRESS) continue;
       const lng = item.start[0] + (item.end[0] - item.start[0]) * progress;
@@ -1868,9 +1906,45 @@
     };
   }
 
-  function stateLineColor(baseColor) {
+  function damageLineColor(palette, fallback) {
     return [
       'case',
+      ['==', ['get', 'damage_state'], 'fault'],
+      palette.damageFault || '#ef4444',
+      ['==', ['get', 'damage_state'], 'brownout'],
+      palette.damageBrownout || '#f59e0b',
+      ['==', ['get', 'damage_state'], 'blackout'],
+      palette.damageBlackout || '#475569',
+      fallback
+    ];
+  }
+
+  function damageLineOpacity(palette, baseOpacity, healthyOpacity) {
+    return [
+      'case',
+      ['==', ['get', 'damage_state'], 'blackout'],
+      0.45,
+      ['==', ['get', 'damage_state'], 'fault'],
+      1,
+      ['==', ['get', 'damage_state'], 'brownout'],
+      0.9,
+      baseOpacity !== undefined ? baseOpacity : healthyOpacity !== undefined ? healthyOpacity : 1
+    ];
+  }
+
+  function damageFilter() {
+    return ['!=', ['get', 'damage_state'], 'blackout'];
+  }
+
+  function stateLineColor(baseColor, palette) {
+    return [
+      'case',
+      ['==', ['get', 'damage_state'], 'fault'],
+      '#ef4444',
+      ['==', ['get', 'damage_state'], 'brownout'],
+      '#f59e0b',
+      ['==', ['get', 'damage_state'], 'blackout'],
+      (palette && palette.damageBlackout) || '#475569',
       ['==', ['feature-state', 'status'], 'fault'],
       '#ef4444',
       ['==', ['feature-state', 'status'], 'overload'],
@@ -1884,6 +1958,12 @@
   function stateLineOpacity(baseOpacity) {
     return [
       'case',
+      ['==', ['get', 'damage_state'], 'blackout'],
+      0.45,
+      ['==', ['get', 'damage_state'], 'fault'],
+      1,
+      ['==', ['get', 'damage_state'], 'brownout'],
+      0.92,
       ['==', ['feature-state', 'status'], 'outage'],
       0.25,
       ['==', ['feature-state', 'status'], 'fault'],
@@ -1912,7 +1992,9 @@
         'line-join': 'round'
       },
       paint: {
-        'line-color': opts.tie ? palette.tie : stateLineColor(palette[opts.colorKey]),
+        'line-color': opts.tie
+          ? damageLineColor(palette, palette.tie)
+          : stateLineColor(palette[opts.colorKey], palette),
         'line-width': opts.width,
         'line-opacity': opts.tie ? 0.96 : stateLineOpacity(opts.opacity === undefined ? 0.95 : opts.opacity)
       }
@@ -1920,6 +2002,12 @@
     if (opts.tie) {
       layer.paint['line-color'] = [
         'case',
+        ['==', ['get', 'damage_state'], 'fault'],
+        '#ef4444',
+        ['==', ['get', 'damage_state'], 'brownout'],
+        '#f59e0b',
+        ['==', ['get', 'damage_state'], 'blackout'],
+        palette.damageBlackout,
         ['==', ['feature-state', 'status'], 'fault'],
         '#ef4444',
         ['==', ['feature-state', 'status'], 'outage'],
@@ -1938,38 +2026,47 @@
       source: 'grid-structures',
       paint: {
         'fill-extrusion-color': [
-          'match',
-          ['get', 'tone'],
-          'pad',
-          palette.structPad,
-          'building',
-          palette.structBuilding,
-          'transformer',
-          palette.structTransformer,
-          'gantry',
-          palette.structGantry,
-          'stack',
-          palette.structStack,
-          'boiler',
-          palette.structBoiler,
-          'container',
-          palette.structContainer,
-          'solar',
-          palette.structSolar,
+          'case',
+          ['==', ['get', 'damage_state'], 'fault'],
+          palette.damageFault,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          palette.damageBrownout,
+          ['==', ['get', 'damage_state'], 'blackout'],
+          palette.damageStructure,
           [
             'match',
-            ['get', 'group'],
-            'plants',
-            palette.footprints.plants,
-            'eht',
-            palette.footprints.eht,
-            'sub110',
-            palette.footprints.sub110,
-            'dist33',
-            palette.footprints.dist33,
-            'der',
-            palette.footprints.der,
-            palette.footprints.eht
+            ['get', 'tone'],
+            'pad',
+            palette.structPad,
+            'building',
+            palette.structBuilding,
+            'transformer',
+            palette.structTransformer,
+            'gantry',
+            palette.structGantry,
+            'stack',
+            palette.structStack,
+            'boiler',
+            palette.structBoiler,
+            'container',
+            palette.structContainer,
+            'solar',
+            palette.structSolar,
+            [
+              'match',
+              ['get', 'group'],
+              'plants',
+              palette.footprints.plants,
+              'eht',
+              palette.footprints.eht,
+              'sub110',
+              palette.footprints.sub110,
+              'dist33',
+              palette.footprints.dist33,
+              'der',
+              palette.footprints.der,
+              palette.footprints.eht
+            ]
           ]
         ],
         'fill-extrusion-height': ['get', 'height'],
@@ -2003,19 +2100,27 @@
       id: 'grid-animated-flow',
       type: 'circle',
       source: 'grid-flow',
+      filter: damageFilter(),
       paint: {
         'circle-color': [
-          'match',
-          ['get', 'voltage'],
-          '400',
-          palette.line400,
-          '230',
-          palette.line230,
-          '110',
-          palette.line110,
-          '33',
-          palette.line33,
-          palette.line11
+          'case',
+          ['==', ['get', 'damage_state'], 'fault'],
+          palette.damageFault,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          palette.damageBrownout,
+          [
+            'match',
+            ['get', 'voltage'],
+            '400',
+            palette.line400,
+            '230',
+            palette.line230,
+            '110',
+            palette.line110,
+            '33',
+            palette.line33,
+            palette.line11
+          ]
         ],
         'circle-radius': widthExpression([10.8, 1.7, 12.4, 2.2, 14.2, 2.8, 16, 3.2]),
         'circle-stroke-color': palette.casing,
@@ -2037,14 +2142,17 @@
         'line-join': 'round'
       },
       paint: {
-        'line-color': [
-          'case',
-          ['get', 'metered'],
-          palette.dropMetered,
-          palette.dropUnmetered
-        ],
+        'line-color': damageLineColor(
+          palette,
+          [
+            'case',
+            ['get', 'metered'],
+            palette.dropMetered,
+            palette.dropUnmetered
+          ]
+        ),
         'line-width': palette.dropWidth,
-        'line-opacity': palette.dropOpacity
+        'line-opacity': damageLineOpacity(palette, palette.dropOpacity)
       }
     };
   }
@@ -2058,6 +2166,12 @@
       paint: {
         'circle-color': [
           'case',
+          ['==', ['get', 'damage_state'], 'fault'],
+          palette.damageFault,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          palette.damageBrownout,
+          ['==', ['get', 'damage_state'], 'blackout'],
+          palette.damageMeterBlackout,
           ['get', 'metered'],
           palette.meterMetered,
           palette.meterUnmetered
@@ -2065,7 +2179,16 @@
         'circle-radius': widthExpression([15.0, 2.2, 16.2, 2.9, 17.5, 3.4]),
         'circle-stroke-color': palette.casing,
         'circle-stroke-width': 0.9,
-        'circle-opacity': 1
+        'circle-opacity': [
+          'case',
+          ['==', ['get', 'damage_state'], 'blackout'],
+          0.55,
+          ['==', ['get', 'damage_state'], 'fault'],
+          1,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          0.92,
+          1
+        ]
       }
     };
   }
@@ -2080,6 +2203,12 @@
       paint: {
         'circle-color': [
           'case',
+          ['==', ['get', 'damage_state'], 'fault'],
+          '#ef4444',
+          ['==', ['get', 'damage_state'], 'brownout'],
+          '#f59e0b',
+          ['==', ['get', 'damage_state'], 'blackout'],
+          palette.damageMeterBlackout,
           ['==', ['feature-state', 'status'], 'fault'],
           '#ef4444',
           ['==', ['feature-state', 'status'], 'overload'],
@@ -2093,7 +2222,12 @@
         'circle-radius': widthExpression([12.6, 1.5, 14.0, 2.4, 16.0, 3.2, 17.0, 3.8]),
         'circle-stroke-color': palette.casing,
         'circle-stroke-width': widthExpression([12.6, 0.45, 14.0, 0.7, 16.0, 0.9]),
-        'circle-opacity': 0.95,
+        'circle-opacity': [
+          'case',
+          ['==', ['get', 'damage_state'], 'blackout'],
+          0.58,
+          0.95
+        ],
         'circle-pitch-alignment': 'viewport'
       }
     };
@@ -2142,7 +2276,7 @@
         'symbol-sort-key': ['get', 'rank']
       },
       paint: {
-        'text-color': palette.labelColor,
+        'text-color': damageLineColor(palette, palette.labelColor),
         'text-halo-color': palette.labelHalo,
         'text-halo-width': 1.4,
         'text-halo-blur': 0.45,
@@ -2237,10 +2371,10 @@
       id,
       type: 'line',
       source: sourceId || 'grid-edges',
-      filter,
+      filter: ['all', filter, damageFilter()],
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
       paint: {
-        'line-color': color,
+        'line-color': damageLineColor(palette, color),
         'line-width': width,
         'line-dasharray': phases[0],
         'line-opacity': opacity
@@ -2253,19 +2387,27 @@
       id: 'grid-flow-comets',
       type: 'circle',
       source: 'grid-flow',
+      filter: damageFilter(),
       paint: {
         'circle-color': [
-          'match',
-          ['get', 'voltage'],
-          '400',
-          palette.line400,
-          '230',
-          palette.line230,
-          '110',
-          palette.line110,
-          '33',
-          palette.line33,
-          palette.line11
+          'case',
+          ['==', ['get', 'damage_state'], 'fault'],
+          palette.damageFault,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          palette.damageBrownout,
+          [
+            'match',
+            ['get', 'voltage'],
+            '400',
+            palette.line400,
+            '230',
+            palette.line230,
+            '110',
+            palette.line110,
+            '33',
+            palette.line33,
+            palette.line11
+          ]
         ],
         'circle-radius': widthExpression([10.8, 3.4, 13, 4.0, 15, 4.6]),
         'circle-blur': 0.42,
@@ -2300,14 +2442,18 @@
       type: 'line',
       source: 'grid-building-drops',
       minzoom: 15.0,
+      filter: damageFilter(),
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
       paint: {
-        'line-color': [
-          'case',
-          ['get', 'metered'],
-          palette.dropFlowMetered,
-          palette.dropFlowUnmetered
-        ],
+        'line-color': damageLineColor(
+          palette,
+          [
+            'case',
+            ['get', 'metered'],
+            palette.dropFlowMetered,
+            palette.dropFlowUnmetered
+          ]
+        ),
         'line-width': palette.dropFlowWidth,
         'line-dasharray': DASH_PHASES.drops[0],
         'line-opacity': palette.dropFlowOpacity
@@ -2350,9 +2496,14 @@
       type: 'circle',
       source: 'grid-building-meters',
       minzoom: 15.0,
+      filter: damageFilter(),
       paint: {
         'circle-color': [
           'case',
+          ['==', ['get', 'damage_state'], 'fault'],
+          palette.damageFault,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          palette.damageBrownout,
           ['get', 'metered'],
           palette.meterMetered,
           palette.meterUnmetered
@@ -2373,9 +2524,17 @@
       minzoom: 15.0,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': palette.street415,
+        'line-color': damageLineColor(palette, palette.street415),
         'line-width': palette.street415Width,
-        'line-opacity': palette.street415Opacity
+        'line-opacity': ['case',
+          ['==', ['get', 'damage_state'], 'blackout'],
+          0.45,
+          ['==', ['get', 'damage_state'], 'fault'],
+          0.96,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          0.9,
+          palette.street415Opacity
+        ]
       }
     };
   }
@@ -2388,10 +2547,18 @@
       minzoom: 14.2,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': palette.line11,
+        'line-color': damageLineColor(palette, palette.line11),
         'line-width': widthExpression([14.2, 1.1, 15.6, 1.5, 17.0, 1.9]),
         'line-dasharray': [1.6, 1.0],
-        'line-opacity': 0.72
+        'line-opacity': ['case',
+          ['==', ['get', 'damage_state'], 'blackout'],
+          0.45,
+          ['==', ['get', 'damage_state'], 'fault'],
+          1,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          0.92,
+          0.72
+        ]
       }
     };
   }
@@ -2404,15 +2571,24 @@
       minzoom: 14.2,
       paint: {
         'fill-extrusion-color': [
-          'match',
-          ['get', 'tone'],
-          'pad',
-          palette.structGantry,
-          'transformer',
-          palette.streetDt,
-          'gantry',
-          palette.structPad,
-          palette.streetDt
+          'case',
+          ['==', ['get', 'damage_state'], 'fault'],
+          palette.damageFault,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          palette.damageBrownout,
+          ['==', ['get', 'damage_state'], 'blackout'],
+          palette.damageStructure,
+          [
+            'match',
+            ['get', 'tone'],
+            'pad',
+            palette.structGantry,
+            'transformer',
+            palette.streetDt,
+            'gantry',
+            palette.structPad,
+            palette.streetDt
+          ]
         ],
         'fill-extrusion-height': ['get', 'height'],
         'fill-extrusion-base': ['get', 'base'],
@@ -2422,7 +2598,7 @@
     };
   }
 
-  function buildStreetDtDotsLayer() {
+  function buildStreetDtDotsLayer(palette) {
     return {
       id: 'grid-street-dt-dots',
       type: 'circle',
@@ -2430,11 +2606,20 @@
       minzoom: 14.2,
       maxzoom: 16.0,
       paint: {
-        'circle-color': '#f59e0b',
+        'circle-color': [
+          'case',
+          ['==', ['get', 'damage_state'], 'fault'],
+          palette.damageFault,
+          ['==', ['get', 'damage_state'], 'brownout'],
+          palette.damageBrownout,
+          ['==', ['get', 'damage_state'], 'blackout'],
+          palette.damageBlackout,
+          '#f59e0b'
+        ],
         'circle-radius': widthExpression([14.2, 2.5, 16.0, 4.2]),
         'circle-stroke-color': '#1e293b',
         'circle-stroke-width': 1,
-        'circle-opacity': 0.96,
+        'circle-opacity': ['case', ['==', ['get', 'damage_state'], 'blackout'], 0.55, 0.96],
         'circle-stroke-opacity': 0.9
       }
     };
@@ -2455,7 +2640,9 @@
         'icon-pitch-alignment': 'viewport',
         'symbol-sort-key': ['get', 'rank']
       },
-      paint: { 'icon-opacity': 1 }
+      paint: {
+        'icon-opacity': ['case', ['==', ['get', 'damage_state'], 'blackout'], 0.35, 1]
+      }
     };
   }
 
@@ -2481,11 +2668,450 @@
         'symbol-sort-key': ['get', 'rank']
       },
       paint: {
-        'text-color': palette.labelColor,
+        'text-color': damageLineColor(palette, palette.labelColor),
         'text-halo-color': palette.labelHalo,
         'text-halo-width': 1.6,
         'text-opacity': 0.98
       }
+    };
+  }
+
+  function buildFaultShockwaveLayer() {
+    return {
+      id: 'grid-fault-shockwaves',
+      type: 'line',
+      source: 'grid-fault-shockwaves',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#ef4444',
+        'line-width': 2.8,
+        'line-opacity': ['coalesce', ['get', 'opacity'], 0.8]
+      }
+    };
+  }
+
+  function buildFaultBeaconRingLayer() {
+    return {
+      id: 'grid-fault-beacons-ring',
+      type: 'circle',
+      source: 'grid-fault-beacons',
+      paint: {
+        'circle-color': 'rgba(239, 68, 68, 0)',
+        'circle-radius': 18,
+        'circle-stroke-color': '#ef4444',
+        'circle-stroke-width': 2.2,
+        'circle-stroke-opacity': 0.72,
+        'circle-opacity': 0,
+        'circle-pitch-alignment': 'viewport'
+      }
+    };
+  }
+
+  function buildFaultBeaconLayer() {
+    return {
+      id: 'grid-fault-beacons',
+      type: 'circle',
+      source: 'grid-fault-beacons',
+      paint: {
+        'circle-color': '#ef4444',
+        'circle-radius': 7,
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 1.8,
+        'circle-opacity': 0.95,
+        'circle-stroke-opacity': 0.96,
+        'circle-pitch-alignment': 'viewport'
+      }
+    };
+  }
+
+  const CHAOS_MODE_RANK = { brownout: 1, fault: 2, blackout: 3 };
+
+  function cloneFeatureWithState(feature, state) {
+    const props = { ...(feature.properties || {}) };
+    if (state) props.damage_state = state;
+    else delete props.damage_state;
+    return {
+      type: 'Feature',
+      id: feature.id,
+      properties: props,
+      geometry: feature.geometry
+    };
+  }
+
+  function chaosNodeCoordinates(id) {
+    if (!id) return null;
+    const node = topology.getNode(id) || (topology.streetDts && topology.streetDts.get(id));
+    if (node) {
+      if (Array.isArray(node.coordinates) && node.coordinates.length >= 2) {
+        return [Number(node.coordinates[0]), Number(node.coordinates[1])];
+      }
+      if (Number.isFinite(node.lng) && Number.isFinite(node.lat)) return [node.lng, node.lat];
+    }
+    const asset = assetById.get(String(id));
+    if (asset && Array.isArray(asset.coordinates) && asset.coordinates.length >= 2) {
+      return [Number(asset.coordinates[0]), Number(asset.coordinates[1])];
+    }
+    const info = connector && typeof connector.getBuildingInfoById === 'function' ? connector.getBuildingInfoById(String(id)) : null;
+    if (info && Array.isArray(info.coordinates) && info.coordinates.length >= 2) {
+      return [Number(info.coordinates[0]), Number(info.coordinates[1])];
+    }
+    return null;
+  }
+
+  function restampChaosStaticSources() {
+    if (!map || !state.styleReady) return;
+    const edgeSource = map.getSource('grid-edges');
+    if (edgeSource) {
+      const features = (dist.edges.features || []).map((feature) => {
+        const p = feature.properties || {};
+        const st = chaos.edgeStates.get(String(p.id || feature.id || ''));
+        return cloneFeatureWithState(feature, st || null);
+      });
+      try {
+        edgeSource.setData({ type: 'FeatureCollection', features });
+      } catch (error) {
+        // Ignore transient source update failures.
+      }
+    }
+    const nodeSource = map.getSource('grid-network-nodes');
+    if (nodeSource) {
+      const features = (NETWORK_NODE_FC.features || []).map((feature) => {
+        const p = feature.properties || {};
+        const st = chaos.nodeStates.get(String(p.id || feature.id || ''));
+        return cloneFeatureWithState(feature, st || null);
+      });
+      try {
+        nodeSource.setData({ type: 'FeatureCollection', features });
+      } catch (error) {
+        // Ignore transient source update failures.
+      }
+    }
+    const structSource = map.getSource('grid-structures');
+    if (structSource) {
+      const features = (dist.structures.features || []).map((feature) => {
+        const p = feature.properties || {};
+        const st = chaos.nodeStates.get(String(p.assetId || p.id || feature.id || ''));
+        return cloneFeatureWithState(feature, st || null);
+      });
+      try {
+        structSource.setData({ type: 'FeatureCollection', features });
+      } catch (error) {
+        // Ignore transient source update failures.
+      }
+    }
+  }
+
+  function restampDynamicChaosSources() {
+    if (!map || !state.styleReady) return;
+    if (chaos.restamping) return;
+    chaos.restamping = true;
+    try {
+      const dropSource = map.getSource('grid-building-drops');
+      const dropData = dropSource && dropSource._data ? dropSource._data : null;
+      const dropFeatures = dropData && Array.isArray(dropData.features) ? dropData.features : [];
+      const CELL = 0.00035;
+      const anchorCells = new Map();
+      const addAnchor = (coord, st) => {
+        if (!st || !Array.isArray(coord) || !Number.isFinite(coord[0]) || !Number.isFinite(coord[1])) return;
+        const cx = Math.floor(coord[0] / CELL);
+        const cy = Math.floor(coord[1] / CELL);
+        const key = `${cx}:${cy}`;
+        let bucket = anchorCells.get(key);
+        if (!bucket) {
+          bucket = [];
+          anchorCells.set(key, bucket);
+        }
+        bucket.push(st);
+      };
+      if (chaos.homeStates.size || chaos.nodeStates.size) {
+        const dropByBuilding = new Map();
+        dropFeatures.forEach((feature) => {
+          const p = feature.properties || {};
+          const coords = feature.geometry && feature.geometry.coordinates;
+          if (p.buildingId && Array.isArray(coords) && coords[0]) {
+            dropByBuilding.set(String(p.buildingId), coords[0]);
+          }
+        });
+        chaos.homeStates.forEach((st, buildingId) => {
+          const coord = dropByBuilding.get(String(buildingId));
+          if (coord) addAnchor(coord, st);
+        });
+        chaos.nodeStates.forEach((st, nodeId) => {
+          const coord = chaosNodeCoordinates(nodeId);
+          if (coord) addAnchor(coord, st);
+        });
+      }
+      const mainFeatureState = (feature) => {
+        const p = feature.properties || {};
+        if (p.kind === 'street_dt_tap') {
+          return chaos.nodeStates.get(String(p.assetId || p.dtId || '')) || null;
+        }
+        const coords = feature.geometry && feature.geometry.coordinates;
+        if (!Array.isArray(coords) || !anchorCells.size) return null;
+        let best = null;
+        for (let i = 0; i < coords.length; i += 1) {
+          const pt = coords[i];
+          if (!Array.isArray(pt) || pt.length < 2) continue;
+          const cx = Math.floor(pt[0] / CELL);
+          const cy = Math.floor(pt[1] / CELL);
+          for (let dx = -1; dx <= 1; dx += 1) {
+            for (let dy = -1; dy <= 1; dy += 1) {
+              const bucket = anchorCells.get(`${cx + dx}:${cy + dy}`);
+              if (!bucket) continue;
+              for (let k = 0; k < bucket.length; k += 1) {
+                const st = bucket[k];
+                if (!best || (CHAOS_MODE_RANK[st] || 0) > (CHAOS_MODE_RANK[best] || 0)) best = st;
+              }
+            }
+          }
+          if (best === 'blackout') break;
+        }
+        return best;
+      };
+      const restampSource = (id, stateFn) => {
+        const source = map.getSource(id);
+        if (!source || !source._data || !Array.isArray(source._data.features)) return;
+        const features = source._data.features.map((feature) =>
+          cloneFeatureWithState(feature, stateFn(feature))
+        );
+        try {
+          source.setData({ type: 'FeatureCollection', features });
+        } catch (error) {
+          // Ignore transient source update failures.
+        }
+      };
+      const homeState = (feature) => {
+        const p = feature.properties || {};
+        return (
+          chaos.homeStates.get(String(p.buildingId || '')) ||
+          chaos.nodeStates.get(String(p.streetDtId || p.dtId || '')) ||
+          null
+        );
+      };
+      restampSource('grid-building-drops', homeState);
+      restampSource('grid-building-meters', homeState);
+      restampSource('grid-street-415v-mains', mainFeatureState);
+      restampSource('grid-street-dt-nodes', (feature) => {
+        const p = feature.properties || {};
+        return chaos.nodeStates.get(String(p.id || feature.id || '')) || null;
+      });
+      restampSource('grid-street-dt-3d', (feature) => {
+        const p = feature.properties || {};
+        return chaos.nodeStates.get(String(p.assetId || p.id || feature.id || '')) || null;
+      });
+      restampSource('grid-street-dt-spurs', (feature) => {
+        const p = feature.properties || {};
+        return (
+          chaos.edgeStates.get(String(p.id || feature.id || '')) ||
+          chaos.nodeStates.get(String(p.to || p.assetId || '')) ||
+          null
+        );
+      });
+      updateFlow11kvSource();
+    } finally {
+      chaos.restamping = false;
+    }
+  }
+
+  function updateChaosBeaconsSource() {
+    if (!map) return;
+    const source = map.getSource('grid-fault-beacons');
+    if (!source) return;
+    const features = chaos.beacons
+      .filter((b) => b && Array.isArray(b.coordinates) && b.coordinates.length >= 2)
+      .map((b) => ({
+        type: 'Feature',
+        id: b.id,
+        properties: {
+          id: b.id,
+          assetId: b.assetId || '',
+          toolId: b.toolId || '',
+          label: b.label || '',
+          mode: b.mode || 'fault'
+        },
+        geometry: { type: 'Point', coordinates: [b.coordinates[0], b.coordinates[1]] }
+      }));
+    try {
+      source.setData({ type: 'FeatureCollection', features });
+    } catch (error) {
+      // Ignore transient source update failures.
+    }
+  }
+
+  function shockwaveRingCoordinates(center, radiusM, segments) {
+    const count = segments || 56;
+    const lat = center[1];
+    const cosLat = Math.max(0.1, Math.cos((lat * Math.PI) / 180));
+    const dLat = radiusM / 110700;
+    const dLng = radiusM / (111320 * cosLat);
+    const ring = [];
+    for (let i = 0; i <= count; i += 1) {
+      const angle = (i / count) * Math.PI * 2;
+      ring.push([
+        Math.round((center[0] + Math.cos(angle) * dLng) * 1e6) / 1e6,
+        Math.round((center[1] + Math.sin(angle) * dLat) * 1e6) / 1e6
+      ]);
+    }
+    return ring;
+  }
+
+  function updateChaosShockwaves(now) {
+    if (!map) return;
+    const source = map.getSource('grid-fault-shockwaves');
+    if (!source) return;
+    if (!chaos.shockwaves.length) {
+      if (source._data && Array.isArray(source._data.features) && source._data.features.length) {
+        try {
+          source.setData(EMPTY_FC);
+        } catch (error) {
+          // Ignore transient source update failures.
+        }
+      }
+      return;
+    }
+    const features = [];
+    chaos.shockwaves = chaos.shockwaves.filter((sw) => {
+      const age = now - sw.start;
+      if (age >= sw.duration) return false;
+      const progress = Math.max(0, Math.min(1, age / sw.duration));
+      const ease = 1 - Math.pow(1 - progress, 2.2);
+      const radius = 14 + 235 * ease;
+      const opacity = 0.9 * Math.pow(1 - progress, 1.35);
+      features.push({
+        type: 'Feature',
+        id: sw.id,
+        properties: {
+          id: sw.id,
+          mode: sw.mode || 'blackout',
+          progress: Math.round(progress * 1000) / 1000,
+          opacity: Math.round(opacity * 1000) / 1000
+        },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [shockwaveRingCoordinates(sw.coordinates, radius, 56)]
+        }
+      });
+      return true;
+    });
+    try {
+      source.setData({ type: 'FeatureCollection', features });
+    } catch (error) {
+      // Ignore transient source update failures.
+    }
+  }
+
+  function chaosAnimTick(now) {
+    chaos.animRaf = 0;
+    if (!map || !state.mapReady) return;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 230);
+    try {
+      if (map.getLayer('grid-fault-beacons')) {
+        map.setPaintProperty('grid-fault-beacons', 'circle-radius', +(6.4 + 2.6 * pulse).toFixed(2));
+        map.setPaintProperty('grid-fault-beacons', 'circle-opacity', +(0.82 + 0.18 * pulse).toFixed(3));
+      }
+      if (map.getLayer('grid-fault-beacons-ring')) {
+        map.setPaintProperty('grid-fault-beacons-ring', 'circle-radius', +(16 + 10 * pulse).toFixed(2));
+        map.setPaintProperty(
+          'grid-fault-beacons-ring',
+          'circle-stroke-opacity',
+          +(0.74 - 0.48 * pulse).toFixed(3)
+        );
+      }
+    } catch (error) {
+      // Ignore transient style transition errors.
+    }
+    updateChaosShockwaves(now);
+    if (chaos.beacons.length || chaos.shockwaves.length) {
+      chaos.animRaf = window.requestAnimationFrame(chaosAnimTick);
+    }
+  }
+
+  function startChaosAnim() {
+    if (!map || !state.mapReady) return;
+    if (!chaos.beacons.length && !chaos.shockwaves.length) return;
+    if (chaos.animRaf) {
+      window.cancelAnimationFrame(chaos.animRaf);
+      chaos.animRaf = 0;
+    }
+    chaosAnimTick(performance.now());
+  }
+
+  function chaosStaticSignature() {
+    const nodes = Array.from(chaos.nodeStates.entries())
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+      .map((x) => `${x[0]}:${x[1]}`)
+      .join('|');
+    const edges = Array.from(chaos.edgeStates.entries())
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+      .map((x) => `${x[0]}:${x[1]}`)
+      .join('|');
+    return `${chaos.active ? '1' : '0'}::${nodes}::${edges}`;
+  }
+
+  function applyChaosDamage(payload, options) {
+    const opts = options || {};
+    if (!payload || typeof payload !== 'object') return { active: false };
+    chaos.lastPayload = payload;
+    chaos.active = Boolean(payload.active);
+    chaos.nodeStates = new Map(Object.entries(payload.nodes || {}));
+    chaos.edgeStates = new Map(Object.entries(payload.edges || {}));
+    chaos.homeStates = new Map(Object.entries(payload.homes || {}));
+    chaos.beacons = Array.isArray(payload.beacons)
+      ? payload.beacons.filter((b) => b && Array.isArray(b.coordinates))
+      : [];
+    if (!chaos.active) {
+      chaos.beacons = [];
+      chaos.shockwaves = [];
+    } else if (opts.clearShockwaves) {
+      chaos.shockwaves = [];
+    }
+    if (!opts.restyleOnly && Array.isArray(payload.shockwaves)) {
+      const now = performance.now();
+      payload.shockwaves.forEach((sw, idx) => {
+        if (!sw || !Array.isArray(sw.coordinates)) return;
+        const lng = Number(sw.coordinates[0]);
+        const lat = Number(sw.coordinates[1]);
+        if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
+        chaos.shockwaves.push({
+          id: sw.id || `SHOCK-${now}-${idx}`,
+          coordinates: [lng, lat],
+          mode: sw.mode || 'blackout',
+          start: now,
+          duration: 1400
+        });
+      });
+      if (chaos.shockwaves.length > 24) chaos.shockwaves = chaos.shockwaves.slice(-24);
+    } else if (opts.restyleOnly) {
+      chaos.shockwaves = [];
+    }
+    if (!chaos.active) chaos.shockwaves = [];
+
+    if (opts.restyleOnly) chaos.staticSig = '';
+    const sig = chaosStaticSignature();
+    if (sig !== chaos.staticSig) {
+      restampChaosStaticSources();
+      chaos.staticSig = sig;
+    }
+    restampDynamicChaosSources();
+    updateChaosBeaconsSource();
+    flowAnim.sparkSampleDirty = true;
+    if (map && state.mapReady) {
+      try {
+        setPulseData(performance.now() / 1000);
+        if (state.layers.flow && state.layers.drops415) {
+          updateHomeFlowSparks(performance.now() / 1000);
+        }
+      } catch (error) {
+        // Ignore transient flow updates.
+      }
+    }
+    startChaosAnim();
+    return {
+      active: chaos.active,
+      nodeCount: chaos.nodeStates.size,
+      edgeCount: chaos.edgeStates.size,
+      homeCount: chaos.homeStates.size,
+      beaconCount: chaos.beacons.length
     };
   }
 
@@ -2554,6 +3180,8 @@
     ensureSource('grid-street-dt-nodes', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
     ensureSource('grid-street-dt-3d', { type: 'geojson', data: EMPTY_FC, tolerance: 0.4 });
     ensureSource('grid-street-dt-spurs', { type: 'geojson', data: EMPTY_FC, tolerance: 0.4 });
+    ensureSource('grid-fault-shockwaves', { type: 'geojson', data: EMPTY_FC, tolerance: 0.2 });
+    ensureSource('grid-fault-beacons', { type: 'geojson', data: EMPTY_FC, tolerance: 0.1 });
 
     function addTop(layer) {
       map.addLayer(layer);
@@ -2682,11 +3310,15 @@
     addTop(buildAssetMarkersLayer(palette));
     addTop(buildAssetLabelsLayer(palette));
     // 33-35. Street transformer dots / labels + compact badges (icons placed first)
-    addTop(buildStreetDtDotsLayer());
+    addTop(buildStreetDtDotsLayer(palette));
     addTop(buildStreetDtLabelsLayer(palette));
     addTop(buildStreetDtMarkersLayer(palette));
     // 35. FLISR tie badges
     addTop(buildTieLabelsLayer());
+    // 36-38. Chaos fault shockwaves + pulsing fault beacons (strictly top-most)
+    addTop(buildFaultShockwaveLayer());
+    addTop(buildFaultBeaconRingLayer());
+    addTop(buildFaultBeaconLayer());
 
     flowAnim.sparksPopulated = false;
     flowAnim.sparkSample = [];
@@ -2697,6 +3329,9 @@
     restoreSelectionVisuals();
     applyFlowDashStep(0);
     syncFlowAnimations();
+    if (chaos.lastPayload) {
+      applyChaosDamage(chaos.lastPayload, { restyleOnly: true });
+    }
     if (connector) connector.forceRefresh();
   }
 
@@ -3024,17 +3659,33 @@
         console.warn('[GRIDMIND] telemetry close failed', error);
       }
     }
+    const chaosApi = window.GRIDMIND_CHAOS;
+    if (chaosApi && typeof chaosApi.closeDock === 'function') {
+      try {
+        chaosApi.closeDock();
+      } catch (error) {
+        console.warn('[GRIDMIND] destruction dock close failed', error);
+      }
+    }
   }
 
   function openTelemetryForSelection() {
-    const telemetry = window.GRIDMIND_TELEMETRY;
-    if (!telemetry || typeof telemetry.open !== 'function') return;
     const selection = getSelectedAsset();
-    if (!selection) return;
-    try {
-      telemetry.open(selection);
-    } catch (error) {
-      console.warn('[GRIDMIND] telemetry open failed', error);
+    const telemetry = window.GRIDMIND_TELEMETRY;
+    if (telemetry && typeof telemetry.open === 'function' && selection) {
+      try {
+        telemetry.open(selection);
+      } catch (error) {
+        console.warn('[GRIDMIND] telemetry open failed', error);
+      }
+    }
+    const chaosApi = window.GRIDMIND_CHAOS;
+    if (chaosApi && typeof chaosApi.openForSelection === 'function' && selection) {
+      try {
+        chaosApi.openForSelection(selection);
+      } catch (error) {
+        console.warn('[GRIDMIND] destruction dock open failed', error);
+      }
     }
   }
 
@@ -4055,12 +4706,23 @@
   function updateFlow11kvSource() {
     const source = map && map.getSource('grid-flow-11kv');
     if (!source) return;
-    const static11 = (dist.edges.features || []).filter(
-      (feature) => String((feature.properties || {}).voltage) === '11'
-    );
+    const static11 = (dist.edges.features || [])
+      .filter((feature) => String((feature.properties || {}).voltage) === '11')
+      .map((feature) => {
+        const p = feature.properties || {};
+        const st = chaos.edgeStates.get(String(p.id || feature.id || ''));
+        return st ? { ...feature, properties: { ...p, damage_state: st } } : feature;
+      });
     const spurs =
       state.lastSpurs && Array.isArray(state.lastSpurs.features) ? state.lastSpurs.features : [];
-    source.setData({ type: 'FeatureCollection', features: [...static11, ...spurs] });
+    const stampedSpurs = spurs.map((feature) => {
+      const p = feature.properties || {};
+      const st =
+        chaos.edgeStates.get(String(p.id || feature.id || '')) ||
+        chaos.nodeStates.get(String(p.to || p.assetId || ''));
+      return st ? { ...feature, properties: { ...p, damage_state: st } } : feature;
+    });
+    source.setData({ type: 'FeatureCollection', features: [...static11, ...stampedSpurs] });
   }
 
   function handleSpursUpdate(spurCollection) {
@@ -4071,6 +4733,18 @@
   function handleBuildingsUpdate(stats) {
     state.liveBuildingStats = stats;
     flowAnim.sparkSampleDirty = true;
+    if (chaos.active && !chaos.restamping) {
+      const chaosApi = window.GRIDMIND_CHAOS;
+      if (chaosApi && typeof chaosApi.refreshImpact === 'function') {
+        try {
+          chaosApi.refreshImpact();
+        } catch (error) {
+          restampDynamicChaosSources();
+        }
+      } else {
+        restampDynamicChaosSources();
+      }
+    }
     if (
       map &&
       state.mapReady &&
@@ -4225,6 +4899,40 @@
     },
     setAssetState,
     setEdgeState,
+    applyChaosDamage,
+    clearChaosDamage: () => {
+      const chaosApi = window.GRIDMIND_CHAOS;
+      if (chaosApi && typeof chaosApi.restoreAll === 'function') return chaosApi.restoreAll();
+      chaos.active = false;
+      chaos.lastPayload = null;
+      chaos.nodeStates = new Map();
+      chaos.edgeStates = new Map();
+      chaos.homeStates = new Map();
+      chaos.beacons = [];
+      chaos.shockwaves = [];
+      chaos.staticSig = '';
+      restampChaosStaticSources();
+      restampDynamicChaosSources();
+      updateChaosBeaconsSource();
+      updateChaosShockwaves(performance.now());
+      return { ok: true };
+    },
+    getChaosState: () => ({
+      active: chaos.active,
+      nodeCount: chaos.nodeStates.size,
+      edgeCount: chaos.edgeStates.size,
+      homeCount: chaos.homeStates.size,
+      beaconCount: chaos.beacons.length,
+      shockwaveCount: chaos.shockwaves.length,
+      beaconFeatures: (map && map.getSource('grid-fault-beacons') && map.getSource('grid-fault-beacons')._data
+        ? map.getSource('grid-fault-beacons')._data.features || []
+        : []
+      ).length,
+      shockwaveFeatures: (map && map.getSource('grid-fault-shockwaves') && map.getSource('grid-fault-shockwaves')._data
+        ? map.getSource('grid-fault-shockwaves')._data.features || []
+        : []
+      ).length
+    }),
     traceUpstream,
     clearTrace,
     setFlowAnimation,

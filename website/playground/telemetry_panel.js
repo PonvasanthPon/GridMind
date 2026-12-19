@@ -1624,13 +1624,886 @@
     return sim;
   }
 
+  function captureNaturalWaveLast(sim) {
+    const out = {};
+    if (!sim || !sim.waves) return out;
+    Object.keys(sim.waves).forEach((key) => {
+      const w = sim.waves[key];
+      if (w && Array.isArray(w.arr) && w.arr.length) out[key] = w.arr[w.arr.length - 1];
+    });
+    return out;
+  }
+
+  function restoreWaveLast(sim, saved) {
+    if (!sim || !sim.waves) return;
+    Object.keys(saved || {}).forEach((key) => {
+      const w = sim.waves[key];
+      if (w && Array.isArray(w.arr) && w.arr.length) w.arr[w.arr.length - 1] = saved[key];
+    });
+  }
+
+  function phaseCurrentFactors(ov, currentScale, imbPct) {
+    const pcs = ov && ov.phaseCurrentScale && typeof ov.phaseCurrentScale === 'object'
+      ? ov.phaseCurrentScale
+      : null;
+    const imb = Math.max(0, Number.isFinite(imbPct) ? imbPct : 2) / 100;
+    const base = {
+      r: 1 + imb * 0.62,
+      y: Math.max(0.08, 1 - imb * 0.22),
+      b: Math.max(0.08, 1 - imb * 0.4)
+    };
+    if (pcs) {
+      if (Number.isFinite(pcs.r)) base.r = pcs.r;
+      if (Number.isFinite(pcs.y)) base.y = pcs.y;
+      if (Number.isFinite(pcs.b)) base.b = pcs.b;
+    }
+    const scale = Number.isFinite(currentScale) ? Math.max(0, currentScale) : 1;
+    const residual =
+      Math.abs(base.r - 0.5 * (base.y + base.b)) + Math.abs(base.b - base.y) * 0.866;
+    const nFactor = pcs && Number.isFinite(pcs.n) ? pcs.n : residual;
+    return {
+      r: base.r * scale,
+      y: base.y * scale,
+      b: base.b * scale,
+      n: nFactor * scale
+    };
+  }
+
+  function applyFaultRuntime(sim, ov) {
+    const fa = { ...(ov.fault || {}) };
+    const m = sim.metrics || (sim.metrics = {});
+    const suite = sim.suite;
+    const phase = String(fa.phase || 'fault');
+    const tripped = Boolean(
+      ov.outage || ov.blackout || ov.breakerOpen || fa.tripped === true || fa.phase === 'trip'
+    );
+    const powerScale = Number.isFinite(ov.powerScale) ? Math.max(0, ov.powerScale) : 1;
+    const currentScale = Number.isFinite(ov.currentScale) ? Math.max(0, ov.currentScale) : 1;
+    const reqVpu = Number.isFinite(ov.voltagePu)
+      ? ov.voltagePu
+      : Number.isFinite(ov.vR) && Number.isFinite(ov.vY) && Number.isFinite(ov.vB)
+        ? (ov.vR + ov.vY + ov.vB) / 3
+        : null;
+    const thdIReq = Number.isFinite(ov.thdI) ? ov.thdI : null;
+    const thdVReq = Number.isFinite(ov.thdV) ? ov.thdV : null;
+    const freqReq = Number.isFinite(ov.frequencyHz)
+      ? ov.frequencyHz
+      : Number.isFinite(ov.freq)
+        ? ov.freq
+        : null;
+    const imbReq = Number.isFinite(ov.imbalancePct)
+      ? ov.imbalancePct
+      : Number.isFinite(ov.unbalancePct)
+        ? ov.unbalancePct
+        : Number.isFinite(ov.unbPct)
+          ? ov.unbPct
+          : null;
+    const hotReq = Number.isFinite(ov.hotSpotC)
+      ? ov.hotSpotC
+      : Number.isFinite(ov.windingTempC)
+        ? ov.windingTempC
+        : Number.isFinite(ov.tempC)
+          ? ov.tempC
+          : null;
+    const oilReq = Number.isFinite(ov.oilC)
+      ? ov.oilC
+      : Number.isFinite(ov.tempC)
+        ? ov.tempC
+        : null;
+    const baseFreq = Number.isFinite(m.frequencyHz)
+      ? m.frequencyHz
+      : Number.isFinite(m.freq)
+        ? m.freq
+        : 49.98;
+    const freqVal = freqReq !== null ? freqReq : baseFreq;
+
+    if (suite === 'plant') {
+      const rated = sim.ratedMW || 1000;
+      const baseMw = Number.isFinite(m.mw) && m.mw > 0 ? m.mw : rated * (sim.pctBase || 0.7);
+      let mw = tripped ? 0 : baseMw * powerScale;
+      let mvar = tripped ? 0 : Number.isFinite(m.mvar) ? m.mvar : baseMw * 0.36;
+      if (!tripped && Number.isFinite(ov.pf)) {
+        mvar = mw * Math.tan(Math.acos(clamp(ov.pf, 0.5, 1)));
+      }
+      if (!tripped && Number.isFinite(ov.mvarScale)) mvar *= ov.mvarScale;
+      let rvR = tripped ? 0 : Number.isFinite(ov.vR) ? ov.vR : reqVpu !== null ? reqVpu : m.vpu || 1;
+      let rvY = tripped ? 0 : Number.isFinite(ov.vY) ? ov.vY : reqVpu !== null ? reqVpu : m.vpu || 1;
+      let rvB = tripped ? 0 : Number.isFinite(ov.vB) ? ov.vB : reqVpu !== null ? reqVpu : m.vpu || 1;
+      const vavg = (rvR + rvY + rvB) / 3;
+      const S = tripped ? 0 : Math.hypot(mw, mvar);
+      const pf = S > 1e-6 ? clamp(mw / S, 0, 1) : 0;
+      const hot = hotReq !== null ? hotReq : Number.isFinite(m.hotSpotC) ? m.hotSpotC : T_AMB + 42;
+      const oil = oilReq !== null ? oilReq : Number.isFinite(m.oilC) ? m.oilC : Math.max(T_AMB, hot - 34);
+      const factors = phaseCurrentFactors(ov, tripped ? 0 : currentScale, imbReq);
+      const baseI = tripped || S <= 0 ? 0 : (S * 1000) / (Math.sqrt(3) * 400);
+      m.mw = mw;
+      m.mvar = mvar;
+      m.S = S;
+      m.pf = pf;
+      m.pct = rated > 0 ? (mw / rated) * 100 : 0;
+      m.vpu = vavg;
+      m.vR = rvR;
+      m.vY = rvY;
+      m.vB = rvB;
+      m.busKv = 400 * vavg;
+      m.hotSpotC = hot;
+      m.oilC = oil;
+      m.freq = freqVal;
+      m.frequencyHz = freqVal;
+      m.thdI = tripped ? 0 : thdIReq !== null ? thdIReq : Number.isFinite(m.thdI) ? m.thdI : 1.2;
+      m.thdV = tripped ? 0 : thdVReq !== null ? thdVReq : Number.isFinite(m.thdV) ? m.thdV : 1.4;
+      m.imbalancePct = tripped ? 0 : imbReq !== null ? imbReq : Number.isFinite(m.imbalancePct) ? m.imbalancePct : 0.25;
+      m.iMean = tripped ? 0 : baseI;
+      m.IR = tripped ? 0 : baseI * factors.r;
+      m.IY = tripped ? 0 : baseI * factors.y;
+      m.IB = tripped ? 0 : baseI * factors.b;
+      m.IN = tripped ? 0 : baseI * factors.n;
+      if (!tripped && Number.isFinite(ov.arcCurrentA) && ov.arcCurrentA > 0) {
+        const a = ov.arcCurrentA;
+        m.IR = a;
+        m.IY = a * 0.05;
+        m.IB = a * 0.04;
+        m.IN = a * 0.94;
+        m.iMean = a;
+        m.arcCurrentA = a;
+      }
+      m.currentScale = tripped ? 0 : currentScale;
+      m.breakerOpen = tripped;
+      m.outage = tripped;
+    } else if (suite === 'substation') {
+      const rated = sim.ratedMva || 16;
+      const baseS = Number.isFinite(m.sMva) && m.sMva > 0 ? m.sMva : rated * (sim.pctBase || 0.6);
+      const s = tripped ? 0 : baseS * powerScale;
+      const pf = tripped || s <= 0 ? 0 : clamp(firstFinite(ov.pf, sim.pfBase, m.pf, 0.955), 0.2, 1);
+      const p = s * pf;
+      const q = Math.sqrt(Math.max(0, s * s - p * p));
+      const emptyV = tripped ? 0 : firstFinite(reqVpu, m.vpu, 1);
+      const rvR = tripped ? 0 : firstFinite(ov.vR, emptyV + 0.0012);
+      const rvY = tripped ? 0 : firstFinite(ov.vY, emptyV - 0.0007);
+      const rvB = tripped ? 0 : firstFinite(ov.vB, emptyV - 0.0005);
+      const vavg = (rvR + rvY + rvB) / 3;
+      const hvKv = sim.hvKv || 110;
+      const lvKv = sim.lvKv || 33;
+      const hot = hotReq !== null ? hotReq : firstFinite(m.hotSpotC, T_AMB + 42);
+      const oil = oilReq !== null ? oilReq : firstFinite(m.oilC, Math.max(T_AMB, hot - 30));
+      const iRated = (rated * 1000) / (Math.sqrt(3) * lvKv);
+      const iMean = tripped || s <= 0 ? 0 : (s * 1000) / (Math.sqrt(3) * lvKv);
+      const factors = phaseCurrentFactors(ov, tripped ? 0 : currentScale, imbReq);
+      m.sMva = s;
+      m.pMw = p;
+      m.qMvar = q;
+      m.pf = pf;
+      m.loadPct = tripped ? 0 : (s / rated) * 100;
+      m.vpu = vavg;
+      m.vR = rvR;
+      m.vY = rvY;
+      m.vB = rvB;
+      m.voltageKv = vavg * hvKv;
+      m.hotSpotC = hot;
+      m.oilC = oil;
+      m.m1Risk = clamp(((hot - 55) / 40) * 100, 0, 100);
+      m.iRated = iRated;
+      m.iMean = tripped ? 0 : iMean;
+      m.IR = tripped ? 0 : iMean * factors.r;
+      m.IY = tripped ? 0 : iMean * factors.y;
+      m.IB = tripped ? 0 : iMean * factors.b;
+      m.IN = tripped ? 0 : iMean * factors.n;
+      if (!tripped && Number.isFinite(ov.arcCurrentA) && ov.arcCurrentA > 0) {
+        const a = ov.arcCurrentA;
+        m.IR = a;
+        m.IY = a * 0.05;
+        m.IB = a * 0.04;
+        m.IN = a * 0.94;
+        m.iMean = a;
+        m.arcCurrentA = a;
+      }
+      m.tap = tripped ? firstFinite(m.tap, 0) : clamp(Math.round((1 - vavg) * 24), -6, 6);
+      m.tapText = `${m.tap >= 0 ? '+' : ''}${m.tap}`;
+      m.imbalancePct = tripped ? 0 : imbReq !== null ? imbReq : firstFinite(m.imbPct, 2);
+      m.imbPct = m.imbalancePct;
+      m.thdI = tripped ? 0 : thdIReq !== null ? thdIReq : firstFinite(m.thdI, 1.1);
+      m.thdV = tripped ? 0 : thdVReq !== null ? thdVReq : firstFinite(m.thdV, 0.9);
+      m.frequencyHz = freqVal;
+      m.freq = freqVal;
+      m.currentScale = tripped ? 0 : currentScale;
+      m.breakerOpen = tripped;
+      m.outage = tripped;
+    } else if (suite === 'dt') {
+      const kva = Number(sim.kva) || 250;
+      const baseS = Number.isFinite(m.sKva) && m.sKva > 0 ? m.sKva : kva * 0.65;
+      const s = tripped ? 0 : baseS * powerScale;
+      const pf = tripped || s <= 0 ? 0 : clamp(firstFinite(ov.pf, sim.pfBase, m.pf, 0.93), 0.2, 1);
+      const p = s * pf;
+      const q = Math.sqrt(Math.max(0, s * s - p * p));
+      const vAvg = tripped ? 0 : firstFinite(reqVpu, m.vpu, 1);
+      const rvR = tripped ? 0 : firstFinite(ov.vR, vAvg);
+      const rvY = tripped ? 0 : firstFinite(ov.vY, vAvg);
+      const rvB = tripped ? 0 : firstFinite(ov.vB, vAvg);
+      const vavg = (rvR + rvY + rvB) / 3;
+      const vll = 415 * vavg;
+      const vln = 230 * vavg;
+      const safeAvg = vavg > 1e-6 ? vavg : 1;
+      const fV = [
+        clamp(rvR / safeAvg || 1, 0.05, 3),
+        clamp(rvY / safeAvg || 1, 0.05, 3),
+        clamp(rvB / safeAvg || 1, 0.05, 3)
+      ];
+      const iRated = (kva * 1000) / (Math.sqrt(3) * 415);
+      const iMean = tripped || s <= 0 || vll <= 0 ? 0 : (s * 1000) / (Math.sqrt(3) * vll);
+      const factors = phaseCurrentFactors(ov, tripped ? 0 : currentScale, imbReq);
+      const hot = hotReq !== null ? hotReq : firstFinite(m.hotSpotC, T_AMB + 42);
+      const oil = oilReq !== null ? oilReq : firstFinite(m.oilC, Math.max(T_AMB, hot - 30));
+      m.sKva = s;
+      m.pKw = p;
+      m.qKvar = q;
+      m.pf = pf;
+      m.loadPct = tripped ? 0 : (s / kva) * 100;
+      m.vpu = vavg;
+      m.vll = vll;
+      m.vln = vln;
+      m.vR = rvR;
+      m.vY = rvY;
+      m.vB = rvB;
+      m.vRln = 230 * rvR;
+      m.vYln = 230 * rvY;
+      m.vBln = 230 * rvB;
+      m.fV = fV;
+      m.iRated = iRated;
+      m.iMean = tripped ? 0 : iMean;
+      m.IR = tripped ? 0 : iMean * factors.r;
+      m.IY = tripped ? 0 : iMean * factors.y;
+      m.IB = tripped ? 0 : iMean * factors.b;
+      m.IN = tripped ? 0 : iMean * factors.n;
+      if (!tripped && Number.isFinite(ov.arcCurrentA) && ov.arcCurrentA > 0) {
+        const a = ov.arcCurrentA;
+        m.IR = a;
+        m.IY = a * 0.05;
+        m.IB = a * 0.04;
+        m.IN = a * 0.94;
+        m.iMean = a;
+        m.arcCurrentA = a;
+      }
+      m.unbPct = tripped ? 0 : imbReq !== null ? imbReq : firstFinite(m.unbPct, 3);
+      m.imbalancePct = m.unbPct;
+      m.oilC = oil;
+      m.hotSpotC = hot;
+      m.m1Risk = clamp(((hot - 55) / 40) * 100, 0, 100);
+      m.thermalHeadroom = 90 - hot;
+      m.ntlRisk = clamp(firstFinite(ov.ntlRisk, ov.ntlPct, m.ntlRisk, 24), 0, 100);
+      m.ntlPct = clamp(firstFinite(ov.ntlPct, ov.ntlRisk, m.ntlPct, m.ntlRisk), 0, 100);
+      m.ntlLoss = firstFinite(ov.ntlLoss, m.ntlLoss, 4.4);
+      m.techLoss = firstFinite(ov.techLoss, m.techLoss, 5.2);
+      m.deliveredPct = 100 - m.techLoss - m.ntlLoss;
+      m.thdI = tripped ? 0 : thdIReq !== null ? thdIReq : firstFinite(m.thdI, 3.5);
+      m.thdV = tripped ? 0 : thdVReq !== null ? thdVReq : firstFinite(m.thdV, 1.5);
+      m.frequencyHz = freqVal;
+      m.freq = freqVal;
+      m.currentScale = tripped ? 0 : currentScale;
+      m.breakerOpen = tripped;
+      m.outage = tripped;
+    } else if (suite === 'der') {
+      const rated = sim.ratedMw || 5;
+      let baseP = Number.isFinite(m.powerMw) ? m.powerMw : 0;
+      if (Math.abs(baseP) < 1e-6) baseP = rated * 0.55;
+      const p = tripped ? 0 : baseP * powerScale;
+      const absP = Math.abs(p);
+      const dispatchPct = rated > 0 ? (absP / rated) * 100 : 0;
+      let soc = firstFinite(ov.socPct, m.socPct, sim.soc, 0);
+      if (tripped) soc = firstFinite(ov.socPct, m.socPct, 0);
+      let efficiency = firstFinite(ov.efficiency, m.efficiency, sim.effBase, 96);
+      if (sim.overrides && sim.overrides().fault && sim.overrides().fault.id === 'cyber_fdi') {
+        efficiency = firstFinite(ov.efficiency, 62);
+      }
+      const env = firstFinite(ov.envPct, m.envPct, sim.envPctBase, 60);
+      const pf = tripped || absP <= 0 ? 0 : clamp(firstFinite(ov.pf, sim.pfBase, m.pf, 0.985), 0.5, 1);
+      const q = -Math.tan(Math.acos(pf || 0.985)) * absP * 0.65;
+      const S = tripped ? 0 : Math.hypot(p, q);
+      const emptyV = tripped ? 0 : firstFinite(reqVpu, m.vpu, 1);
+      const rvR = tripped ? 0 : firstFinite(ov.vR, emptyV + 0.001);
+      const rvY = tripped ? 0 : firstFinite(ov.vY, emptyV - 0.001);
+      const rvB = tripped ? 0 : firstFinite(ov.vB, emptyV);
+      const vavg = (rvR + rvY + rvB) / 3;
+      const factors = phaseCurrentFactors(ov, tripped ? 0 : currentScale, imbReq);
+      const pccKv = Math.max(1, sim.pccKv || 33);
+      const baseI = tripped || S <= 0 ? 0 : (S * 1000) / (Math.sqrt(3) * pccKv);
+      m.powerMw = p;
+      m.absPowerMw = absP;
+      m.dispatchPct = dispatchPct;
+      m.socPct = clamp(soc, 0, 100);
+      m.envPct = env;
+      m.efficiency = efficiency;
+      m.pf = pf;
+      m.qMvar = q;
+      m.S = S;
+      m.vpu = vavg;
+      m.vR = rvR;
+      m.vY = rvY;
+      m.vB = rvB;
+      m.pccKv = vavg * pccKv;
+      m.iMean = tripped ? 0 : baseI;
+      m.IR = tripped ? 0 : baseI * factors.r;
+      m.IY = tripped ? 0 : baseI * factors.y;
+      m.IB = tripped ? 0 : baseI * factors.b;
+      m.IN = tripped ? 0 : baseI * factors.n;
+      if (!tripped && Number.isFinite(ov.arcCurrentA) && ov.arcCurrentA > 0) {
+        const a = ov.arcCurrentA;
+        m.IR = a;
+        m.IY = a * 0.05;
+        m.IB = a * 0.04;
+        m.IN = a * 0.94;
+        m.iMean = a;
+        m.arcCurrentA = a;
+      }
+      m.thdI = tripped ? 0 : thdIReq !== null ? thdIReq : firstFinite(m.thdI, 2.2);
+      m.thdV = tripped ? 0 : thdVReq !== null ? thdVReq : firstFinite(m.thdV, 1.4);
+      m.imbalancePct = tripped ? 0 : imbReq !== null ? imbReq : 0.3;
+      m.hotSpotC = hotReq !== null ? hotReq : firstFinite(m.hotSpotC, T_AMB + 38);
+      m.oilC = oilReq !== null ? oilReq : Math.max(T_AMB, m.hotSpotC - 28);
+      m.frequencyHz = freqVal;
+      m.freq = freqVal;
+      m.currentScale = tripped ? 0 : currentScale;
+      m.breakerOpen = tripped;
+      m.outage = tripped;
+    } else {
+      const kwBase = Number.isFinite(m.liveKw) && m.liveKw > 0 ? m.liveKw : sim.baseLoadKw || 1;
+      const kw = tripped ? 0 : kwBase * powerScale;
+      const sanctioned = sim.sanctionedKw || 1;
+      const pct = (kw / sanctioned) * 100;
+      const emptyV = tripped ? 0 : firstFinite(reqVpu, m.vpu, 1);
+      const rvR = tripped ? 0 : firstFinite(ov.vR, emptyV);
+      const rvY = tripped ? 0 : firstFinite(ov.vY, emptyV);
+      const rvB = tripped ? 0 : firstFinite(ov.vB, emptyV);
+      const vavg = (rvR + rvY + rvB) / 3;
+      const vln = 230 * vavg;
+      const vll = vln * Math.sqrt(3);
+      const pf = tripped || kw <= 0 ? 0 : clamp(firstFinite(ov.pf, m.pf, sim.pfBase, 0.92), 0.4, 1);
+      const phi = pf > 0 ? (Math.acos(pf) * 180) / Math.PI : 0;
+      let currentA =
+        tripped || kw <= 0
+          ? 0
+          : sim.singlePhase
+            ? (kw * 1000) / (Math.max(50, vln) * pf)
+            : (kw * 1000) / (Math.sqrt(3) * Math.max(50, vll) * pf);
+      if (!tripped && Number.isFinite(ov.currentScale)) currentA *= ov.currentScale;
+      if (!tripped && Number.isFinite(ov.arcCurrentA)) currentA = ov.arcCurrentA;
+      const factors = phaseCurrentFactors(ov, tripped ? 0 : currentScale, imbReq);
+      m.liveKw = kw;
+      m.pct = pct;
+      m.vln = vln;
+      m.vll = vll;
+      m.vpu = vavg;
+      m.vR = rvR;
+      m.vY = rvY;
+      m.vB = rvB;
+      m.vRln = 230 * rvR;
+      m.vYln = 230 * rvY;
+      m.vBln = 230 * rvB;
+      m.pf = pf;
+      m.phi = phi;
+      m.currentA = currentA;
+      m.iMean = currentA;
+      m.IR = currentA * factors.r;
+      m.IY = currentA * factors.y;
+      m.IB = currentA * factors.b;
+      m.IN = currentA * factors.n;
+      m.thdI = tripped ? 0 : thdIReq !== null ? thdIReq : firstFinite(m.thdI, 7.5);
+      m.thdV = tripped ? 0 : thdVReq !== null ? thdVReq : firstFinite(m.thdV, 1.8);
+      m.imbalancePct = tripped ? 0 : imbReq !== null ? imbReq : sim.singlePhase ? 0 : 2;
+      m.hotSpotC = hotReq !== null ? hotReq : firstFinite(m.hotSpotC, T_AMB + 26);
+      m.oilC = oilReq !== null ? oilReq : Math.max(T_AMB, m.hotSpotC - 24);
+      m.frequencyHz = freqVal;
+      m.freq = freqVal;
+      m.currentScale = tripped ? 0 : currentScale;
+      m.breakerOpen = tripped;
+      m.outage = tripped;
+    }
+
+    m.faultActive = true;
+    m.faultId = fa.id || 'fault';
+    m.faultLabel = fa.label || fa.id || 'Fault';
+    m.faultMode = fa.mode || 'fault';
+    m.faultPhysics = fa.physics || 'fault';
+    m.faultPhase = phase;
+    m.faultTripped = tripped;
+    sim.fault = {
+      ...fa,
+      physics: fa.physics || 'fault',
+      mode: fa.mode || 'fault',
+      phase,
+      tripped
+    };
+  }
+
+  function installFaultSupport(sim) {
+    const baseRefresh = sim.refresh;
+    const naturalOverrides = sim.overrides;
+    sim.refresh = function (fromTick) {
+      const ov = (naturalOverrides ? naturalOverrides() : sim.overrides()) || {};
+      const natural = captureNaturalWaveLast(sim);
+      const naturalSoc = sim.soc;
+      if (ov && ov.fault && typeof ov.fault === 'object') {
+        const liveOverrides = sim.overrides;
+        sim.overrides = () => ({});
+        try {
+          baseRefresh.call(sim, fromTick);
+        } finally {
+          sim.overrides = liveOverrides;
+        }
+        restoreWaveLast(sim, natural);
+        if (naturalSoc !== undefined) sim.soc = naturalSoc;
+        sim.naturalMetrics = { ...sim.metrics };
+        applyFaultRuntime(sim, ov);
+      } else {
+        baseRefresh.call(sim, fromTick);
+        restoreWaveLast(sim, natural);
+        if (naturalSoc !== undefined) sim.soc = naturalSoc;
+        sim.fault = null;
+        sim.naturalMetrics = null;
+      }
+    };
+    return sim;
+  }
+
   function createSimFor(info) {
     const suite = suiteFor(info);
-    if (suite === 'plant') return createPlantSim(info);
-    if (suite === 'substation') return createSubstationSim(info);
-    if (suite === 'dt') return createDtSim(info);
-    if (suite === 'der') return createDerSim(info);
-    return createBuildingSim(info);
+    let sim;
+    if (suite === 'plant') sim = createPlantSim(info);
+    else if (suite === 'substation') sim = createSubstationSim(info);
+    else if (suite === 'dt') sim = createDtSim(info);
+    else if (suite === 'der') sim = createDerSim(info);
+    else sim = createBuildingSim(info);
+    installFaultSupport(sim);
+    const ov = sim.overrides ? sim.overrides() : {};
+    if (ov && Object.keys(ov).length) sim.refresh(false);
+    return sim;
+  }
+
+  function faultCategory(key, unit) {
+    const k = String(key || '');
+    const u = String(unit || '');
+    if (u === '°C') return 'temp';
+    if (u === 'Hz' || /freq/i.test(k)) return 'freq';
+    if (/THD/i.test(k)) return 'thd';
+    if (k === 'M1') return 'm1';
+    if (k === 'PF') return 'pf';
+    if (/^Unbal/.test(k)) return 'unbal';
+    if (k === 'SoC' || k === 'Res') return 'soc';
+    if (k === 'Eff') return 'eff';
+    if (k === 'Headroom') return 'headroom';
+    if (k === 'NTL') return 'ntl';
+    if (k === 'Tech') return 'tech';
+    if (k === 'Tap') return 'tap';
+    if (/Angle/i.test(k)) return 'angle';
+    if (u === 'p.u.' || u === 'V' || u === 'kV' || /^V([_A-Z]|$)/.test(k) || k === 'V_mean') return 'voltage';
+    if (u === 'A' || /^I([_A-Z]|$)/.test(k) || k === 'FLISR') return 'current';
+    if (
+      u === 'MW' || u === 'MVA' || u === 'kW' || u === 'kVA' || u === 'MVAr' || u === 'kVAr' ||
+      /^(P|S|Q|M3|Total|HVAC|Base|Ref|Actual|Fcst|Curtail|Sch|Util)$/.test(k)
+    ) {
+      return 'power';
+    }
+    if (u === '%') return 'percent';
+    return 'misc';
+  }
+
+  function tracePhaseLetter(key) {
+    const k = String(key || '');
+    if (/(^|_)R($|_)/.test(k)) return 'R';
+    if (/(^|_)Y($|_)/.test(k)) return 'Y';
+    if (/(^|_)B($|_)/.test(k)) return 'B';
+    return null;
+  }
+
+  function phaseVoltFactor(physics, letter) {
+    if (physics === '3ph') return 0.08;
+    if (physics === 'slg') return letter === 'R' ? 0.16 : 1.22;
+    if (physics === 'll') return letter === 'B' ? 1.0 : 0.45;
+    if (physics === 'neutral') return letter === 'R' ? 1.226 : letter === 'Y' ? 0.985 : 0.704;
+    return 1;
+  }
+
+  function faultSeed(text) {
+    const h = hashString(String(text || ''));
+    return ((h % 1000) / 1000) * Math.PI * 2;
+  }
+
+  function shapeFaultTrace(sim, fa, key, unit, data, ctx) {
+    const base = Array.isArray(data) ? data.map((v) => (Number.isFinite(v) ? v : 0)) : [];
+    const n = base.length;
+    if (!n) return base;
+    const physics = String(fa.physics || 'fault');
+    const tripped = Boolean(fa.tripped || (sim.metrics && (sim.metrics.breakerOpen || sim.metrics.outage)));
+    const keyStr = String(key || '');
+    const cat = faultCategory(keyStr, unit);
+    const seed = faultSeed(keyStr + ':' + physics);
+    const out = new Array(n);
+    const sm = (x) => {
+      const t = Math.max(0, Math.min(1, x));
+      return t * t * (3 - 2 * t);
+    };
+    if (physics === 'breaker') {
+      out.fill(0);
+      return out;
+    }
+    const meanBase = base.reduce((a, b) => a + b, 0) / n;
+    const peakCurrent = Math.max(1e-6, ctx.peakCurrent || 0);
+    const svcPhase = sim.phase || 'R';
+
+    for (let i = 0; i < n; i += 1) {
+      const f = n > 1 ? i / (n - 1) : 1;
+      const v = base[i];
+      let val = v;
+      if (physics === '3ph') {
+        const rampIn = sm((f - 0.32) / 0.16);
+        const zero = tripped ? 1 - sm((f - 0.76) / 0.24) : 1;
+        if (cat === 'freq') val = v + 0.015 * rampIn * Math.sin(f * 18 + seed);
+        else if (cat === 'voltage') val = v * (1 + (0.08 - 1) * rampIn) * zero;
+        else if (cat === 'current') {
+          if (keyStr === 'I_N') {
+            val =
+              rampIn * Math.max(Math.abs(v) * 9.5, peakCurrent * 2.2) *
+              (0.86 + 0.14 * Math.sin(f * 34 + seed)) * zero;
+          } else {
+            val = v * (1 + (9.5 - 1) * rampIn) * zero;
+          }
+        } else if (cat === 'power') val = v * (1 - 0.65 * rampIn) * zero;
+        else if (cat === 'thd') val = (v * (1 - rampIn) + (14 + 2 * Math.sin(f * 22 + seed)) * rampIn) * zero;
+        else if (cat === 'temp') val = v + rampIn * (5 + 2 * Math.sin(f * 9 + seed));
+        else if (cat === 'm1' || cat === 'percent') val = (v + 16 * rampIn) * zero;
+        else val = v * (1 + 0.05 * rampIn * Math.sin(f * 15 + seed)) * zero;
+      } else if (physics === 'cascade') {
+        const surge = sm((f - 0.22) / 0.2);
+        const zero = 1 - sm((f - 0.68) / 0.32);
+        if (cat === 'freq') val = v + 0.05 * surge * Math.sin(f * 20 + seed);
+        else if (cat === 'voltage') val = v * (1 + (0.1 - 1) * surge) * zero;
+        else if (cat === 'current') {
+          if (keyStr === 'I_N') val = Math.max(Math.abs(v) * 8.5, peakCurrent * 3.0) * surge * zero;
+          else val = v * (1 + (8.5 - 1) * surge) * zero;
+        } else if (cat === 'power') val = v * (0.4 + 0.8 * surge) * zero;
+        else if (cat === 'thd') val = (v * (1 - surge) + 18 * surge) * zero;
+        else if (cat === 'temp') val = v + 10 * surge * (0.35 + 0.65 * zero);
+        else val = v * (1 + 0.1 * surge) * zero;
+      } else if (physics === 'slg' || physics === 'll' || physics === 'neutral') {
+        const ramp = sm((f - 0.28) / 0.2);
+        const zero = tripped ? 1 - sm((f - 0.76) / 0.24) : 1;
+        if (cat === 'freq') val = v + 0.04 * ramp * Math.sin(f * 22 + seed);
+        else if (cat === 'voltage') {
+          let factor = 1;
+          if (keyStr === 'V_LN') {
+            factor = sim.singlePhase
+              ? phaseVoltFactor(physics, svcPhase)
+              : (phaseVoltFactor(physics, 'R') + phaseVoltFactor(physics, 'Y') + phaseVoltFactor(physics, 'B')) / 3;
+          } else if (keyStr === 'V_Hi') {
+            factor = physics === 'neutral' ? 1.226 : 1.0;
+          } else if (keyStr === 'V_Lo') {
+            factor = phaseVoltFactor(physics, 'R');
+          } else if (keyStr === 'V_mean') {
+            factor = (phaseVoltFactor(physics, 'R') + phaseVoltFactor(physics, 'Y') + phaseVoltFactor(physics, 'B')) / 3;
+          } else {
+            const ph = tracePhaseLetter(keyStr);
+            factor = ph ? phaseVoltFactor(physics, ph) : 1;
+          }
+          val = v * (1 + (factor - 1) * ramp) * zero;
+        } else if (cat === 'current') {
+          if (keyStr === 'I_N') {
+            const nf = physics === 'slg' ? 8.0 : physics === 'll' ? 3.2 : 5.4;
+            val = ramp * Math.max(Math.abs(v) * nf, peakCurrent * nf * 0.9) *
+              (0.86 + 0.14 * Math.sin(f * 33 + seed)) * zero;
+          } else if (keyStr === 'FLISR') {
+            val = v * (1 - 0.06 * ramp) * zero;
+          } else {
+            const ph = tracePhaseLetter(keyStr);
+            let cf = 1.15;
+            if (physics === 'slg') cf = ph === 'R' ? 6.5 : 1.03;
+            else if (physics === 'll') cf = ph === 'R' || ph === 'Y' ? 7.5 : 1.2;
+            else cf = ph === 'R' ? 1.66 : ph === 'Y' ? 1.0 : ph === 'B' ? 0.55 : 1.2;
+            val = v * (1 + (cf - 1) * ramp) * zero;
+          }
+        } else if (cat === 'power') {
+          const pfFactor = physics === 'slg' ? 0.76 : physics === 'll' ? 0.68 : 1.02;
+          val = v * (1 + (pfFactor - 1) * ramp) * zero;
+        } else if (cat === 'thd') {
+          const target = physics === 'slg' ? 10 : physics === 'll' ? 9 : 6.4;
+          val = (v * (1 - ramp) + target * ramp) * zero;
+        } else if (cat === 'unbal') {
+          const target = physics === 'slg' ? 42 : physics === 'll' ? 36 : 38.5;
+          val = (v * (1 - ramp) + target * ramp) * zero;
+        } else if (cat === 'temp') {
+          val = v + ramp * (physics === 'neutral' ? 14 : 8) * (0.5 + 0.5 * Math.abs(Math.sin(f * 7 + seed)));
+        } else if (cat === 'm1' || cat === 'percent') {
+          val = (v + 12 * ramp) * zero;
+        } else if (cat === 'pf') {
+          val = (v - 0.04 * ramp) * zero;
+        } else if (cat === 'angle') {
+          val = (v + 6 * ramp * Math.sin(f * 8 + seed)) * zero;
+        } else {
+          val = v * (1 + 0.04 * ramp * Math.sin(f * 17 + seed)) * zero;
+        }
+      } else if (physics === 'hif') {
+        const ramp = sm((f - 0.22) / 0.24);
+        if (cat === 'freq') val = v + 0.03 * ramp * Math.sin(f * 24 + seed);
+        else if (cat === 'voltage') val = v * (1 + 0.08 * ramp * Math.sin(f * 38 + seed + i * 0.7));
+        else if (cat === 'current') {
+          if (keyStr === 'FLISR') val = v * (1 + 0.03 * ramp * Math.sin(f * 20 + seed));
+          else {
+            const other = /_Y$|_B$/.test(keyStr);
+            const amp = other ? 4.5 : 25;
+            val =
+              v * (1 - ramp) +
+              amp * ramp *
+                (0.25 + 0.55 * Math.abs(Math.sin(i * 1.31 + seed)) + 0.2 * Math.abs(Math.sin(i * 3.7 + seed * 2)));
+          }
+        } else if (cat === 'thd') val = v * (1 - ramp) + (22 + 2.2 * Math.sin(f * 30 + seed)) * ramp;
+        else if (cat === 'unbal') val = v * (1 - ramp) + 12 * ramp;
+        else if (cat === 'temp') val = v + 4 * ramp;
+        else if (cat === 'power') val = v * (1 + 0.04 * ramp * Math.sin(f * 26 + seed));
+        else val = v * (1 + 0.04 * ramp * Math.sin(f * 19 + seed));
+      } else if (physics === 'thermal') {
+        const ramp = sm((f - 0.18) / 0.35);
+        const tailZero = tripped ? 1 - sm((f - 0.76) / 0.24) : 1;
+        if (cat === 'temp') {
+          const isAmb = /^Amb$/i.test(keyStr);
+          const target = /Oil/i.test(keyStr) ? 108 : isAmb ? (base[n - 1] || T_AMB) : 132;
+          val = v + (target - v) * ramp;
+        } else if (cat === 'm1') {
+          val = v + (100 - v) * ramp;
+        } else if (cat === 'freq') {
+          val = v - 0.08 * ramp * Math.sin(f * 18 + seed);
+        } else if (cat === 'power') {
+          val = v * (1 + 0.65 * ramp) * tailZero;
+        } else if (cat === 'current') {
+          val = v * (1 + 0.7 * ramp) * tailZero;
+        } else if (cat === 'voltage') {
+          val = v * (1 - 0.07 * ramp) * tailZero;
+        } else if (cat === 'thd') {
+          val = (v * (1 - ramp) + 7.5 * ramp) * tailZero;
+        } else if (cat === 'pf') {
+          val = v * (1 - 0.1 * ramp) * tailZero;
+        } else if (cat === 'unbal') {
+          val = v * (1 - ramp) + 5.5 * ramp * tailZero;
+        } else if (cat === 'ntl' || cat === 'tech') {
+          val = v * (1 + 0.25 * ramp) * tailZero;
+        } else if (cat === 'soc' || cat === 'eff' || cat === 'headroom') {
+          val = v * (1 - 0.08 * ramp) * tailZero;
+        } else if (cat === 'm1' || cat === 'percent') {
+          val = (v + 15 * ramp) * tailZero;
+        } else {
+          val = v * (1 + 0.12 * ramp) * tailZero;
+        }
+      } else if (physics === 'surge') {
+        const ramp = sm((f - 0.18) / 0.3);
+        if (cat === 'voltage') val = v * (1 - 0.16 * ramp);
+        else if (cat === 'current') val = v * (1 + 1.0 * ramp);
+        else if (cat === 'power') val = v * (1 + 1.0 * ramp);
+        else if (cat === 'thd') val = v * (1 - ramp) + 7 * ramp;
+        else if (cat === 'temp') {
+          const target = /Oil/i.test(keyStr) ? 82 : /^Amb$/i.test(keyStr) ? (base[n - 1] || T_AMB) : 99;
+          val = v + (target - v) * ramp;
+        } else if (cat === 'm1') val = v + (75 - v) * ramp;
+        else if (cat === 'pf') val = v * (1 - 0.04 * ramp);
+        else if (cat === 'unbal') val = v * (1 - ramp) + 6.5 * ramp;
+        else if (cat === 'freq') val = v - 0.05 * ramp * Math.sin(f * 20 + seed);
+        else if (cat === 'soc' || cat === 'eff' || cat === 'headroom') val = v * (1 - 0.03 * ramp);
+        else val = v * (1 + 0.2 * ramp);
+      } else if (physics === 'insulation') {
+        const ramp = sm((f - 0.08) / 0.5);
+        const creep = Math.pow(ramp, 1.4);
+        const tailZero = tripped ? 1 - sm((f - 0.76) / 0.24) : 1;
+        if (cat === 'temp') {
+          const target = /Oil/i.test(keyStr) ? 88 : /^Amb$/i.test(keyStr) ? (base[n - 1] || T_AMB) : 106;
+          val = v + (target - v) * creep;
+        } else if (cat === 'm1') {
+          val = v + (88 - v) * creep;
+        } else if (cat === 'freq') val = v - 0.1 * creep * Math.sin(f * 17 + seed);
+        else if (cat === 'voltage') val = v * (1 - 0.06 * creep) * tailZero;
+        else if (cat === 'current') val = v * (1 + 1.4 * creep) * tailZero;
+        else if (cat === 'power') val = v * (1 + 0.28 * creep) * tailZero;
+        else if (cat === 'thd') val = (v * (1 - ramp) + (7 + 9 * creep) * ramp) * tailZero;
+        else if (cat === 'unbal') val = v * (1 - ramp) + 9 * ramp * tailZero;
+        else if (cat === 'pf') val = v * (1 - 0.06 * creep) * tailZero;
+        else val = v * (1 + 0.15 * creep) * tailZero;
+      } else if (physics === 'cyclone') {
+        const start = 0.28;
+        const seg = f < start ? 0 : Math.min(7, Math.floor(((f - start) / (1 - start)) * 8));
+        const level = f < start ? 1 : [1.05, 0, 0.86, 0, 1.1, 0, 0.52, 0][seg];
+        const lock = f > 0.94 ? 0 : 1;
+        if (cat === 'freq') val = v + 0.2 * (f < start ? 0 : 1) * Math.sin(f * 42 + seed);
+        else if (cat === 'temp') val = v + (f < start ? 0 : 5) * (level > 0 ? 1 : 0.2);
+        else if (cat === 'm1' || cat === 'percent') val = (v + (f < start ? 0 : 8) * (level > 0 ? 1 : 0.1)) * lock;
+        else if (cat === 'voltage') val = v * (f < start ? 1 : level > 0 ? 0.72 + 0.2 * level : 0.02) * lock;
+        else if (cat === 'thd') val = (v + (f < start ? 0 : (level > 0 ? 10 * level : 1))) * lock;
+        else if (cat === 'pf') val = v * (level > 0 ? 0.94 : 0.4) * lock;
+        else if (cat === 'power' || cat === 'current') val = v * (f < start ? 1 : level) * lock;
+        else val = v * (f < start ? 1 : 0.62 + 0.38 * level) * lock;
+      } else if (physics === 'flood') {
+        const ramp = sm((f - 0.1) / 0.55);
+        const zero = tripped ? 1 - sm((f - 0.76) / 0.24) : 1;
+        if (cat === 'freq') val = v - 0.15 * ramp * Math.sin(f * 24 + seed);
+        else if (cat === 'voltage') val = v * (1 - 0.28 * ramp) * zero;
+        else if (cat === 'current') val = v * (1 + 0.9 * ramp) * (1 + 0.15 * ramp * Math.sin(f * 45 + seed)) * zero;
+        else if (cat === 'power') val = v * (1 - 0.3 * ramp) * zero;
+        else if (cat === 'thd') val = (v * (1 - ramp) + (4 + 8 * ramp) * ramp) * zero;
+        else if (cat === 'temp') val = v + 8 * ramp;
+        else if (cat === 'unbal') val = v * (1 - ramp) + 8 * ramp * zero;
+        else if (cat === 'pf') val = v * (1 - 0.05 * ramp) * zero;
+        else val = v * (1 - 0.18 * ramp + 0.04 * Math.sin(f * 35 + seed)) * zero;
+      } else if (physics === 'lightning') {
+        const spike = Math.exp(-Math.pow((f - 0.66) / 0.055, 2));
+        const ring = Math.exp(-Math.pow((f - 0.66) / 0.14, 2)) * Math.sin((f - 0.66) * 100);
+        const zero = tripped ? 1 - sm((f - 0.78) / 0.22) : 1;
+        if (cat === 'freq') val = v + 0.08 * spike * Math.sin(f * 36 + seed);
+        else if (cat === 'temp') val = v + 10 * spike;
+        else if (cat === 'm1' || cat === 'percent') val = (v + 22 * spike) * zero;
+        else if (cat === 'voltage') val = v * (1 + 0.48 * spike + 0.14 * ring) * zero;
+        else if (cat === 'current') {
+          if (keyStr === 'I_N') val = Math.max(Math.abs(v) * 5.5, peakCurrent * 3.5) * spike * zero;
+          else val = v * (1 + 5.5 * spike + 1.8 * ring) * zero;
+        } else if (cat === 'power') val = v * (1 + 1.2 * spike) * zero;
+        else if (cat === 'thd') val = Math.max(0, v * (1 - spike * 1.2) + 28 * spike) * zero;
+        else if (cat === 'unbal') val = (v + 10 * spike) * zero;
+        else val = v * (1 + 0.18 * spike + 0.06 * ring) * zero;
+      } else if (physics === 'collapse') {
+        const ramp = sm((f - 0.1) / 0.6);
+        if (cat === 'voltage') val = v * (1 - 0.22 * ramp);
+        else if (cat === 'current') val = v * (1 + 0.12 * ramp);
+        else if (cat === 'power') val = v * (1 - 0.18 * ramp);
+        else if (cat === 'thd') val = v * (1 - ramp) + 4.5 * ramp;
+        else if (cat === 'temp') val = v + 3.5 * ramp;
+        else if (cat === 'pf') val = v * (1 - 0.08 * ramp);
+        else if (cat === 'angle') val = v + 12 * ramp + 2 * Math.sin(f * 16 + seed);
+        else if (cat === 'unbal') val = v * (1 - ramp) + 6 * ramp;
+        else if (cat === 'freq') val = v - 0.05 * ramp * Math.sin(f * 18 + seed);
+        else if (cat === 'soc' || cat === 'eff' || cat === 'headroom') val = v * (1 - 0.04 * ramp);
+        else val = v * (1 - 0.08 * ramp + 0.02 * ramp * Math.sin(f * 20 + seed));
+      } else if (physics === 'freq') {
+        const ramp = sm((f - 0.1) / 0.38);
+        const osc = Math.sin(f * 42 + seed * 0.4);
+        if (cat === 'freq') {
+          val = meanBase - 1.35 * ramp + 0.18 * Math.exp(-1.15 * ramp) * Math.sin(ramp * 14);
+        } else if (cat === 'voltage') {
+          val = v * (1 - 0.032 * ramp + 0.015 * ramp * osc);
+        } else if (cat === 'current' || cat === 'power') {
+          val = v * (1 - 0.06 * ramp + 0.03 * ramp * osc);
+        } else if (cat === 'thd') {
+          val = v * (1 - ramp) + 5 * ramp;
+        } else if (cat === 'temp') {
+          val = v + 4 * ramp;
+        } else if (cat === 'pf') {
+          val = v * (1 - 0.04 * ramp + 0.02 * ramp * osc);
+        } else if (cat === 'angle') {
+          val = v + 8 * ramp * Math.sin(ramp * 9);
+        } else if (cat === 'unbal') {
+          val = v * (1 - ramp) + 4.5 * ramp;
+        } else if (cat === 'soc' || cat === 'eff' || cat === 'headroom') {
+          val = v * (1 - 0.05 * ramp);
+        } else {
+          val = v * (1 + 0.025 * ramp * osc);
+        }
+      } else if (physics === 'harmonic') {
+        const ramp = sm((f - 0.12) / 0.25);
+        const ripple = Math.sin(f * 120 + seed) + 0.5 * Math.sin(f * 197 + seed * 1.7);
+        if (cat === 'freq') val = v + 0.06 * ripple * ramp;
+        else if (cat === 'thd') val = v * (1 - ramp) + 24 * ramp + 2.5 * ripple * ramp;
+        else if (cat === 'voltage') val = v * (1 - 0.04 * ramp + 0.06 * ripple * ramp);
+        else if (cat === 'current') val = v * (1 + 0.18 * ramp + 0.16 * ripple * ramp);
+        else if (cat === 'power') val = v * (1 + 0.08 * ramp + 0.1 * ripple * ramp);
+        else if (cat === 'temp') val = v + 4 * ramp + 0.5 * ripple * ramp;
+        else if (cat === 'unbal') val = v * (1 - ramp) + 11 * ramp;
+        else if (cat === 'pf') val = v * (1 - 0.03 * ramp + 0.03 * ripple * ramp);
+        else if (cat === 'angle') val = v + 5 * ripple * ramp;
+        else if (cat === 'soc' || cat === 'eff' || cat === 'headroom') val = v * (1 + 0.02 * ripple * ramp);
+        else val = v * (1 + 0.12 * ripple * ramp);
+      } else if (physics === 'ntl') {
+        const ramp = sm((f - 0.1) / 0.45);
+        if (cat === 'power') val = v * (1 + 0.65 * ramp);
+        else if (cat === 'current') val = v * (1 + 0.68 * ramp);
+        else if (cat === 'voltage') val = v * (1 - 0.045 * ramp);
+        else if (cat === 'thd') val = v * (1 - ramp) + 9.2 * ramp;
+        else if (cat === 'ntl') val = v * (1 - ramp) + 13.8 * ramp;
+        else if (cat === 'tech') val = v * (1 + 0.32 * ramp);
+        else if (cat === 'temp') val = v + 30 * ramp;
+        else if (cat === 'unbal') val = v * (1 - ramp) + 14.5 * ramp;
+        else if (cat === 'pf') val = v * (1 - 0.03 * ramp);
+        else if (cat === 'freq') val = v - 0.12 * ramp;
+        else if (cat === 'soc' || cat === 'eff' || cat === 'headroom') val = v * (1 - 0.04 * ramp);
+        else val = v * (1 + 0.08 * ramp);
+      } else if (physics === 'cyber') {
+        const ramp = sm((f - 0.25) / 0.16);
+        const ns = (i * 12.9898 + seed * 57.3) % 6.283;
+        const noise = Math.sin(ns * 3.7) * Math.cos(ns * 1.9);
+        const spike = Math.abs(Math.sin(i * 1.93 + seed)) > 0.82 ? 2.9 : 1;
+        const drop = (i + Math.floor(seed * 13)) % 9 === 0 ? 0 : 1;
+        const isDerSuite = sim.suite === 'der';
+        if (isDerSuite) {
+          if (cat === 'power') {
+            val = v * (1 + ramp * (1.6 + 1.1 * Math.abs(noise)) * (spike > 1 ? 1.5 : 1)) * (drop ? 1 : 0.15);
+          } else if (cat === 'soc') {
+            val = v * (1 - ramp) + 6 * ramp + 1.2 * noise * ramp;
+          } else if (cat === 'eff') {
+            val = v * (1 - ramp) + 61.5 * ramp + 1.5 * noise * ramp;
+          } else if (cat === 'headroom') {
+            val = v * (1 - ramp) + 84 * ramp + 2 * noise * ramp;
+          } else if (cat === 'thd') {
+            val = v * (1 - ramp) + 19.5 * ramp + 3 * noise * ramp;
+          } else if (cat === 'freq') {
+            val = v + 0.25 * noise * ramp;
+          } else if (cat === 'temp') {
+            val = v + ramp * (12 * Math.abs(noise) + 4 * (spike - 1));
+          } else {
+            val = v * (1 + 0.35 * noise * ramp) * (drop ? 1 : 0.2);
+          }
+        } else if (cat === 'freq') {
+          val = v + 0.35 * noise * ramp;
+        } else if (cat === 'thd') {
+          val = v * (1 - ramp) + (19.5 + 4 * Math.abs(noise)) * ramp;
+        } else if (cat === 'voltage') {
+          val = v * (1 + 0.14 * noise * ramp + 0.25 * (spike - 1) * ramp) * (drop ? 1 : 0.1);
+        } else if (cat === 'current') {
+          const factor = Math.max(0, 1 + ramp * (0.9 * noise + 0.9 * (spike - 1)));
+          val = v * factor * drop + ramp * peakCurrent * 0.15 * Math.max(0, (spike - 1)) * (drop ? 1 : 0);
+        } else if (cat === 'power') {
+          const factor = 1 + ramp * (0.9 * noise + 0.9 * (spike - 1));
+          val = v * factor * (drop ? 1 : 0.15);
+        } else if (cat === 'temp') {
+          val = v + ramp * (12 * Math.abs(noise) + 4 * (spike - 1));
+        } else if (cat === 'unbal') {
+          val = v * (1 - ramp) + (17 + 5 * noise) * ramp;
+        } else if (cat === 'pf') {
+          val = v * (1 - 0.1 * ramp * Math.abs(noise));
+        } else if (cat === 'angle') {
+          val = v + 25 * noise * ramp;
+        } else if (cat === 'soc' || cat === 'eff' || cat === 'headroom') {
+          val = v * (1 - 0.35 * Math.abs(noise) * ramp);
+        } else {
+          val = v * (1 + 0.3 * noise * ramp) * (drop ? 1 : 0.15);
+        }
+      } else {
+        const ramp = sm((f - 0.28) / 0.3);
+        const zero = tripped ? 1 - sm((f - 0.78) / 0.22) : 1;
+        val = v * (1 + 0.12 * ramp * Math.sin(f * 18 + seed)) * zero;
+      }
+      out[i] = Number.isFinite(val) ? val : 0;
+    }
+    return out;
+  }
+
+  function applyFaultToConfig(sim, cfg) {
+    const fa = sim && sim.fault;
+    if (!fa || !cfg || !Array.isArray(cfg.traces)) return;
+    let peakCurrent = 0;
+    cfg.traces.forEach((trace) => {
+      if (!trace || !Array.isArray(trace.data)) return;
+      if (faultCategory(trace.key, trace.unit) === 'current') {
+        trace.data.forEach((v) => {
+          if (Number.isFinite(v)) peakCurrent = Math.max(peakCurrent, Math.abs(v));
+        });
+      }
+    });
+    const ctx = { peakCurrent: peakCurrent || 1 };
+    cfg.traces.forEach((trace) => {
+      if (!trace || !Array.isArray(trace.data)) return;
+      trace.data = shapeFaultTrace(sim, fa, trace.key, trace.unit, trace.data, ctx);
+    });
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -1677,6 +2550,7 @@
       render: (theme) => {
         const pal = getPalette(theme);
         const cfg = builder(sim, pal, theme);
+        applyFaultToConfig(sim, cfg);
         CHARTS.drawMultiTraceChart(canvas, {
           ...cfg,
           theme,
@@ -1704,7 +2578,7 @@
   // ───────────────────────────────────────────────────────────────────────────
   function buildPlantCards(sim) {
     addMultiTraceGraph(sim, 1, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const mw = waveArr(s, 'mw');
       const q = waveArr(s, 'mvar');
       const sArr = mw.map((v, i) => Math.hypot(v, q[i]));
@@ -1727,7 +2601,7 @@
       };
     });
     addMultiTraceGraph(sim, 2, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const mw = waveArr(s, 'mw');
       const q = waveArr(s, 'mvar');
       const freq = waveArr(s, 'freq');
@@ -1750,7 +2624,7 @@
       };
     });
     addMultiTraceGraph(sim, 3, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const mw = waveArr(s, 'mw');
       const vpu = m.vpu;
       const imb = (m.imbalancePct || 0.2) / 100;
@@ -1772,7 +2646,7 @@
       };
     });
     addMultiTraceGraph(sim, 4, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const mw = waveArr(s, 'mw');
       const q = waveArr(s, 'mvar');
       const sArr = mw.map((v, i) => Math.hypot(v, q[i]));
@@ -1802,7 +2676,7 @@
   // ───────────────────────────────────────────────────────────────────────────
   function buildSubstationCards(sim) {
     addMultiTraceGraph(sim, 1, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const sW = waveArr(s, 'sMva');
       const pW = waveArr(s, 'pMw');
       const qW = sW.map((sv, i) => Math.sqrt(Math.max(0, sv * sv - pW[i] * pW[i])));
@@ -1824,7 +2698,7 @@
       };
     });
     addMultiTraceGraph(sim, 2, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const vR = waveArr(s, 'vR');
       const vY = waveArr(s, 'vY');
       const vB = waveArr(s, 'vB');
@@ -1843,7 +2717,7 @@
       };
     });
     addMultiTraceGraph(sim, 3, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const sW = waveArr(s, 'sMva');
       const iBase = sW.map((v) => (v > 0 ? (v * 1000) / (Math.sqrt(3) * s.lvKv) : 0));
       const fR = m.iMean > 1e-6 ? m.IR / m.iMean : 1;
@@ -1875,7 +2749,7 @@
       };
     });
     addMultiTraceGraph(sim, 4, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const hs = waveArr(s, 'hotSpotC');
       const oil = waveArr(s, 'oilC');
       const ambient = hs.map((_, i) => 34 + 0.12 * Math.sin(i * 0.09 + s.elapsed * 0.08));
@@ -1902,7 +2776,7 @@
   // ───────────────────────────────────────────────────────────────────────────
   function buildDtCards(sim) {
     addMultiTraceGraph(sim, 1, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const sW = waveArr(s, 'sKva');
       const pW = waveArr(s, 'kw');
       const qW = sW.map((sv, i) => Math.sqrt(Math.max(0, sv * sv - pW[i] * pW[i])));
@@ -1924,7 +2798,7 @@
       };
     });
     addMultiTraceGraph(sim, 2, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const vllW = waveArr(s, 'vll');
       const fV = Array.isArray(m.fV) ? m.fV : [1, 1, 1];
       const vR = vllW.map((v, i) => v * fV[0] + 0.35 * Math.sin(i * 0.21 + s.elapsed * 0.12));
@@ -1949,7 +2823,7 @@
       };
     });
     addMultiTraceGraph(sim, 3, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const sW = waveArr(s, 'sKva');
       const vllW = waveArr(s, 'vll');
       const iBase = sW.map((v, i) => (v > 0 ? (v * 1000) / (Math.sqrt(3) * Math.max(100, vllW[i])) : 0));
@@ -1979,7 +2853,7 @@
       };
     });
     addMultiTraceGraph(sim, 4, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const hs = waveArr(s, 'hotSpotC');
       const oil = waveArr(s, 'oilC');
       const tech = hs.map((_, i) => m.techLoss + 0.04 * Math.sin(i * 0.13 + 0.3));
@@ -2004,7 +2878,7 @@
   // ───────────────────────────────────────────────────────────────────────────
   function buildDerCards(sim) {
     addMultiTraceGraph(sim, 1, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const pW = waveArr(s, 'powerMw');
       const m3 = s.isBess
         ? pW.map((_, i) => (Number.isFinite(s.dispatchBase) ? s.dispatchBase : m.powerMw) + 0.03 * s.ratedMw * Math.sin(i * 0.12 + 0.3))
@@ -2025,7 +2899,7 @@
       };
     });
     addMultiTraceGraph(sim, 2, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const pW = waveArr(s, 'powerMw');
       const socArr = s.isBess
         ? waveArr(s, 'socPct')
@@ -2054,7 +2928,7 @@
       };
     });
     addMultiTraceGraph(sim, 3, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const pW = waveArr(s, 'powerMw');
       const vpu = m.vpu;
       const vR = pW.map((_, i) => clamp(vpu * 1.001 + 0.0012 * Math.sin(i * 0.21 + s.elapsed * 0.11), 0.85, 1.15));
@@ -2073,7 +2947,7 @@
       };
     });
     addMultiTraceGraph(sim, 4, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const pW = waveArr(s, 'powerMw');
       const pf = clamp(m.pf || 0.98, 0.8, 1);
       const qW = pW.map((v) => -Math.tan(Math.acos(pf)) * Math.abs(v) * 0.65);
@@ -2103,7 +2977,7 @@
   // ───────────────────────────────────────────────────────────────────────────
   function buildBuildingCards(sim) {
     addMultiTraceGraph(sim, 1, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const total = waveArr(s, 'kw');
       const hvacItem = Array.isArray(s.endUse) ? s.endUse.find((it) => /HVAC|Chill|Air/i.test(it.label || '')) : null;
       const hvacShare = hvacItem ? hvacItem.value / 100 : 0.46;
@@ -2124,7 +2998,7 @@
       };
     });
     addMultiTraceGraph(sim, 2, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const vlnW = waveArr(s, 'voltLn');
       const confPct = s.metered ? 0.2 : 1.5;
       const lower = vlnW.map((v) => v * (1 - confPct / 100));
@@ -2159,7 +3033,7 @@
       };
     });
     addMultiTraceGraph(sim, 3, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const kwW = waveArr(s, 'kw');
       const vlnW = waveArr(s, 'voltLn');
       const pfArr = kwW.map((_, i) =>
@@ -2186,7 +3060,7 @@
       };
     });
     addMultiTraceGraph(sim, 4, (s, pal) => {
-      const m = s.metrics;
+      const m = s.naturalMetrics || s.metrics;
       const hours = 24;
       const cur = clamp(Math.round(Number.isFinite(m.currentHour) ? m.currentHour : 0), 0, 23);
       const actual = new Array(hours);
@@ -2296,6 +3170,14 @@
     document.body.classList.remove('telemetry-open');
     if (refs) refs.grid.innerHTML = '';
     state.charts = [];
+    const chaos = window.GRIDMIND_CHAOS;
+    if (chaos && typeof chaos.closeDock === 'function') {
+      try {
+        chaos.closeDock();
+      } catch (error) {
+        console.warn('[GRIDMIND] destruction dock close failed', error);
+      }
+    }
     return true;
   }
 
@@ -2362,7 +3244,14 @@
   function setOverride(assetId, overrides) {
     if (!assetId || !overrides || typeof overrides !== 'object') return false;
     const id = String(assetId);
-    const merged = { ...(state.overrides.get(id) || {}), ...overrides };
+    const previous = state.overrides.get(id) || {};
+    const merged = { ...previous, ...overrides };
+    if (previous.fault && overrides.fault && typeof overrides.fault === 'object') {
+      merged.fault = { ...previous.fault, ...overrides.fault };
+    }
+    if (previous.phaseCurrentScale && overrides.phaseCurrentScale) {
+      merged.phaseCurrentScale = { ...previous.phaseCurrentScale, ...overrides.phaseCurrentScale };
+    }
     state.overrides.set(id, merged);
     if (state.sim && state.sim.id === id) {
       state.sim.refresh(false);

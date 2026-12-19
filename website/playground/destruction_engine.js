@@ -1,0 +1,1450 @@
+/*
+ * GRIDMIND · Step 3B Destruction & Edge-Case Arsenal
+ * Pure raw fault injection, 6-tier downstream blackout propagation and
+ * physically authentic transient SCADA overrides. No AI defense, alert strip
+ * or FLISR approval controls are implemented in this module.
+ */
+(function () {
+  'use strict';
+
+  const TOPO = () => window.GRIDMIND_TOPOLOGY || null;
+  const CONNECTOR = () => window.GRIDMIND_BUILDING_CONNECTOR || null;
+  const TELEM = () => window.GRIDMIND_TELEMETRY || null;
+  const MAP = () => window.GRIDMIND_MAP || null;
+
+  const FILTERS = [
+    { id: 'all', label: 'All' },
+    { id: 'short', label: 'Short-Circuit' },
+    { id: 'thermal', label: 'Thermal/Load' },
+    { id: 'weather', label: 'Weather' },
+    { id: 'powercyber', label: 'Power/Cyber' }
+  ];
+
+  const TOOLS = [
+    {
+      id: 'fault_3ph',
+      label: '3PH Bolted Fault',
+      filter: 'short',
+      mode: 'blackout',
+      physics: '3ph',
+      base: {
+        vR: 0.08,
+        vY: 0.08,
+        vB: 0.08,
+        voltagePu: 0.08,
+        currentScale: 9.5,
+        thdI: 8.5,
+        thdV: 2.6,
+        imbalancePct: 2.5,
+        powerScale: 0.72,
+        hotSpotC: 62
+      },
+      timeline: [
+        {
+          at: 2000,
+          phase: 'trip',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0,
+            vR: 0,
+            vY: 0,
+            vB: 0,
+            currentScale: 0,
+            thdI: 0,
+            thdV: 0
+          }
+        }
+      ]
+    },
+    {
+      id: 'fault_slg',
+      label: 'SLG Fault (R-G)',
+      filter: 'short',
+      mode: 'blackout',
+      physics: 'slg',
+      base: {
+        vR: 0.16,
+        vY: 1.22,
+        vB: 1.22,
+        voltagePu: 0.867,
+        currentScale: 6.5,
+        phaseCurrentScale: { r: 1, y: 0.16, b: 0.14, n: 1.9 },
+        imbalancePct: 42,
+        thdI: 9.5,
+        thdV: 4.2,
+        powerScale: 0.78,
+        hotSpotC: 60
+      },
+      timeline: [
+        {
+          at: 1600,
+          phase: 'trip',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0,
+            vR: 0,
+            vY: 0,
+            vB: 0,
+            currentScale: 0,
+            thdI: 0,
+            thdV: 0
+          }
+        }
+      ]
+    },
+    {
+      id: 'fault_ll',
+      label: 'L-L Fault (R-Y)',
+      filter: 'short',
+      mode: 'blackout',
+      physics: 'll',
+      base: {
+        vR: 0.45,
+        vY: 0.45,
+        vB: 1.0,
+        voltagePu: 0.633,
+        currentScale: 7.5,
+        phaseCurrentScale: { r: 1, y: 1, b: 0.16, n: 0.55 },
+        imbalancePct: 36,
+        thdI: 8.2,
+        thdV: 3.8,
+        powerScale: 0.7,
+        hotSpotC: 60
+      },
+      timeline: [
+        {
+          at: 1600,
+          phase: 'trip',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0,
+            vR: 0,
+            vY: 0,
+            vB: 0,
+            currentScale: 0,
+            thdI: 0,
+            thdV: 0
+          }
+        }
+      ]
+    },
+    {
+      id: 'fault_hif',
+      label: 'High-Z Arc Fault',
+      filter: 'short',
+      mode: 'fault',
+      physics: 'hif',
+      base: {
+        vR: 0.96,
+        vY: 0.96,
+        vB: 0.96,
+        voltagePu: 0.96,
+        arcCurrentA: 25,
+        currentScale: 0.12,
+        thdI: 22,
+        thdV: 7.5,
+        imbalancePct: 8,
+        powerScale: 0.9,
+        hotSpotC: 48
+      }
+    },
+    {
+      id: 'breaker_trip',
+      label: 'Breaker Trip',
+      filter: 'short',
+      mode: 'blackout',
+      physics: 'breaker',
+      initialPhase: 'trip',
+      initialTripped: true,
+      base: {
+        outage: true,
+        breakerOpen: true,
+        blackout: true,
+        powerScale: 0,
+        voltagePu: 0,
+        vR: 0,
+        vY: 0,
+        vB: 0,
+        currentScale: 0,
+        thdI: 0,
+        thdV: 0,
+        imbalancePct: 0
+      }
+    },
+    {
+      id: 'open_neutral',
+      label: 'Open Neutral',
+      filter: 'short',
+      mode: 'fault',
+      physics: 'neutral',
+      base: {
+        vR: 1.226,
+        vY: 0.985,
+        vB: 0.704,
+        voltagePu: 0.972,
+        imbalancePct: 38.5,
+        phaseCurrentScale: { r: 1.38, y: 0.83, b: 0.46, n: 6.5 },
+        currentScale: 1.2,
+        thdI: 6.4,
+        thdV: 2.4,
+        powerScale: 1.02,
+        hotSpotC: 58
+      }
+    },
+    {
+      id: 'thermal_meltdown',
+      label: 'Thermal Meltdown',
+      filter: 'thermal',
+      mode: 'blackout',
+      physics: 'thermal',
+      base: {
+        powerScale: 1.65,
+        currentScale: 1.7,
+        hotSpotC: 132,
+        oilC: 108,
+        thdI: 7.5,
+        thdV: 4.5,
+        vR: 0.935,
+        vY: 0.93,
+        vB: 0.925,
+        voltagePu: 0.93,
+        imbalancePct: 5
+      },
+      timeline: [
+        {
+          at: 4000,
+          phase: 'trip',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0,
+            vR: 0,
+            vY: 0,
+            vB: 0,
+            currentScale: 0,
+            thdI: 0,
+            thdV: 0
+          }
+        }
+      ]
+    },
+    {
+      id: 'surge_200',
+      label: '200% Peak Surge',
+      filter: 'thermal',
+      mode: 'brownout',
+      physics: 'surge',
+      base: {
+        powerScale: 2.0,
+        currentScale: 2.0,
+        vR: 0.84,
+        vY: 0.84,
+        vB: 0.84,
+        voltagePu: 0.84,
+        hotSpotC: 99,
+        oilC: 82,
+        thdI: 8.5,
+        thdV: 5.2,
+        imbalancePct: 6.5
+      }
+    },
+    {
+      id: 'insulation_fail',
+      label: 'Insulation Failure',
+      filter: 'thermal',
+      mode: 'blackout',
+      physics: 'insulation',
+      base: {
+        powerScale: 1.28,
+        currentScale: 2.4,
+        thdI: 14.5,
+        thdV: 7.2,
+        hotSpotC: 106,
+        oilC: 88,
+        vR: 0.94,
+        vY: 0.94,
+        vB: 0.94,
+        voltagePu: 0.94,
+        imbalancePct: 9
+      },
+      timeline: [
+        {
+          at: 2200,
+          phase: 'trip',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0,
+            vR: 0,
+            vY: 0,
+            vB: 0,
+            currentScale: 0
+          }
+        }
+      ]
+    },
+    {
+      id: 'cascade_blackout',
+      label: 'Cascade Blackout',
+      filter: 'thermal',
+      mode: 'blackout',
+      physics: 'cascade',
+      cascade: true,
+      initialPhase: 'trip',
+      initialTripped: true,
+      base: {
+        outage: true,
+        breakerOpen: true,
+        blackout: true,
+        powerScale: 0,
+        voltagePu: 0,
+        vR: 0,
+        vY: 0,
+        vB: 0,
+        currentScale: 0,
+        thdI: 0,
+        thdV: 0,
+        hotSpotC: 88,
+        oilC: 66
+      }
+    },
+    {
+      id: 'cyclone_strike',
+      label: 'Cyclone Strike',
+      filter: 'weather',
+      mode: 'blackout',
+      physics: 'cyclone',
+      initialPhase: 'flicker',
+      base: {
+        powerScale: 0.72,
+        voltagePu: 0.87,
+        vR: 0.87,
+        vY: 0.87,
+        vB: 0.87,
+        currentScale: 3.2,
+        thdI: 12,
+        thdV: 8.5,
+        imbalancePct: 14,
+        hotSpotC: 52
+      },
+      timeline: [
+        {
+          at: 450,
+          phase: 'off',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0.03,
+            vR: 0.03,
+            vY: 0.03,
+            vB: 0.03,
+            currentScale: 0,
+            thdI: 1,
+            thdV: 1
+          }
+        },
+        {
+          at: 900,
+          phase: 'reclose',
+          tripped: false,
+          patch: {
+            outage: false,
+            breakerOpen: false,
+            blackout: false,
+            powerScale: 0.6,
+            voltagePu: 0.93,
+            vR: 0.93,
+            vY: 0.93,
+            vB: 0.93,
+            currentScale: 2.2,
+            thdI: 9,
+            thdV: 6
+          }
+        },
+        {
+          at: 1350,
+          phase: 'trip',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0,
+            vR: 0,
+            vY: 0,
+            vB: 0,
+            currentScale: 0,
+            thdI: 0,
+            thdV: 0
+          }
+        }
+      ]
+    },
+    {
+      id: 'monsoon_flood',
+      label: 'Monsoon Flood',
+      filter: 'weather',
+      mode: 'blackout',
+      physics: 'flood',
+      base: {
+        powerScale: 0.78,
+        voltagePu: 0.72,
+        vR: 0.72,
+        vY: 0.72,
+        vB: 0.72,
+        currentScale: 1.35,
+        thdI: 11,
+        thdV: 6.5,
+        imbalancePct: 8,
+        hotSpotC: 64,
+        oilC: 52
+      },
+      timeline: [
+        {
+          at: 2000,
+          phase: 'trip',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0,
+            vR: 0,
+            vY: 0,
+            vB: 0,
+            currentScale: 0
+          }
+        }
+      ]
+    },
+    {
+      id: 'lightning_strike',
+      label: 'Lightning Impulse',
+      filter: 'weather',
+      mode: 'blackout',
+      physics: 'lightning',
+      base: {
+        powerScale: 1.15,
+        voltagePu: 1.48,
+        vR: 1.48,
+        vY: 1.48,
+        vB: 1.48,
+        currentScale: 6.5,
+        thdI: 28,
+        thdV: 28,
+        imbalancePct: 5,
+        hotSpotC: 72
+      },
+      timeline: [
+        {
+          at: 900,
+          phase: 'trip',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0,
+            vR: 0,
+            vY: 0,
+            vB: 0,
+            currentScale: 0,
+            thdI: 0,
+            thdV: 0
+          }
+        }
+      ]
+    },
+    {
+      id: 'voltage_collapse',
+      label: 'Voltage Collapse',
+      filter: 'powercyber',
+      mode: 'brownout',
+      physics: 'collapse',
+      base: {
+        powerScale: 0.82,
+        voltagePu: 0.78,
+        vR: 0.78,
+        vY: 0.78,
+        vB: 0.78,
+        currentScale: 1.12,
+        pf: 0.78,
+        thdI: 5.5,
+        thdV: 3.5,
+        imbalancePct: 6,
+        hotSpotC: 58,
+        oilC: 46
+      }
+    },
+    {
+      id: 'freq_plunge',
+      label: 'Freq Plunge (48.7 Hz)',
+      filter: 'powercyber',
+      mode: 'brownout',
+      physics: 'freq',
+      base: {
+        frequencyHz: 48.65,
+        voltagePu: 0.968,
+        vR: 0.968,
+        vY: 0.968,
+        vB: 0.968,
+        powerScale: 0.94,
+        currentScale: 1.05,
+        thdI: 5.2,
+        thdV: 3.1,
+        imbalancePct: 4.5,
+        hotSpotC: 56,
+        oilC: 44
+      }
+    },
+    {
+      id: 'harmonic_storm',
+      label: 'Harmonic Storm',
+      filter: 'powercyber',
+      mode: 'fault',
+      physics: 'harmonic',
+      base: {
+        voltagePu: 0.96,
+        vR: 0.97,
+        vY: 0.95,
+        vB: 0.96,
+        powerScale: 1.08,
+        currentScale: 1.18,
+        thdI: 24,
+        thdV: 24,
+        imbalancePct: 11,
+        hotSpotC: 61,
+        oilC: 48
+      }
+    },
+    {
+      id: 'ntl_theft',
+      label: 'NTL Bypass / Theft',
+      filter: 'powercyber',
+      mode: 'brownout',
+      physics: 'ntl',
+      base: {
+        powerScale: 1.65,
+        currentScale: 1.68,
+        voltagePu: 0.955,
+        vR: 0.96,
+        vY: 0.95,
+        vB: 0.955,
+        imbalancePct: 14.5,
+        ntlRisk: 48,
+        ntlPct: 48,
+        ntlLoss: 13.8,
+        thdI: 9.2,
+        thdV: 4.4,
+        hotSpotC: 66,
+        oilC: 52
+      }
+    },
+    {
+      id: 'cyber_fdi',
+      label: 'Cyber FDI / Comms Cut',
+      derLabel: 'Cloud Crash / BESS Runaway',
+      filter: 'powercyber',
+      mode: 'fault',
+      physics: 'cyber',
+      base: {
+        voltagePu: 1.0,
+        vR: 1.0,
+        vY: 1.0,
+        vB: 1.0,
+        powerScale: 1.35,
+        currentScale: 1.6,
+        thdI: 19.5,
+        thdV: 11.5,
+        imbalancePct: 17,
+        frequencyHz: 49.4,
+        hotSpotC: 58,
+        oilC: 46
+      },
+      derBase: {
+        powerScale: 2.4,
+        socPct: 6,
+        efficiency: 61.5,
+        envPct: 96,
+        voltagePu: 1.06,
+        vR: 1.07,
+        vY: 1.05,
+        vB: 1.06,
+        currentScale: 2.2,
+        thdI: 21,
+        thdV: 13,
+        frequencyHz: 48.9,
+        imbalancePct: 21,
+        hotSpotC: 74,
+        oilC: 58
+      }
+    }
+  ];
+
+  const TOOL_BY_ID = new Map(TOOLS.map((tool) => [tool.id, tool]));
+  const MODE_RANK = { brownout: 1, fault: 2, blackout: 3 };
+
+  const state = {
+    dockOpen: false,
+    filter: 'all',
+    selected: null,
+    activeFaults: new Map(),
+    lastSummary: {
+      activeFaults: 0,
+      blackedOutNodeCount: 0,
+      blackedOutEdgeCount: 0,
+      blackedOutHomeCount: 0,
+      affectedNodeCount: 0,
+      affectedEdgeCount: 0,
+      affectedHomeCount: 0,
+      faults: []
+    },
+    refreshGuard: false
+  };
+
+  let dockEl = null;
+  let pillsEl = null;
+  let damageEl = null;
+  let restoreSelectedBtn = null;
+  let restoreAllBtn = null;
+  let filterEls = [];
+
+  function cloneBase(raw) {
+    const out = { ...(raw || {}) };
+    if (out.phaseCurrentScale && typeof out.phaseCurrentScale === 'object') {
+      out.phaseCurrentScale = { ...out.phaseCurrentScale };
+    }
+    return out;
+  }
+
+  function toolLabel(tool, suite) {
+    if (tool.id === 'cyber_fdi' && suite === 'der') return tool.derLabel || tool.label;
+    return tool.label;
+  }
+
+  function toolBase(tool, suite) {
+    let base = cloneBase(typeof tool.base === 'function' ? tool.base(suite) : tool.base);
+    if (tool.derBase && suite === 'der') {
+      base = { ...base, ...cloneBase(typeof tool.derBase === 'function' ? tool.derBase(suite) : tool.derBase) };
+    }
+    return base;
+  }
+
+  function suiteForInfo(info) {
+    if (!info) return 'building';
+    if (info.suite) return info.suite;
+    if (info.type === 'building') return 'building';
+    const subject = info.subject || info;
+    if (subject && (subject.classification || subject.loadKw !== undefined || subject.metered !== undefined && subject.streetDtId !== undefined && !subject.kind)) {
+      return 'building';
+    }
+    const kind = String(subject.kind || info.kind || info.category || '');
+    if (kind === 'power_plant' || kind === 'eht_gate') return 'plant';
+    if (kind === 'substation_400' || kind === 'substation_230' || kind === 'substation_110' || kind === 'distribution_33') return 'substation';
+    if (kind === 'street_dt' || kind === 'ward_dt') return 'dt';
+    if (kind === 'der_solar' || kind === 'der_wind' || kind === 'der_bess' || kind === 'der') return 'der';
+    if (kind === 'building') return 'building';
+    return 'substation';
+  }
+
+  function coordsOf(info) {
+    if (!info) return null;
+    const subject = info.subject || info;
+    const raw = info.coordinates || subject.coordinates;
+    if (Array.isArray(raw) && raw.length >= 2 && Number.isFinite(Number(raw[0])) && Number.isFinite(Number(raw[1]))) {
+      return [Number(raw[0]), Number(raw[1])];
+    }
+    const lng = Number(info.lng !== undefined ? info.lng : subject.lng);
+    const lat = Number(info.lat !== undefined ? info.lat : subject.lat);
+    if (Number.isFinite(lng) && Number.isFinite(lat)) return [lng, lat];
+    return null;
+  }
+
+  function normaliseSelection(selection) {
+    if (!selection) return null;
+    const subject = selection.subject || selection.building || selection.asset || selection;
+    const id = String(selection.id || subject.id || selection.assetId || selection.buildingId || '');
+    if (!id) return null;
+    const suite = suiteForInfo(selection);
+    const name = subject.name || selection.name || subject.label || id;
+    return {
+      id,
+      suite,
+      name,
+      type: selection.type || (suite === 'building' ? 'building' : 'asset'),
+      coordinates: coordsOf(selection),
+      subject
+    };
+  }
+
+  function resolveTargetById(id) {
+    const rawId = String(id || '');
+    if (!rawId) return null;
+    const connector = CONNECTOR();
+    if (connector && typeof connector.getBuildingInfoById === 'function') {
+      const info = connector.getBuildingInfoById(rawId);
+      if (info) {
+        return {
+          id: rawId,
+          suite: 'building',
+          name: info.name || `${rawId} ${info.classification || 'Building'}`,
+          type: 'building',
+          coordinates: coordsOf(info),
+          subject: info
+        };
+      }
+    }
+    const mapApi = MAP();
+    if (mapApi && typeof mapApi.getAsset === 'function') {
+      const asset = mapApi.getAsset(rawId);
+      if (asset) {
+        const norm = normaliseSelection({ id: rawId, type: 'asset', asset, subject: asset, coordinates: asset.coordinates });
+        if (norm) return norm;
+      }
+    }
+    const topo = TOPO();
+    if (topo) {
+      const node = topo.getNode(rawId) || (topo.streetDts && topo.streetDts.get(rawId));
+      if (node) {
+        const norm = normaliseSelection({ id: rawId, type: 'asset', asset: node, subject: node, coordinates: node.coordinates });
+        if (norm) return norm;
+      }
+    }
+    return null;
+  }
+
+  function currentSelected() {
+    if (state.selected && state.selected.id) return state.selected;
+    const mapApi = MAP();
+    if (mapApi && typeof mapApi.getSelectedAsset === 'function') {
+      const sel = mapApi.getSelectedAsset();
+      if (sel && sel.id) {
+        const norm = normaliseSelection(sel);
+        if (norm) return norm;
+      }
+    }
+    const telem = TELEM();
+    if (telem && typeof telem.getActiveAsset === 'function') {
+      const active = telem.getActiveAsset();
+      if (active && active.id) {
+        return {
+          id: String(active.id),
+          suite: active.suite || 'asset',
+          name: active.name || String(active.id),
+          type: active.suite === 'building' ? 'building' : 'asset',
+          coordinates: null,
+          subject: active
+        };
+      }
+    }
+    return null;
+  }
+
+  function nodeCoordinates(id) {
+    if (!id) return null;
+    const topo = TOPO();
+    if (topo) {
+      const node = topo.getNode(id) || (topo.streetDts && topo.streetDts.get(id));
+      if (node) {
+        const c = coordsOf({ coordinates: node.coordinates, lng: node.lng, lat: node.lat });
+        if (c) return c;
+      }
+    }
+    const mapApi = MAP();
+    if (mapApi && typeof mapApi.getAsset === 'function') {
+      const asset = mapApi.getAsset(id);
+      if (asset) {
+        const c = coordsOf({ coordinates: asset.coordinates });
+        if (c) return c;
+      }
+    }
+    return null;
+  }
+
+  function collectCascadePeers(targetId, roots) {
+    const topo = TOPO();
+    if (!topo) return;
+    const node = topo.getNode(targetId) || (topo.streetDts && topo.streetDts.get(targetId));
+    const zoneId = node && node.zoneId ? String(node.zoneId) : null;
+    const tier = node ? Number(node.graphTier || node.tier || 5) : 5;
+    const kinds = [
+      'substation_110',
+      'distribution_33',
+      'substation_230',
+      'substation_400',
+      'power_plant',
+      'eht_gate',
+      'der_solar',
+      'der_wind',
+      'der_bess',
+      'ward_dt'
+    ];
+    if (topo.nodes && typeof topo.nodes.forEach === 'function') {
+      topo.nodes.forEach((n, id) => {
+        if (!n || id === targetId) return;
+        if (zoneId && String(n.zoneId || '') !== zoneId) return;
+        const kind = String(n.kind || '');
+        if (!kinds.includes(kind)) return;
+        const nt = Number(n.graphTier || n.tier || 0);
+        if (nt >= tier) roots.add(id);
+      });
+    }
+    if (topo.streetDts && typeof topo.streetDts.forEach === 'function') {
+      topo.streetDts.forEach((sd, id) => {
+        if (!sd) return;
+        if (!zoneId || String(sd.zoneId || '') === zoneId) roots.add(id);
+      });
+    }
+  }
+
+  function computeImpactForRecord(record) {
+    const topo = TOPO();
+    const connector = CONNECTOR();
+    const nodeIds = new Set();
+    const edgeIds = new Set();
+    const homeIds = new Set();
+    const roots = new Set();
+    const targetId = record.targetId;
+    const mode = record.mode;
+    const buildingInfo =
+      connector && typeof connector.getBuildingInfoById === 'function'
+        ? connector.getBuildingInfoById(targetId)
+        : null;
+    const isBuildingTarget =
+      record.suite === 'building' ||
+      Boolean(buildingInfo && !(topo && (topo.getNode(targetId) || (topo.streetDts && topo.streetDts.get(targetId)))));
+
+    if (isBuildingTarget) {
+      homeIds.add(targetId);
+      edgeIds.add(`DROP-${targetId}`);
+      if (record.cascade && buildingInfo) {
+        const dtRoot = buildingInfo.streetDtId || buildingInfo.dtId || buildingInfo.wardMasterDtId;
+        if (dtRoot) {
+          roots.add(String(dtRoot));
+          collectCascadePeers(String(dtRoot), roots);
+        }
+      }
+    } else {
+      roots.add(targetId);
+      if (record.cascade) collectCascadePeers(targetId, roots);
+    }
+
+    roots.forEach((root) => {
+      if (topo && typeof topo.getDownstreamSubgraph === 'function') {
+        const sub = topo.getDownstreamSubgraph(root);
+        if (sub) {
+          (sub.nodeIds || []).forEach((id) => nodeIds.add(String(id)));
+          (sub.edgeIds || []).forEach((id) => edgeIds.add(String(id)));
+        }
+      }
+      nodeIds.add(String(root));
+      if (topo && topo.streetDts && topo.streetDts.has(root)) edgeIds.add(`SPUR-${root}`);
+    });
+
+    if (isBuildingTarget) {
+      nodeIds.delete(targetId);
+    } else {
+      nodeIds.add(targetId);
+      if (topo && topo.streetDts && topo.streetDts.has(targetId)) edgeIds.add(`SPUR-${targetId}`);
+    }
+
+    // Keep live viewport street DTs and wired homes consistent with the topology.
+    if (topo && topo.streetDts && typeof topo.streetDts.forEach === 'function') {
+      const rootList = Array.from(roots);
+      topo.streetDts.forEach((sd, sdId) => {
+        if (!sd) return;
+        if (nodeIds.has(sdId) || nodeIds.has(String(sd.parentId || ''))) {
+          nodeIds.add(sdId);
+          edgeIds.add(`SPUR-${sdId}`);
+          return;
+        }
+        const chain = Array.isArray(sd.upstreamChain) ? sd.upstreamChain : [];
+        if (chain.some((id) => roots.has(String(id))) || rootList.some((r) => chain.includes(r))) {
+          nodeIds.add(sdId);
+          edgeIds.add(`SPUR-${sdId}`);
+        }
+      });
+    }
+    if (topo && topo.edges && typeof topo.edges.forEach === 'function') {
+      topo.edges.forEach((edge, edgeId) => {
+        if (edge.kind === 'tie') return;
+        if (nodeIds.has(String(edge.from)) || nodeIds.has(String(edge.to))) edgeIds.add(String(edgeId));
+      });
+    }
+
+    const buildings =
+      connector && typeof connector.getBuildings === 'function' ? connector.getBuildings() : [];
+    for (let i = 0; i < buildings.length; i += 1) {
+      const info = buildings[i];
+      if (!info || !info.id) continue;
+      if (isBuildingTarget && info.id === targetId) {
+        homeIds.add(info.id);
+        continue;
+      }
+      const parentHit =
+        nodeIds.has(String(info.streetDtId || '')) ||
+        nodeIds.has(String(info.dtId || '')) ||
+        nodeIds.has(String(info.wardMasterDtId || ''));
+      if (parentHit) homeIds.add(info.id);
+    }
+
+    return {
+      nodeIds,
+      edgeIds,
+      homeIds,
+      roots: Array.from(roots),
+      mode,
+      isBuildingTarget
+    };
+  }
+
+  function bumpState(map, id, mode) {
+    if (!id || !mode) return;
+    const prev = map.get(id);
+    if (!prev || (MODE_RANK[mode] || 0) > (MODE_RANK[prev] || 0)) map.set(id, mode);
+  }
+
+  function buildAggregate(newShockwaves) {
+    const nodeStates = new Map();
+    const edgeStates = new Map();
+    const homeStates = new Map();
+    const beacons = [];
+    const faults = [];
+
+    state.activeFaults.forEach((record) => {
+      const impact = computeImpactForRecord(record);
+      record.impact = impact;
+      impact.nodeIds.forEach((id) => bumpState(nodeStates, id, record.mode));
+      impact.edgeIds.forEach((id) => bumpState(edgeStates, id, record.mode));
+      impact.homeIds.forEach((id) => bumpState(homeStates, id, record.mode));
+      const coords = record.coordinates || nodeCoordinates(record.targetId);
+      if (coords) {
+        beacons.push({
+          id: `BEACON-${record.targetId}`,
+          assetId: record.targetId,
+          toolId: record.toolId,
+          label: record.label,
+          mode: record.mode,
+          coordinates: [coords[0], coords[1]]
+        });
+      }
+      faults.push({
+        targetId: record.targetId,
+        toolId: record.toolId,
+        label: record.label,
+        mode: record.mode,
+        phase: record.phase,
+        tripped: record.tripped,
+        affectedNodes: impact.nodeIds.size,
+        affectedEdges: impact.edgeIds.size,
+        affectedHomes: impact.homeIds.size
+      });
+    });
+
+    let blackedOutNodeCount = 0;
+    nodeStates.forEach((s) => {
+      if (s === 'blackout') blackedOutNodeCount += 1;
+    });
+    let blackedOutEdgeCount = 0;
+    edgeStates.forEach((s) => {
+      if (s === 'blackout') blackedOutEdgeCount += 1;
+    });
+    let blackedOutHomeCount = 0;
+    homeStates.forEach((s) => {
+      if (s === 'blackout') blackedOutHomeCount += 1;
+    });
+
+    const summary = {
+      activeFaults: state.activeFaults.size,
+      blackedOutNodeCount,
+      blackedOutEdgeCount,
+      blackedOutHomeCount,
+      affectedNodeCount: nodeStates.size,
+      affectedEdgeCount: edgeStates.size,
+      affectedHomeCount: homeStates.size,
+      faults
+    };
+
+    let shockwaves = [];
+    if (Array.isArray(newShockwaves)) {
+      shockwaves = newShockwaves;
+    } else if (newShockwaves === 'trigger') {
+      // Filled by caller through options.
+    }
+
+    const payload = {
+      active: state.activeFaults.size > 0,
+      nodes: Object.fromEntries(nodeStates),
+      edges: Object.fromEntries(edgeStates),
+      homes: Object.fromEntries(homeStates),
+      beacons,
+      shockwaves,
+      clearShockwaves: false,
+      summary
+    };
+    return { payload, summary };
+  }
+
+  function pushToMap(options) {
+    const opts = options || {};
+    const mapApi = MAP();
+    if (!mapApi || typeof mapApi.applyChaosDamage !== 'function') return null;
+    const aggregate = buildAggregate();
+    const payload = aggregate.payload;
+    if (Array.isArray(opts.shockwaves)) payload.shockwaves = opts.shockwaves;
+    if (opts.clearShockwaves) payload.clearShockwaves = true;
+    try {
+      mapApi.applyChaosDamage(payload, {
+        restyleOnly: Boolean(opts.restyleOnly),
+        clearShockwaves: Boolean(opts.clearShockwaves)
+      });
+    } catch (error) {
+      console.warn('[GRIDMIND] chaos damage map apply failed', error);
+    }
+    state.lastSummary = aggregate.summary;
+    updateDockUI();
+    return aggregate.summary;
+  }
+
+  function shockwavesForRecord(record) {
+    const out = [];
+    const coords = record.coordinates || nodeCoordinates(record.targetId);
+    if (coords) {
+      out.push({
+        id: `SHOCK-${record.targetId}-${Date.now()}`,
+        coordinates: [coords[0], coords[1]],
+        mode: record.mode
+      });
+    }
+    if (record.cascade && record.impact && Array.isArray(record.impact.roots)) {
+      const topo = TOPO();
+      const peers = record.impact.roots.filter((id) => id !== record.targetId).slice(0, 8);
+      peers.forEach((id) => {
+        const node = topo && (topo.getNode(id) || (topo.streetDts && topo.streetDts.get(id)));
+        if (!node) return;
+        const c = coordsOf({ coordinates: node.coordinates, lng: node.lng, lat: node.lat });
+        if (!c) return;
+        out.push({
+          id: `SHOCK-${id}-${Date.now()}`,
+          coordinates: [c[0], c[1]],
+          mode: record.mode
+        });
+      });
+    }
+    return out;
+  }
+
+  function refreshImpact() {
+    if (state.refreshGuard) return state.lastSummary;
+    if (!state.activeFaults.size) return state.lastSummary;
+    state.refreshGuard = true;
+    try {
+      return pushToMap({});
+    } finally {
+      state.refreshGuard = false;
+    }
+  }
+
+  function clearRecordTimers(record) {
+    if (!record || !Array.isArray(record.timers)) return;
+    record.timers.forEach((timer) => window.clearTimeout(timer));
+    record.timers = [];
+  }
+
+  function runTimelineStep(record, step) {
+    if (state.activeFaults.get(record.targetId) !== record) return;
+    const telem = TELEM();
+    const faultPatch = {
+      id: record.toolId,
+      label: record.label,
+      mode: record.tool.mode,
+      physics: record.tool.physics,
+      phase: step.phase || record.phase,
+      tripped: step.tripped !== undefined ? Boolean(step.tripped) : record.tripped,
+      active: true
+    };
+    record.phase = faultPatch.phase;
+    record.tripped = faultPatch.tripped;
+    const patch = { ...(step.patch || {}), fault: faultPatch };
+    record.overrides = { ...record.overrides, ...patch, fault: { ...(record.overrides.fault || {}), ...faultPatch } };
+    if (telem && typeof telem.setOverride === 'function') {
+      telem.setOverride(record.targetId, patch);
+    }
+  }
+
+  function trigger(toolId, targetAssetId) {
+    const tool = TOOL_BY_ID.get(String(toolId || ''));
+    if (!tool) return { ok: false, error: 'unknown tool', toolId: String(toolId || '') };
+    let target = null;
+    if (targetAssetId) target = resolveTargetById(targetAssetId);
+    if (!target) {
+      const sel = currentSelected();
+      if (sel && (!targetAssetId || String(sel.id) === String(targetAssetId))) target = sel;
+    }
+    if (!target || !target.id) return { ok: false, error: 'no target asset selected' };
+    const suite = suiteForInfo(target);
+    const label = toolLabel(tool, suite);
+    const targetId = String(target.id);
+
+    const previous = state.activeFaults.get(targetId);
+    if (previous) {
+      clearRecordTimers(previous);
+      state.activeFaults.delete(targetId);
+    }
+
+    const telem = TELEM();
+    if (telem && typeof telem.clearOverrides === 'function') {
+      try {
+        telem.clearOverrides(targetId);
+      } catch (error) {
+        // Best-effort reset before applying the new fault.
+      }
+    }
+
+    const initialPhase = tool.initialPhase || (tool.initialTripped ? 'trip' : 'fault');
+    const initialTripped = Boolean(tool.initialTripped || (tool.base && tool.base.outage));
+    const fault = {
+      id: tool.id,
+      label,
+      mode: tool.mode,
+      physics: tool.physics,
+      phase: initialPhase,
+      tripped: initialTripped,
+      active: true
+    };
+    const base = toolBase(tool, suite);
+    if (tool.id === 'cyber_fdi' && suite === 'der') base.runaway = true;
+    const overrides = { ...base, fault };
+    const coords = coordsOf(target) || nodeCoordinates(targetId);
+    const record = {
+      id: `${targetId}:${tool.id}:${Date.now()}`,
+      targetId,
+      toolId: tool.id,
+      label,
+      tool,
+      suite,
+      mode: tool.mode,
+      cascade: Boolean(tool.cascade),
+      phase: initialPhase,
+      tripped: initialTripped,
+      coordinates: coords,
+      overrides,
+      timers: [],
+      impact: null
+    };
+    state.activeFaults.set(targetId, record);
+
+    if (telem && typeof telem.setOverride === 'function') {
+      telem.setOverride(targetId, overrides);
+    }
+    if (Array.isArray(tool.timeline)) {
+      tool.timeline.forEach((step) => {
+        const timer = window.setTimeout(() => runTimelineStep(record, step), Math.max(0, Number(step.at) || 0));
+        record.timers.push(timer);
+      });
+    }
+
+    // Compute aggregate impact first so cascade shockwaves cover the roots.
+    const preAggregate = buildAggregate();
+    state.lastSummary = preAggregate.summary;
+    const shockwaves = shockwavesForRecord(record);
+    const summary = pushToMap({ shockwaves });
+
+    return {
+      ok: true,
+      toolId: tool.id,
+      targetId,
+      mode: tool.mode,
+      label,
+      suite,
+      phase: record.phase,
+      blackedOutNodes: summary.blackedOutNodeCount,
+      blackedOutEdges: summary.blackedOutEdgeCount,
+      blackedOutHomes: summary.blackedOutHomeCount,
+      affectedNodes: summary.affectedNodeCount,
+      affectedEdges: summary.affectedEdgeCount,
+      affectedHomes: summary.affectedHomeCount
+    };
+  }
+
+  function restoreSelected() {
+    const targetId = (() => {
+      const mapApi = MAP();
+      if (mapApi && typeof mapApi.getSelectedAsset === 'function') {
+        const sel = mapApi.getSelectedAsset();
+        if (sel && sel.id) return String(sel.id);
+      }
+      const selected = currentSelected();
+      if (selected && selected.id) return String(selected.id);
+      const telem = TELEM();
+      if (telem && typeof telem.getActiveAsset === 'function') {
+        const active = telem.getActiveAsset();
+        if (active && active.id) return String(active.id);
+      }
+      return null;
+    })();
+    const telem = TELEM();
+    let restored = false;
+    if (targetId) {
+      const record = state.activeFaults.get(targetId);
+      if (record) {
+        clearRecordTimers(record);
+        state.activeFaults.delete(targetId);
+        restored = true;
+      }
+      if (telem && typeof telem.clearOverrides === 'function') {
+        telem.clearOverrides(targetId);
+      }
+    }
+    const summary = pushToMap({ clearShockwaves: false });
+    return {
+      ok: true,
+      restored,
+      targetId,
+      activeFaults: summary.activeFaults,
+      blackedOutNodes: summary.blackedOutNodeCount,
+      blackedOutEdges: summary.blackedOutEdgeCount,
+      blackedOutHomes: summary.blackedOutHomeCount
+    };
+  }
+
+  function restoreAll() {
+    state.activeFaults.forEach((record) => clearRecordTimers(record));
+    state.activeFaults.clear();
+    const telem = TELEM();
+    if (telem && typeof telem.clearOverrides === 'function') {
+      try {
+        telem.clearOverrides();
+      } catch (error) {
+        // Best-effort restore.
+      }
+    }
+    const summary = pushToMap({ clearShockwaves: true });
+    return {
+      ok: true,
+      restored: true,
+      activeFaults: summary.activeFaults,
+      blackedOutNodes: summary.blackedOutNodeCount,
+      blackedOutEdges: summary.blackedOutEdgeCount,
+      blackedOutHomes: summary.blackedOutHomeCount
+    };
+  }
+
+  function getDamageState() {
+    const summary = state.lastSummary || {};
+    return {
+      activeFaults: state.activeFaults.size,
+      blackedOutNodeCount: summary.blackedOutNodeCount || 0,
+      blackedOutEdgeCount: summary.blackedOutEdgeCount || 0,
+      blackedOutHomeCount: summary.blackedOutHomeCount || 0,
+      affectedNodeCount: summary.affectedNodeCount || 0,
+      affectedEdgeCount: summary.affectedEdgeCount || 0,
+      affectedHomeCount: summary.affectedHomeCount || 0,
+      dockOpen: state.dockOpen,
+      open: state.dockOpen,
+      selectedAssetId: state.selected ? state.selected.id : null,
+      activeToolIds: Array.from(state.activeFaults.values()).map((r) => r.toolId),
+      activeFaultTargets: Array.from(state.activeFaults.values()).map((r) => ({
+        targetId: r.targetId,
+        toolId: r.toolId,
+        label: r.label,
+        mode: r.mode,
+        phase: r.phase,
+        tripped: r.tripped
+      })),
+      faults: summary.faults || []
+    };
+  }
+
+  function getTools(assetSuite) {
+    const suite = assetSuite || (state.selected && state.selected.suite) || 'building';
+    return TOOLS.map((tool) => ({
+      id: tool.id,
+      label: toolLabel(tool, suite),
+      baseLabel: tool.label,
+      filter: tool.filter,
+      group: tool.filter,
+      mode: tool.mode,
+      physics: tool.physics,
+      cascade: Boolean(tool.cascade),
+      destructive: tool.mode === 'blackout',
+      blackout: tool.mode === 'blackout',
+      derAdapted: tool.id === 'cyber_fdi' && suite === 'der'
+    }));
+  }
+
+  function updatePillLabels() {
+    if (!pillsEl) return;
+    const suite = state.selected ? state.selected.suite : null;
+    const buttons = pillsEl.querySelectorAll('.dd-pill');
+    buttons.forEach((button) => {
+      const tool = TOOL_BY_ID.get(button.dataset.tool);
+      if (!tool) return;
+      const label = toolLabel(tool, suite);
+      button.textContent = label;
+      button.dataset.label = label;
+      button.title = label;
+    });
+  }
+
+  function renderPills() {
+    if (!pillsEl) return;
+    pillsEl.innerHTML = TOOLS.map(
+      (tool) =>
+        `<button type="button" class="dd-pill" data-tool="${tool.id}" data-filter="${tool.filter}" data-mode="${tool.mode}" aria-pressed="false">${tool.label}</button>`
+    ).join('');
+    pillsEl.querySelectorAll('.dd-pill').forEach((button) => {
+      button.addEventListener('click', () => {
+        const toolId = button.dataset.tool;
+        trigger(toolId);
+      });
+    });
+  }
+
+  function applyFilter() {
+    filterEls.forEach((el) => {
+      const active = el.dataset.filter === state.filter;
+      el.classList.toggle('is-active', active);
+      el.setAttribute('aria-pressed', String(active));
+    });
+    if (!pillsEl) return;
+    pillsEl.querySelectorAll('.dd-pill').forEach((button) => {
+      const show = state.filter === 'all' || button.dataset.filter === state.filter;
+      button.hidden = !show;
+    });
+  }
+
+  function updateDockUI() {
+    if (!damageEl) return;
+    const summary = state.lastSummary || {};
+    const activeCount = state.activeFaults.size;
+    const homes = Number(summary.blackedOutHomeCount || 0);
+    const hasDamage = activeCount > 0 || homes > 0 || Number(summary.affectedNodeCount || 0) > 0 || Number(summary.affectedEdgeCount || 0) > 0 || Number(summary.affectedHomeCount || 0) > 0;
+    if (hasDamage) {
+      damageEl.hidden = false;
+      damageEl.textContent = `${activeCount} Fault${activeCount === 1 ? '' : 's'} · ${homes} Homes Dark`;
+    } else {
+      damageEl.hidden = true;
+      damageEl.textContent = '';
+    }
+    const selectedId = state.selected ? state.selected.id : null;
+    const selectedFault = selectedId ? state.activeFaults.get(selectedId) : null;
+    if (pillsEl) {
+      pillsEl.querySelectorAll('.dd-pill').forEach((button) => {
+        const isActive = Boolean(selectedFault && selectedFault.toolId === button.dataset.tool);
+        button.classList.toggle('is-active', isActive);
+        button.setAttribute('aria-pressed', String(isActive));
+      });
+    }
+    if (restoreSelectedBtn) restoreSelectedBtn.disabled = !selectedFault;
+    if (restoreAllBtn) restoreAllBtn.disabled = activeCount === 0;
+  }
+
+  function openForSelection(selection) {
+    const norm = normaliseSelection(selection);
+    if (norm) state.selected = norm;
+    updatePillLabels();
+    if (dockEl) {
+      dockEl.classList.add('is-open');
+      dockEl.setAttribute('aria-hidden', 'false');
+      dockEl.dataset.open = 'true';
+    }
+    state.dockOpen = true;
+    updateDockUI();
+    if (state.activeFaults.size > 0) {
+      // Refresh street-level impact if building wiring changed while closed.
+      pushToMap({});
+    }
+    return true;
+  }
+
+  function closeDock() {
+    if (dockEl) {
+      dockEl.classList.remove('is-open');
+      dockEl.setAttribute('aria-hidden', 'true');
+      dockEl.dataset.open = 'false';
+    }
+    state.dockOpen = false;
+    state.selected = null;
+    updateDockUI();
+    return true;
+  }
+
+  function initDock() {
+    dockEl = document.getElementById('destructionDock');
+    if (!dockEl) return;
+    dockEl.innerHTML = `
+      <div class="destruction-dock__top">
+        <div class="destruction-dock__filters" role="group" aria-label="Fault categories">
+          ${FILTERS.map(
+            (f) =>
+              `<button type="button" class="dd-chip${f.id === 'all' ? ' is-active' : ''}" data-filter="${f.id}" aria-pressed="${f.id === 'all'}">${f.label}</button>`
+          ).join('')}
+        </div>
+        <span class="dd-damage" id="ddDamage" hidden></span>
+        <div class="destruction-dock__actions">
+          <button type="button" class="dd-action dd-action--restore-selected" id="ddRestoreSelected">Restore Selected</button>
+          <button type="button" class="dd-action dd-action--restore-all" id="ddRestoreAll">Restore All</button>
+        </div>
+      </div>
+      <div class="destruction-dock__pills" id="ddPills" role="group" aria-label="Destruction and edge-case tools"></div>`;
+    pillsEl = document.getElementById('ddPills');
+    damageEl = document.getElementById('ddDamage');
+    restoreSelectedBtn = document.getElementById('ddRestoreSelected');
+    restoreAllBtn = document.getElementById('ddRestoreAll');
+    filterEls = Array.from(dockEl.querySelectorAll('.dd-chip'));
+    renderPills();
+    applyFilter();
+    filterEls.forEach((el) => {
+      el.addEventListener('click', () => {
+        state.filter = el.dataset.filter || 'all';
+        applyFilter();
+      });
+    });
+    if (restoreSelectedBtn) restoreSelectedBtn.addEventListener('click', () => restoreSelected());
+    if (restoreAllBtn) restoreAllBtn.addEventListener('click', () => restoreAll());
+    updateDockUI();
+    dockEl.dataset.open = 'false';
+    dockEl.dataset.toolCount = String(TOOLS.length);
+  }
+
+  window.GRIDMIND_CHAOS = {
+    version: '6.2-step3b',
+    tools: TOOLS.map((t) => t.id),
+    getTools,
+    trigger,
+    restoreSelected,
+    restoreAll,
+    getDamageState,
+    openForSelection,
+    closeDock,
+    refreshImpact,
+    isDockOpen: () => state.dockOpen
+  };
+
+  initDock();
+})();
