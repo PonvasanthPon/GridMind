@@ -75,7 +75,7 @@
 
   const THEME_META_COLORS = {
     day: '#e9eff5',
-    cad: '#e8eef5',
+    cad: '#C7DDF0',
     night: '#0E0E10'
   };
 
@@ -122,7 +122,6 @@
   const PALETTES = {
     day: {
       maskFill: '#8AD2F4',
-      maskLine: '#1565c0',
       casing: '#ffffff',
       line400: '#dc2626',
       line230: '#1565c0',
@@ -170,8 +169,7 @@
       selection: '#e89b12'
     },
     cad: {
-      maskFill: '#e8eef5',
-      maskLine: '#1565c0',
+      maskFill: '#C7DDF0',
       casing: '#ffffff',
       line400: '#dc2626',
       line230: '#1565c0',
@@ -220,7 +218,6 @@
     },
     night: {
       maskFill: '#0E0E10',
-      maskLine: '#38bdf8',
       casing: '#0E0E10',
       line400: '#f97316',
       line230: '#3b82f6',
@@ -1889,24 +1886,6 @@
     };
   }
 
-  function buildMaskOutlineLayer(palette) {
-    return {
-      id: 'chennai-perimeter-outline',
-      type: 'line',
-      source: 'grid-isolation',
-      filter: ['==', ['geometry-type'], 'LineString'],
-      layout: {
-        'line-cap': 'round',
-        'line-join': 'round'
-      },
-      paint: {
-        'line-color': palette.maskLine,
-        'line-width': widthExpression([10.8, 1.5, 12.4, 1.8, 14.2, 2.2]),
-        'line-opacity': 1
-      }
-    };
-  }
-
   function damageLineColor(palette, fallback) {
     return [
       'case',
@@ -3214,9 +3193,8 @@
     addTop(buildStreetMainsLayer(palette, true));
     addTop(buildStreetMainsLayer(palette, false));
     addTop(buildStreetFlowLayer(palette));
-    // 5-6. 100% opaque isolation mask + crisp perimeter outline
+    // 5. 100% opaque isolation mask (borderless Chennai cutout)
     addTop(buildMaskFillLayer(palette));
-    addTop(buildMaskOutlineLayer(palette));
     // 7-11. Live 415 V street mains, home drops, flowing drops + pulsing meters
     addTop(buildStreetMains415Layer(palette));
     addTop(buildBuildingDropsLayer(palette));
@@ -3390,7 +3368,6 @@
     }
     setVisibility('3d-city-buildings', state.layers.buildings);
     setVisibility('chennai-isolation-mask', state.layers.mask);
-    setVisibility('chennai-perimeter-outline', state.layers.mask);
     setVisibility('grid-415v-street-mains', drops);
     setVisibility('grid-415v-street-mains-glow', drops && state.theme === 'night');
     setVisibility('grid-415v-flow-pulse', drops && flow);
