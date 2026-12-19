@@ -4634,7 +4634,7 @@
   // Sidebar
   // ───────────────────────────────────────────────────────────────────────────
   function syncDockLeft() {
-    const dockLeft = state.sidebarCollapsed ? '12px' : '270px';
+    const dockLeft = state.sidebarCollapsed ? '58px' : '270px';
     document.documentElement.style.setProperty('--dock-left', dockLeft);
     document.body.style.setProperty('--dock-left', dockLeft);
     if (sidebarEl) sidebarEl.dataset.open = String(!state.sidebarCollapsed);

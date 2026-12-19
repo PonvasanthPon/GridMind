@@ -2101,7 +2101,7 @@ body[data-theme="night"] {
   position: fixed;
   left: var(--dock-left, 16px);
   right: calc(clamp(420px, 30vw, 520px) + 24px);
-  bottom: 12px;
+  bottom: 10px;
   z-index: 31;
   display: flex;
   flex-direction: column;
@@ -2378,7 +2378,7 @@ body[data-theme="night"] {
 }
 
 body.sidebar-collapsed {
-  --dock-left: 12px;
+  --dock-left: 58px;
 }
 
 body[data-theme="night"] {
@@ -2399,9 +2399,9 @@ body[data-theme="night"] {
 
 .left-dock {
   position: fixed;
-  top: 10px;
+  top: auto;
   left: 10px;
-  bottom: auto;
+  bottom: 10px;
   z-index: 30;
   width: var(--left-panel-width);
   pointer-events: none;
@@ -2409,7 +2409,8 @@ body[data-theme="night"] {
 
 .sidebar-reopen {
   position: absolute;
-  top: 0;
+  top: auto;
+  bottom: 0;
   left: 0;
   z-index: 2;
   display: grid;
@@ -2832,8 +2833,15 @@ body.sidebar-collapsed .sidebar .sidebar-collapse {
 @media (max-width: 760px) {
   .left-dock {
     top: 10px;
+    bottom: auto;
     left: 10px;
     width: var(--left-panel-width);
+  }
+
+  .sidebar-reopen {
+    top: 0;
+    bottom: auto;
+    left: 0;
   }
 
   .sidebar {
