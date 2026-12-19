@@ -24,6 +24,10 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    env:
+      # This repository uses SHA-256 Git object format; actions/checkout@v4 initializes
+      # with git init, so tell Git to use SHA-256 objects for the checkout.
+      GIT_DEFAULT_HASH: sha256
     steps:
       - name: Checkout
         uses: actions/checkout@v4
