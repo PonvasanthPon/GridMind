@@ -103,47 +103,47 @@ body[data-theme="cad"] {
 
 body[data-theme="night"] {
   color-scheme: dark;
-  --mark-bg: #e7f1f5;
-  --mark-line: rgba(15, 32, 42, 0.42);
-  --mark-node: #1a61d8;
-  --mark-node-hot: #0b1922;
+  --mark-bg: #eef0f3;
+  --mark-line: rgba(11, 12, 15, 0.46);
+  --mark-node: #3f424a;
+  --mark-node-hot: #0b0c0f;
 
-  --paper: rgba(12, 24, 41, 0.93);
-  --paper-solid: #0d1b2e;
-  --ink: #e9f2fb;
-  --ink-soft: #b4c8da;
-  --muted: #8399b0;
-  --hairline: rgba(190, 221, 246, 0.16);
-  --hairline-strong: rgba(190, 221, 246, 0.3);
-  --row-hover: rgba(205, 230, 252, 0.07);
-  --row-active: rgba(205, 230, 252, 0.11);
-  --chip-bg: rgba(205, 230, 252, 0.06);
-  --shadow-panel: 0 24px 56px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --paper: rgba(11, 12, 15, 0.94);
+  --paper-solid: #0b0c0f;
+  --ink: #f0f2f5;
+  --ink-soft: #bdc3cc;
+  --muted: #868d98;
+  --hairline: #22252c;
+  --hairline-strong: #343841;
+  --row-hover: rgba(255, 255, 255, 0.055);
+  --row-active: rgba(255, 255, 255, 0.09);
+  --chip-bg: rgba(255, 255, 255, 0.04);
+  --shadow-panel: 0 24px 56px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.4);
 
-  --accent: #67b6ff;
-  --accent-soft: rgba(103, 182, 255, 0.16);
-  --cobalt: #6ea8ff;
-  --teal: #43d3dc;
-  --amber: #ff9f4a;
-  --slate: #a9bdd0;
-  --danger: #ff8274;
-  --green: #74c9a5;
+  --accent: #dfe4ec;
+  --accent-soft: rgba(223, 228, 236, 0.16);
+  --cobalt: #7fa9ff;
+  --teal: #56cdd3;
+  --amber: #ffa45c;
+  --slate: #aab2be;
+  --danger: #ff8377;
+  --green: #7bc9aa;
   --gold: #ffd166;
 
-  --canvas-bg: #0b1526;
-  --switch-on: #67b6ff;
-  --switch-off: rgba(190, 221, 246, 0.22);
-  --switch-thumb: #0b1526;
-  --switch-thumb-off: #8fa8c0;
-  --seg-active-bg: #e8f1fb;
-  --seg-active-fg: #0b1526;
+  --canvas-bg: #050608;
+  --switch-on: #dfe4ec;
+  --switch-off: #2b2f37;
+  --switch-thumb: #0b0c0f;
+  --switch-thumb-off: #858c98;
+  --seg-active-bg: #eef0f3;
+  --seg-active-fg: #0b0c0f;
 
-  --popup-bg: #0f1e33;
-  --popup-shadow: 0 24px 56px rgba(0, 0, 0, 0.58), 0 2px 6px rgba(0, 0, 0, 0.32);
-  --sensor-metered-bg: rgba(67, 211, 220, 0.14);
-  --sensor-metered-fg: #8be8eb;
-  --sensor-unmetered-bg: rgba(255, 159, 74, 0.15);
-  --sensor-unmetered-fg: #ffc185;
+  --popup-bg: #0b0c0f;
+  --popup-shadow: 0 24px 56px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --sensor-metered-bg: rgba(123, 201, 170, 0.15);
+  --sensor-metered-fg: #93e0c4;
+  --sensor-unmetered-bg: rgba(255, 164, 92, 0.15);
+  --sensor-unmetered-fg: #ffc188;
 }
 
 *,

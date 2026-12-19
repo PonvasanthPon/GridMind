@@ -59,13 +59,13 @@
   const STYLE_URLS = {
     day: 'https://tiles.openfreemap.org/styles/bright',
     cad: 'https://tiles.openfreemap.org/styles/positron',
-    night: 'https://tiles.openfreemap.org/styles/fiord'
+    night: 'https://tiles.openfreemap.org/styles/dark'
   };
 
   const THEME_META_COLORS = {
     day: '#e9eff5',
     cad: '#e8eef5',
-    night: '#0b1526'
+    night: '#050608'
   };
 
   const CAMERA = {
@@ -264,28 +264,28 @@
       selection: '#b87400'
     },
     night: {
-      maskFill: '#0b1526',
+      maskFill: '#050608',
       maskEdge: '#38bdf8',
       maskEdgeOpacity: 0.22,
       maskLine: '#38bdf8',
-      casing: '#071221',
+      casing: '#050608',
       line230: '#6ea8ff',
       line110: '#43d3dc',
       line33: '#ff9f4a',
       line11: '#a9bdd0',
       tie: '#ff8274',
-      buildings: '#203149',
-      buildingsOpacity: 0.9,
+      buildings: '#1b1f26',
+      buildingsOpacity: 0.92,
       footprints: {
-        plants: '#465c78',
-        bulk: '#3f6e9f',
-        distribution: '#8d6848',
-        der: '#3e7f72'
+        plants: '#4a5566',
+        bulk: '#3f6a94',
+        distribution: '#8d6748',
+        der: '#3d7b6f'
       },
       footprintSelected: '#ffd166',
       footprintOpacity: 0.94,
-      labelColor: '#e8f1fa',
-      labelHalo: '#091322',
+      labelColor: '#e9edf2',
+      labelHalo: '#07090c',
       pulseHaloOpacity: 0.34,
       selection: '#ffd166'
     }
@@ -1116,8 +1116,85 @@
     return o;
   }
 
+  // Night skin (OpenFreeMap Dark + neutral jet-black / obsidian recolor).
+  function createNightBaseOverrides() {
+    const o = {
+      background: { 'background-color': '#0A0B0E' },
+      water: { 'fill-color': '#06080C' },
+      waterway: { 'line-color': '#0C1118' },
+      water_name: { 'text-color': '#8B919C', 'text-halo-color': '#0A0B0E', 'text-halo-width': 1.2 },
+      landcover_ice_shelf: { 'fill-color': '#0A0B0E', 'fill-opacity': 0.7 },
+      landcover_glacier: { 'fill-color': '#0A0B0E' },
+      landuse_residential: { 'fill-color': '#0D0E12' },
+      landcover_wood: { 'fill-color': '#0F1311' },
+      landuse_park: { 'fill-color': '#0F1311' },
+      building: { 'fill-color': '#12151A', 'fill-outline-color': '#1B1E24' },
+      road_area_pier: { 'fill-color': '#0A0B0E' },
+      road_pier: { 'line-color': '#0A0B0E' },
+      'aeroway-area': { 'fill-color': '#0E1014' },
+      'highway_name_other': {
+        'text-color': '#8B919C',
+        'text-halo-color': '#0A0B0E',
+        'text-halo-width': 1
+      },
+      'highway_name_motorway': { 'text-color': '#A0A5AF' }
+    };
+
+    const setLine = (ids, color) => {
+      ids.forEach((id) => {
+        o[id] = { ...(o[id] || {}), 'line-color': color };
+      });
+    };
+    const setLabel = (ids, color, halo) => {
+      ids.forEach((id) => {
+        o[id] = {
+          ...(o[id] || {}),
+          'text-color': color,
+          'text-halo-color': halo,
+          'text-halo-width': 1
+        };
+      });
+    };
+
+    // Clean neutral graphite road hierarchy: no teal / navy cast.
+    setLine(['highway_major_casing', 'highway_motorway_casing', 'aeroway-runway-casing'], '#282C34');
+    setLine(['highway_major_inner', 'highway_motorway_inner', 'highway_minor'], '#1B1E24');
+    setLine(['highway_major_subtle', 'highway_motorway_subtle'], '#15171C');
+    setLine(['highway_path'], '#20242C');
+    setLine(['aeroway-runway', 'aeroway-taxiway'], '#282C34');
+    setLine(
+      ['railway_transit', 'railway_minor', 'railway'],
+      '#1B1E24'
+    );
+    setLine(['railway_transit_dashline', 'railway_minor_dashline', 'railway_dashline'], '#101216');
+    setLine(
+      ['boundary_state', 'boundary_country_z0-4', 'boundary_country_z5-'],
+      '#22252C'
+    );
+
+    setLabel(
+      [
+        'place_other',
+        'place_suburb',
+        'place_village',
+        'place_town',
+        'place_city',
+        'place_city_large',
+        'place_state',
+        'place_country_other',
+        'place_country_minor',
+        'place_country_major'
+      ],
+      '#8B919C',
+      'rgba(10, 11, 14, 0.84)'
+    );
+
+    return o;
+  }
+
   const DAY_BASE_OVERRIDES = createDayBaseOverrides();
   const CAD_BASE_OVERRIDES = createCadBaseOverrides();
+  const NIGHT_BASE_OVERRIDES = createNightBaseOverrides();
 
   function applyPaintOverrides(overrides) {
     if (!map) return;
@@ -1136,6 +1213,7 @@
   function applyBaseSkinTuning() {
     if (state.theme === 'day') applyPaintOverrides(DAY_BASE_OVERRIDES);
     else if (state.theme === 'cad') applyPaintOverrides(CAD_BASE_OVERRIDES);
+    else if (state.theme === 'night') applyPaintOverrides(NIGHT_BASE_OVERRIDES);
   }
 
   function buildRealBuildingsLayer(palette) {
