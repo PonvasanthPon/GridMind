@@ -64,6 +64,7 @@
   // Configuration
   // ───────────────────────────────────────────────────────────────────────────
   const THEME_MODES = ['day', 'cad', 'night'];
+  const MOBILE_BREAKPOINT = 768;
 
   const STYLE_URLS = {
     day: 'https://tiles.openfreemap.org/styles/bright',
@@ -83,7 +84,7 @@
     pitch: 45,
     bearing: -12,
     minZoom: 10.8,
-    maxZoom: 17.5,
+    maxZoom: 18.0,
     maxBounds: [
       [80.01, 12.82],
       [80.38, 13.26]
@@ -736,9 +737,13 @@
   const flowStripToggle = document.getElementById('flowStripToggle');
   const flowStripTrack = document.getElementById('flowStripTrack');
   const flowStageButtons = Array.from(document.querySelectorAll('[data-flow-stage]'));
+  const inspectorDrawer = document.getElementById('inspectorDrawer');
+  const inspectorDrawerBody = document.getElementById('inspectorDrawerBody');
+  const inspectorClose = document.getElementById('inspectorClose');
 
   let map = null;
   let activePopup = null;
+  let lastMobileLayout = window.innerWidth <= MOBILE_BREAKPOINT;
   let lastIs3D = null;
   let readoutRaf = 0;
   let hoverRaf = 0;
@@ -2504,8 +2509,14 @@
 
   function applySelectionVisuals(assetId) {
     state.selectedAssetId = assetId || null;
-    const asset = assetId ? assetById.get(assetId) : null;
-    if (asset) setSelectionPoint(asset.coordinates);
+    const asset = assetId ? assetById.get(assetId) || topology.getNode(assetId) : null;
+    const coordinates =
+      asset && Array.isArray(asset.coordinates)
+        ? asset.coordinates
+        : asset && Number.isFinite(asset.lng) && Number.isFinite(asset.lat)
+          ? [asset.lng, asset.lat]
+          : null;
+    if (coordinates) setSelectionPoint(coordinates);
     else if (!state.selectedBuildingId) setSelectionPoint(null);
   }
 
@@ -2953,52 +2964,29 @@
     return button;
   }
 
-  function choosePopupAnchor(coordinates) {
-    if (!map) return 'top';
-    const pt = map.project(coordinates);
-    const w = map.getCanvas().clientWidth || window.innerWidth;
-    const h = map.getCanvas().clientHeight || window.innerHeight;
-    const rx = pt.x / Math.max(1, w);
-    const ry = pt.y / Math.max(1, h);
-    if (w <= 760) {
-      const vertical = ry > 0.5 ? 'bottom' : 'top';
-      const px = rx * w;
-      if (px < 160) return `${vertical}-left`;
-      if (px > w - 160) return `${vertical}-right`;
-      return vertical;
-    }
-    return ry > 0.5 ? 'bottom' : 'top';
+  function hideInspector() {
+    if (!inspectorDrawer) return;
+    inspectorDrawer.hidden = true;
+    if (inspectorDrawerBody) inspectorDrawerBody.replaceChildren();
   }
 
-  function ensurePopupInView() {
-    if (!map || !activePopup || state.journeyFitting) return;
-    const element = activePopup.getElement();
-    if (!element) return;
-    const rect = element.getBoundingClientRect();
-    const canvas = map.getCanvas();
-    const width = canvas.clientWidth || window.innerWidth;
-    const height = canvas.clientHeight || window.innerHeight;
-    const margin = 10;
-    let dx = 0;
-    let dy = 0;
-    if (rect.bottom > height - margin) dy = rect.bottom - (height - margin);
-    else if (rect.top < margin) dy = -(margin - rect.top);
-    if (rect.right > width - margin) dx = rect.right - (width - margin);
-    else if (rect.left < margin) dx = -(margin - rect.left);
-    if (dx !== 0 || dy !== 0) {
-      try {
-        map.panBy([dx, dy], { duration: 0 });
-      } catch (error) {
-        // Auto-pan is best-effort.
-      }
-    }
+  function showInspector(card, meta) {
+    if (!inspectorDrawer || !inspectorDrawerBody) return null;
+    inspectorDrawerBody.replaceChildren(card);
+    inspectorDrawer.hidden = false;
+    inspectorDrawer.scrollTop = 0;
+    const record = { ...(meta || {}), card };
+    activePopup = record;
+    return record;
   }
 
-  function schedulePopupFit() {
-    window.requestAnimationFrame(() => {
-      ensurePopupInView();
-      window.setTimeout(ensurePopupInView, 40);
-    });
+  function formatGccZone(zoneId, zoneName) {
+    const name = String(zoneName || '').trim();
+    const rawId = String(zoneId || '').trim();
+    if (!rawId) return name || '—';
+    const match = rawId.match(/^Z0*(\d+)$/i);
+    const label = match ? `Zone ${parseInt(match[1], 10)}` : rawId;
+    return name ? `${label} · ${name}` : label;
   }
 
   function flyToJourneyPoint(lng, lat, zoom) {
@@ -3115,7 +3103,7 @@
     addRow('Asset ID', asset.id, { mono: true });
     addRow('Type', asset.kindLabel || asset.category || 'Grid asset');
     addRow('Rating', [asset.voltage, asset.capacity].filter(Boolean).join(' · ') || '—');
-    if (asset.zoneName) addRow('GCC Zone', `${asset.zoneId || ''} · ${asset.zoneName}`.trim());
+    if (asset.zoneName) addRow('GCC Zone', formatGccZone(asset.zoneId, asset.zoneName));
     const sensor = document.createElement('span');
     const metered = String(asset.sensorStatus || '').startsWith('Metered');
     sensor.className = `sensor-pill ${metered ? 'is-metered' : 'is-unmetered'}`;
@@ -3243,25 +3231,48 @@
 
   function dismissPopup() {
     if (activePopup) {
-      const popup = activePopup;
       activePopup = null;
-      popup.remove();
+      hideInspector();
     }
     applySelectionVisuals(null);
     clearTraceVisuals();
+  }
+
+  function expandJourneyMaxBounds(minLng, minLat, maxLng, maxLat) {
+    if (!map) return;
+    const marginLng = Math.max(0.5, (maxLng - minLng) * 2);
+    const marginLat = Math.max(0.5, (maxLat - minLat) * 2);
+    try {
+      map.setMaxBounds([
+        [minLng - marginLng, minLat - marginLat],
+        [maxLng + marginLng, maxLat + marginLat]
+      ]);
+    } catch (error) {
+      // Max-bounds relaxation is best-effort.
+    }
+  }
+
+  function restoreDefaultMaxBounds() {
+    if (!map) return;
+    try {
+      map.setMaxBounds(CAMERA.maxBounds);
+    } catch (error) {
+      // Max-bounds restore is best-effort.
+    }
   }
 
   function closePopup() {
     clearTraceVisuals();
     const hadPopup = Boolean(activePopup);
     if (activePopup) {
-      const popup = activePopup;
       activePopup = null;
-      popup.remove();
+      hideInspector();
     }
     state.selectedBuildingId = null;
+    state.selectedAssetId = null;
     applySelectionVisuals(null);
     setSelectionPoint(null);
+    restoreDefaultMaxBounds();
     if (hadPopup) emit('popupclose', {});
   }
 
@@ -3331,27 +3342,9 @@
       traceResult = traceUpstream(asset.id);
     }
 
-    const popup = new maplibregl.Popup({
-      offset: 12,
-      anchor: choosePopupAnchor(asset.coordinates),
-      closeButton: true,
-      className: 'gm-popup gm-popup--journey',
-      maxWidth: '356px',
-      focusAfterOpen: false
-    });
     const card = createAssetCard(asset, traceResult);
     bindCardActions(card, { asset });
-    popup.setLngLat(asset.coordinates).setDOMContent(card).addTo(map);
-    activePopup = popup;
-    schedulePopupFit();
-    popup.on('close', () => {
-      if (activePopup === popup) {
-        activePopup = null;
-        applySelectionVisuals(null);
-        clearTraceVisuals();
-        emit('popupclose', { assetId: asset.id, asset });
-      }
-    });
+    showInspector(card, { type: 'asset', id: asset.id, asset });
     emit('assetselect', { assetId: asset.id, asset, trace: traceResult });
   }
 
@@ -3366,26 +3359,8 @@
     setTraceSource(connector.getBuildingTrace(info));
     state.lastTrace = info.trace;
 
-    const popup = new maplibregl.Popup({
-      offset: 12,
-      anchor: choosePopupAnchor(info.coordinates),
-      closeButton: true,
-      className: 'gm-popup gm-popup--building gm-popup--journey',
-      maxWidth: '360px',
-      focusAfterOpen: false
-    });
-    popup.setLngLat(info.coordinates).setDOMContent(createBuildingCard(info)).addTo(map);
-    activePopup = popup;
-    schedulePopupFit();
-    popup.on('close', () => {
-      if (activePopup === popup) {
-        activePopup = null;
-        state.selectedBuildingId = null;
-        setSelectionPoint(null);
-        clearTraceVisuals();
-        emit('popupclose', { buildingId: info.id, building: info });
-      }
-    });
+    const card = createBuildingCard(info);
+    showInspector(card, { type: 'building', id: info.id, building: info });
     emit('buildingselect', { buildingId: info.id, building: info, trace: info.trace });
   }
 
@@ -3426,15 +3401,16 @@
       const listed = connector
         .getBuildings()
         .find((item) => item.id === id || item.buildingId === id);
-      if (listed) buildingInfo = connector.getBuildingInfoById(listed.id) || listed;
+      if (listed) {
+        buildingInfo =
+          connector.getBuildingInfoById(listed.id) ||
+          connector.getBuildingInfoById(listed.buildingId) ||
+          listed;
+      }
     }
     let asset = null;
     let traceFeatures = [];
-    state.journeyFitting = true;
-    window.setTimeout(() => {
-      state.journeyFitting = false;
-      ensurePopupInView();
-    }, 2100);
+    let journeyTrace = null;
     if (buildingInfo) {
       if (state.selectedBuildingId !== buildingInfo.id || !activePopup) {
         openBuildingPopup(buildingInfo);
@@ -3442,54 +3418,79 @@
         setTraceSource(connector.getBuildingTrace(buildingInfo));
       }
       traceFeatures = connector.getBuildingTrace(buildingInfo).features.slice();
+      journeyTrace =
+        buildingInfo.trace ||
+        (buildingInfo.dtId ? topology.traceUpstream(buildingInfo.dtId) : null);
     } else {
-      asset = assetById.get(id) || topology.getNode(id);
-      if (!asset) {
-        state.journeyFitting = false;
-        return null;
-      }
+      asset = assetById.get(id) || normaliseAsset(topology.getNode(id));
+      if (!asset) return null;
       if (state.selectedAssetId !== id || !activePopup) {
         openAssetPopup(asset);
       }
       const trace = topology.traceUpstream(id);
-      if (trace) traceFeatures = trace.segments.features.slice();
+      if (trace) {
+        traceFeatures = trace.segments.features.slice();
+        journeyTrace = trace;
+      }
     }
     let minLng = Infinity;
     let minLat = Infinity;
     let maxLng = -Infinity;
     let maxLat = -Infinity;
+    const includePoint = (pt) => {
+      if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return;
+      if (pt[0] < minLng) minLng = pt[0];
+      if (pt[0] > maxLng) maxLng = pt[0];
+      if (pt[1] < minLat) minLat = pt[1];
+      if (pt[1] > maxLat) maxLat = pt[1];
+    };
+    const includeLine = (line) => {
+      if (!Array.isArray(line)) return;
+      line.forEach(includePoint);
+    };
     traceFeatures.forEach((feature) => {
-      const coords =
-        feature.geometry && feature.geometry.type === 'LineString'
-          ? feature.geometry.coordinates
-          : [];
-      coords.forEach((pt) => {
-        if (pt[0] < minLng) minLng = pt[0];
-        if (pt[0] > maxLng) maxLng = pt[0];
-        if (pt[1] < minLat) minLat = pt[1];
-        if (pt[1] > maxLat) maxLat = pt[1];
-      });
+      const geom = feature && feature.geometry;
+      if (!geom) return;
+      if (geom.type === 'LineString') includeLine(geom.coordinates);
+      else if (geom.type === 'MultiLineString') {
+        (geom.coordinates || []).forEach(includeLine);
+      } else if (geom.type === 'Point') includePoint(geom.coordinates);
     });
+    const chainNodes =
+      journeyTrace && Array.isArray(journeyTrace.chainNodes) ? journeyTrace.chainNodes : [];
+    chainNodes.forEach((node) => {
+      if (!node) return;
+      if (Array.isArray(node.coordinates)) includePoint(node.coordinates);
+      else if (Number.isFinite(node.lng) && Number.isFinite(node.lat)) {
+        includePoint([node.lng, node.lat]);
+      }
+    });
+    const rootId = journeyTrace && journeyTrace.rootId ? journeyTrace.rootId : null;
+    if (rootId) {
+      const rootNode = topology.getNode(rootId);
+      if (rootNode) {
+        includePoint(
+          Array.isArray(rootNode.coordinates)
+            ? rootNode.coordinates
+            : [rootNode.lng, rootNode.lat]
+        );
+      }
+    }
     const fallbackCoord = buildingInfo
       ? buildingInfo.coordinates
       : asset && asset.coordinates
         ? asset.coordinates
         : null;
-    if (!Number.isFinite(minLng) && fallbackCoord) {
-      minLng = fallbackCoord[0];
-      maxLng = fallbackCoord[0];
-      minLat = fallbackCoord[1];
-      maxLat = fallbackCoord[1];
-    }
+    includePoint(fallbackCoord);
     if (!Number.isFinite(minLng)) return null;
-    const narrow = window.innerWidth <= 760;
-    const pad = {
-      top: narrow ? 94 : 116,
-      bottom: narrow ? 110 : 110,
-      left: narrow ? 22 : state.sidebarCollapsed ? 70 : 370,
-      right: narrow ? 22 : 74
-    };
+    const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
+    const sidebarOpen = !state.sidebarCollapsed;
+    const pad = narrow
+      ? { top: 72, bottom: 320, left: 24, right: 24 }
+      : { top: 96, bottom: 72, left: sidebarOpen ? 336 : 48, right: 392 };
+    expandJourneyMaxBounds(minLng, minLat, maxLng, maxLat);
     const span = Math.max(maxLng - minLng, maxLat - minLat);
+    state.journeyFitting = true;
     if (span < 0.00012) {
       const camera = {
         center: [(minLng + maxLng) / 2, (minLat + maxLat) / 2],
@@ -3518,6 +3519,7 @@
         map.fitBounds(bounds, { padding: pad, maxZoom: 14.6, duration: 1600 });
       }
     }
+    state.journeyFitting = false;
     const result = {
       ok: true,
       id,
@@ -3552,7 +3554,7 @@
       setActivePreset(null);
       closePopup();
     }
-    const narrow = window.innerWidth <= 760;
+    const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
     const padding = narrow
       ? { top: 72, right: 16, bottom: 124, left: 16 }
       : {
@@ -3756,6 +3758,43 @@
   // ───────────────────────────────────────────────────────────────────────────
   // Inventory card
   // ───────────────────────────────────────────────────────────────────────────
+  function formatWithThousands(value) {
+    return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  function computePlantsMwTotal() {
+    let total = 0;
+    const seen = new Set();
+    const include = (props) => {
+      if (!props || props.kind !== 'power_plant') return;
+      const id = String(props.id || props.assetId || '');
+      if (id && seen.has(id)) return;
+      const raw = String(props.capacityMW || props.capacity || '');
+      const match = raw.match(/([\d,]+(?:\.\d+)?)\s*MW\b/i);
+      if (!match) return;
+      const mw = Number(match[1].replace(/,/g, ''));
+      if (!Number.isFinite(mw) || mw <= 0) return;
+      if (id) seen.add(id);
+      total += mw;
+    };
+    if (topology && topology.nodes && typeof topology.nodes.forEach === 'function') {
+      topology.nodes.forEach((node) => include(node));
+    }
+    if (!total && dist && dist.nodes && Array.isArray(dist.nodes.features)) {
+      dist.nodes.features.forEach((feature) => include(feature.properties || {}));
+    }
+    return Math.round(total * 1000) / 1000;
+  }
+
+  function updateFlowStripPlants() {
+    const total = computePlantsMwTotal();
+    if (!total) return;
+    const label = `⚡ Plants (${formatWithThousands(total)} MW)`;
+    flowStageButtons.forEach((button) => {
+      if (button.dataset.flowStage === 'plants') button.textContent = label;
+    });
+  }
+
   function updateInventoryCard() {
     const stats = (data && data.network6Tier) || dist.stats || {};
     if (inventoryCountsEl) {
@@ -4013,6 +4052,9 @@
     if (sidebarReopen) {
       sidebarReopen.addEventListener('click', () => setSidebarCollapsed(false));
     }
+    if (inspectorClose) {
+      inspectorClose.addEventListener('click', () => closePopup());
+    }
     if (layersBtn) {
       layersBtn.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
     }
@@ -4066,13 +4108,22 @@
     });
     syncLayerUI();
     syncThemeButtons();
-    setSidebarCollapsed(window.innerWidth <= 760, { manageFocus: false });
-    if (flowStripEl && window.innerWidth <= 760) {
+    lastMobileLayout = window.innerWidth <= MOBILE_BREAKPOINT;
+    setSidebarCollapsed(lastMobileLayout, { manageFocus: false });
+    if (flowStripEl && lastMobileLayout) {
       flowStripEl.classList.remove('is-open');
       if (flowStripToggle) flowStripToggle.setAttribute('aria-expanded', 'false');
       if (flowStripTrack) flowStripTrack.setAttribute('aria-hidden', 'true');
     }
+    window.addEventListener('resize', () => {
+      const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
+      if (isMobile !== lastMobileLayout) {
+        lastMobileLayout = isMobile;
+        setSidebarCollapsed(isMobile, { manageFocus: false });
+      }
+    });
     updateInventoryCard();
+    updateFlowStripPlants();
   }
 
   // ───────────────────────────────────────────────────────────────────────────

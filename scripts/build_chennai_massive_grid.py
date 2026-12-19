@@ -581,7 +581,7 @@ SUB400_DEFS: list[tuple[str, str, str, Pt, str, str, int, str]] = [
         (80.2280, 12.8990),
         "630 MVA",
         "400/230/110 kV",
-        3,
+        15,
         "South-II EDC",
     ),
 ]
@@ -1617,10 +1617,11 @@ def create_catalog_nodes(gb: GraphBuilder) -> None:
         )
         gb.nodes[node_id]["capacityMW"] = capacity
 
-    for idx, (node_id, name, label, raw_pt, capacity, voltage, zone_num, _edc) in enumerate(
+    for idx, (node_id, name, label, raw_pt, capacity, voltage, _zone_num, _edc) in enumerate(
         SUB400_DEFS
     ):
         pt = snap_inside(raw_pt, gb.ring, 70.0)
+        zone_code = gb.zone_for(pt)[0]
         gb.add_node(
             node_id,
             name,
@@ -1638,14 +1639,15 @@ def create_catalog_nodes(gb: GraphBuilder) -> None:
             sensor_status=METERED if idx % 2 == 0 else UNMETERED,
             status="In service",
             operator="TANTRANSCO",
-            zone_id=f"Z{zone_num:02d}",
+            zone_id=zone_code,
             extra={"edcCircle": _edc},
         )
 
-    for idx, (node_id, name, label, raw_pt, capacity, voltage, zone_num, edc) in enumerate(
+    for idx, (node_id, name, label, raw_pt, capacity, voltage, _zone_num, edc) in enumerate(
         SUB230_DEFS
     ):
         pt = snap_inside(raw_pt, gb.ring, 70.0)
+        zone_code = gb.zone_for(pt)[0]
         gb.add_node(
             node_id,
             name,
@@ -1663,12 +1665,14 @@ def create_catalog_nodes(gb: GraphBuilder) -> None:
             sensor_status=METERED if idx % 3 == 0 else UNMETERED,
             status="In service",
             operator="TANTRANSCO",
-            zone_id=f"Z{zone_num:02d}",
+            zone_id=zone_code,
             extra={"edcCircle": edc},
         )
 
-    for idx, (name, label, zone_num, lng, lat) in enumerate(SUB110_DEFS):
+    for idx, (name, label, _zone_num, lng, lat) in enumerate(SUB110_DEFS):
         pt = snap_inside((lng, lat), gb.ring, 70.0)
+        zone_code = gb.zone_for(pt)[0]
+        zone_num = int(zone_code[1:])
         node_id = f"GM-110-{idx + 1:02d}"
         metered = idx % 10 in (1, 4, 7)
         gb.add_node(
@@ -1688,12 +1692,14 @@ def create_catalog_nodes(gb: GraphBuilder) -> None:
             sensor_status=METERED if metered else UNMETERED,
             status="In service",
             operator="TANTRANSCO",
-            zone_id=f"Z{zone_num:02d}",
+            zone_id=zone_code,
             extra={"zoneNum": zone_num, "catalogSeq": idx + 1},
         )
 
-    for idx, (name, label, zone_num, lng, lat, capacity, _kva) in enumerate(DIST33_DEFS):
+    for idx, (name, label, _zone_num, lng, lat, capacity, _kva) in enumerate(DIST33_DEFS):
         pt = snap_inside((lng, lat), gb.ring, 70.0)
+        zone_code = gb.zone_for(pt)[0]
+        zone_num = int(zone_code[1:])
         node_id = f"GM-DS-{idx + 1:02d}"
         gb.add_node(
             node_id,
@@ -1712,7 +1718,7 @@ def create_catalog_nodes(gb: GraphBuilder) -> None:
             sensor_status=METERED if idx % 4 == 0 else UNMETERED,
             status="In service",
             operator="TANGEDCO",
-            zone_id=f"Z{zone_num:02d}",
+            zone_id=zone_code,
             extra={"zoneNum": zone_num, "catalogSeq": idx + 1},
         )
 

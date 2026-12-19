@@ -1296,7 +1296,7 @@ body[data-theme="night"] .compass-needle__north {
 
 .map-status {
   position: absolute;
-  top: 16px;
+  top: 66px;
   left: 50%;
   z-index: 40;
   display: flex;
@@ -1366,6 +1366,86 @@ body[data-theme="night"] .compass-needle__north {
   color: var(--ink);
   font: 500 14px/1.4 var(--font-sans);
   text-align: center;
+}
+
+/* ── Fixed right-docked Inspector Drawer ─────────────────────────────────── */
+
+.inspector-drawer {
+  position: fixed;
+  top: 68px;
+  right: 16px;
+  width: 356px;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  z-index: 30;
+  border: 1px solid #22252C;
+  border-radius: 8px;
+  background: rgba(11, 12, 15, 0.94);
+  color: #f0f2f5;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.4);
+  -webkit-backdrop-filter: blur(18px) saturate(125%);
+  backdrop-filter: blur(18px) saturate(125%);
+  --ink: #f0f2f5;
+  --ink-soft: #bdc3cc;
+  --muted: #868d98;
+  --hairline: #22252C;
+  --hairline-strong: #343841;
+  --row-hover: rgba(255, 255, 255, 0.055);
+  --row-active: rgba(255, 255, 255, 0.09);
+  --chip-bg: rgba(255, 255, 255, 0.04);
+  --popup-bg: rgba(11, 12, 15, 0.94);
+  --paper-solid: #0b0c0f;
+  --accent: #dfe4ec;
+  --accent-soft: rgba(223, 228, 236, 0.16);
+  --cobalt: #7fa9ff;
+  --teal: #56cdd3;
+  --amber: #ffa45c;
+  --slate: #aab2be;
+  --danger: #ff8377;
+  --green: #7bc9aa;
+  --gold: #ffd166;
+  --sensor-metered-bg: rgba(123, 201, 170, 0.15);
+  --sensor-metered-fg: #93e0c4;
+  --sensor-unmetered-bg: rgba(255, 164, 92, 0.15);
+  --sensor-unmetered-fg: #ffc188;
+}
+
+.inspector-drawer[hidden] {
+  display: none;
+}
+
+.inspector-drawer__close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #868d98;
+  font: 400 20px/1 var(--font-sans);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.inspector-drawer__close:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f0f2f5;
+}
+
+.inspector-drawer .asset-card,
+.inspector-drawer .asset-card--building {
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
 }
 
 /* ── Asset detail popup ──────────────────────────────────────────────────── */
@@ -2127,7 +2207,7 @@ body[data-theme="night"] .flow-strip__track {
   }
 
   .map-status {
-    top: 60px;
+    top: 66px;
     padding: 8px 11px;
     font-size: 10.5px;
   }
@@ -2183,6 +2263,17 @@ body[data-theme="night"] .flow-strip__track {
 
   .asset-card--building {
     max-height: 360px;
+  }
+}
+
+@media (max-width: 768px) {
+  .inspector-drawer {
+    top: auto;
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+    width: auto;
+    max-height: 55vh;
   }
 }
 

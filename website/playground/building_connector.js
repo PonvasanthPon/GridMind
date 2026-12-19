@@ -23,8 +23,10 @@
   const MAX_BUILDINGS_LOW_ZOOM = 2000;
   const MAX_BUILDINGS_HIGH_ZOOM = 3500;
   const HIGH_CAP_ZOOM = 15.7;
-  const STREET_SEARCH_M = 120;
-  const MIN_WIRED_FLOOR = 1250;
+  const MAX_BUILDING_DROP_M = 35;
+  const STREET_SEARCH_M = MAX_BUILDING_DROP_M;
+  const STREET_DT_OFFSET_M = 7;
+  const STREET_DT_TAP_MAX_M = 25;
   const STREET_DT_CELL_DEG = 0.0020;
   const STREET_DT_MIN_BUILDINGS = 4;
   const STREET_DT_MIN_STATIC_DIST_M = 90;
@@ -49,7 +51,11 @@
     infoById: new Map(),
     lastBuildings: [],
     streetDts: [],
-    streetDtById: new Map()
+    streetDtById: new Map(),
+    streetSegments: [],
+    streetIndex: null,
+    roadPathCache: new Map(),
+    streetGraph: null
   };
 
   function emptyStats() {
@@ -207,14 +213,14 @@
     return true;
   }
 
-  function extractStreetSegments() {
+  function extractStreetNetwork() {
     const map = state.map;
-    if (!map || !map.getLayer('grid-415v-street-mains')) return [];
+    if (!map || !map.getLayer('grid-415v-street-mains')) return { segments: [], lines: [] };
     let features = [];
     try {
       features = map.queryRenderedFeatures({ layers: ['grid-415v-street-mains'] });
     } catch (error) {
-      return [];
+      return { segments: [], lines: [] };
     }
     let bounds = null;
     try {
@@ -227,18 +233,25 @@
     const minLat = bounds ? bounds.getSouth() - 0.0025 : -Infinity;
     const maxLat = bounds ? bounds.getNorth() + 0.0025 : Infinity;
     const segments = [];
-    const seen = new Set();
+    const lines = [];
+    const seenSegments = new Set();
+    const seenLines = new Set();
     for (let f = 0; f < features.length && segments.length < MAX_STREET_SEGMENTS; f += 1) {
-      const geom = features[f].geometry;
+      const feature = features[f];
+      const geom = feature.geometry;
       if (!geom || !geom.coordinates) continue;
-      const lines =
+      const props = feature.properties || {};
+      const roadClass = String(props.class || '');
+      const parts =
         geom.type === 'LineString'
           ? [geom.coordinates]
           : geom.type === 'MultiLineString'
             ? geom.coordinates
             : [];
-      for (let l = 0; l < lines.length && segments.length < MAX_STREET_SEGMENTS; l += 1) {
-        const line = lines[l];
+      for (let l = 0; l < parts.length && segments.length < MAX_STREET_SEGMENTS; l += 1) {
+        const line = parts[l];
+        if (!Array.isArray(line) || line.length < 2) continue;
+        let lineInBounds = false;
         for (let i = 1; i < line.length && segments.length < MAX_STREET_SEGMENTS; i += 1) {
           const a = line[i - 1];
           const b = line[i];
@@ -255,16 +268,31 @@
           ) {
             continue;
           }
+          lineInBounds = true;
           const ka = `${round6(a[0])},${round6(a[1])}`;
           const kb = `${round6(b[0])},${round6(b[1])}`;
           const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
+          if (seenSegments.has(key)) continue;
+          seenSegments.add(key);
           segments.push([a, b]);
+        }
+        if (lineInBounds) {
+          const mid = Math.floor(line.length / 2);
+          const first = line[0];
+          const last = line[line.length - 1];
+          const middle = line[mid];
+          const lineKey = `${roadClass}|${line.length}|${round6(first[0])},${round6(first[1])}|${round6(middle[0])},${round6(middle[1])}|${round6(last[0])},${round6(last[1])}`;
+          if (!seenLines.has(lineKey)) {
+            seenLines.add(lineKey);
+            lines.push({
+              coordinates: line.map((pt) => [round6(pt[0]), round6(pt[1])]),
+              roadClass
+            });
+          }
         }
       }
     }
-    return segments;
+    return { segments, lines };
   }
 
   function buildStreetIndex(segments) {
@@ -292,8 +320,15 @@
     return { index, segments };
   }
 
-  function nearestStreetPoint(centroid, streetIndex, maxDist, requireSegmentInside) {
+  function nearestStreetPoint(
+    centroid,
+    streetIndex,
+    maxDist,
+    requireSegmentInside,
+    options
+  ) {
     if (!streetIndex || !streetIndex.segments.length) return null;
+    const requireInterior = Boolean(options && options.requireInterior);
     const px = centroid[0];
     const py = centroid[1];
     const cx = Math.floor(px / STREET_CELL_DEG);
@@ -307,7 +342,8 @@
         const bucket = streetIndex.index.get(`${cx + dx}:${cy + dy}`);
         if (!bucket) continue;
         for (let k = 0; k < bucket.length; k += 1) {
-          const segment = segments[bucket[k]];
+          const segmentIndex = bucket[k];
+          const segment = segments[segmentIndex];
           const a = segment[0];
           const b = segment[1];
           const ax = (a[0] - px) * M_PER_DEG_LNG;
@@ -317,7 +353,10 @@
           const ddx = bx - ax;
           const ddy = by - ay;
           const denom = ddx * ddx + ddy * ddy;
-          const t = denom === 0 ? 0 : Math.max(0, Math.min(1, -(ax * ddx + ay * ddy) / denom));
+          if (denom === 0) continue;
+          const rawT = -(ax * ddx + ay * ddy) / denom;
+          if (requireInterior && (rawT <= 0.002 || rawT >= 0.998)) continue;
+          const t = Math.max(0, Math.min(1, rawT));
           const qx = ax + t * ddx;
           const qy = ay + t * ddy;
           const dist = Math.hypot(qx, qy);
@@ -326,7 +365,16 @@
           if (!topology.pointInBoundary(snap[0], snap[1])) continue;
           if (requireSegmentInside && !segmentInsideBoundary(centroid, snap)) continue;
           bestDist = dist;
-          best = { snap, distanceMeters: dist };
+          best = {
+            snap,
+            distanceMeters: dist,
+            segmentIndex,
+            segmentStart: a,
+            segmentEnd: b,
+            t,
+            rawT,
+            segmentLengthM: Math.sqrt(denom)
+          };
         }
       }
     }
@@ -397,6 +445,19 @@
     return 500;
   }
 
+  function offsetPerpendicular(point, segmentStart, segmentEnd, meters, side) {
+    const dx = (segmentEnd[0] - segmentStart[0]) * M_PER_DEG_LNG;
+    const dy = (segmentEnd[1] - segmentStart[1]) * M_PER_DEG_LAT;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.01) return null;
+    const nx = (-dy / len) * side;
+    const ny = (dx / len) * side;
+    return [
+      round6(point[0] + (nx * meters) / M_PER_DEG_LNG),
+      round6(point[1] + (ny * meters) / M_PER_DEG_LAT)
+    ];
+  }
+
   function buildStreetDts(candidates, streetIndex, zoom) {
     const counts = new Map();
     const sums = new Map();
@@ -446,35 +507,74 @@
       const nearestWard = topology.nearestDT(snap[0], snap[1]);
       if (!nearestWard || !nearestWard.dt) continue;
       if (nearestWard.distanceMeters < STREET_DT_MIN_STATIC_DIST_M) continue;
+      const parent = nearestWard.dt;
+      const parentCoord = [round6(parent.lng), round6(parent.lat)];
+      const id = `DT-ST-${Math.round(centerLat * 1000)}-${Math.round(centerLng * 1000)}`;
+      let placement = null;
+      const candidateOffsets = [STREET_DT_OFFSET_M, 4, 0];
+      const sides = [1, -1];
+      for (let si = 0; si < sides.length && !placement; si += 1) {
+        for (let oi = 0; oi < candidateOffsets.length && !placement; oi += 1) {
+          const offsetM = candidateOffsets[oi];
+          const dtPoint =
+            offsetM === 0
+              ? [snap[0], snap[1]]
+              : offsetPerpendicular(
+                  snap,
+                  streetHit.segmentStart,
+                  streetHit.segmentEnd,
+                  offsetM,
+                  sides[si]
+                );
+          if (!dtPoint || !topology.pointInBoundary(dtPoint[0], dtPoint[1])) continue;
+          if (!segmentInsideBoundary(snap, dtPoint)) continue;
+          const tapLengthM = localMeters(dtPoint[0], dtPoint[1], snap[0], snap[1]);
+          if (tapLengthM > STREET_DT_TAP_MAX_M) continue;
+          const structureFeatures = buildStreetDtStructures(id, dtPoint[0], dtPoint[1]);
+          if (!structureFeatures) continue;
+          placement = {
+            point: dtPoint,
+            tapCoordinates: [[dtPoint[0], dtPoint[1]], snap],
+            tapLengthM,
+            structures: structureFeatures
+          };
+        }
+      }
+      if (!placement) continue;
       if (
         records.some(
-          (rec) => localMeters(snap[0], snap[1], rec.lng, rec.lat) < STREET_DT_MIN_STATIC_DIST_M
+          (rec) =>
+            localMeters(placement.point[0], placement.point[1], rec.lng, rec.lat) <
+            STREET_DT_MIN_STATIC_DIST_M
         )
       ) {
         continue;
       }
-      const parent = nearestWard.dt;
-      const parentCoord = [round6(parent.lng), round6(parent.lat)];
-      if (!segmentInsideBoundary(parentCoord, snap)) continue;
-      const id = `DT-ST-${Math.round(centerLat * 1000)}-${Math.round(centerLng * 1000)}`;
-      const structureFeatures = buildStreetDtStructures(id, snap[0], snap[1]);
-      if (!structureFeatures) continue;
+      if (!segmentInsideBoundary(parentCoord, placement.point)) continue;
       const kva = kvaForDensity(count);
       const loadPct = 42 + (hash32(`${id}:load`) % 43);
+      const zoneId = parent.zoneId || '';
       const zoneName = parent.zoneName || 'Greater Chennai';
       const name = `Street DT ${zoneName} ${id.slice(-5)}`;
       const label = `TX ${kva} kVA`;
       const badge = `${kva} kVA · 11kV/415V`;
-      const spurLengthM = localMeters(parentCoord[0], parentCoord[1], snap[0], snap[1]);
+      const dtPoint = placement.point;
+      const spurLengthM = localMeters(parentCoord[0], parentCoord[1], dtPoint[0], dtPoint[1]);
       const metered = hash32(`${id}:meter`) % 100 < 35;
       const rec = {
         id,
-        lng: snap[0],
-        lat: snap[1],
-        coordinates: [snap[0], snap[1]],
+        lng: dtPoint[0],
+        lat: dtPoint[1],
+        coordinates: [dtPoint[0], dtPoint[1]],
+        roadLng: snap[0],
+        roadLat: snap[1],
+        roadPoint: snap,
+        tapCoordinates: placement.tapCoordinates,
+        tapLengthM: round1(placement.tapLengthM),
         name,
         label,
         badge,
+        zoneId,
         zoneName,
         cellKey,
         kva,
@@ -485,13 +585,15 @@
         parentLabel: parent.label || parent.id,
         parentLng: parentCoord[0],
         parentLat: parentCoord[1],
-        spurCoordinates: [parentCoord, snap],
+        spurCoordinates: [parentCoord, dtPoint],
         spurLengthM: round1(spurLengthM),
         metered,
         rank: 80
       };
       records.push(rec);
-      for (let s = 0; s < structureFeatures.length; s += 1) structures.push(structureFeatures[s]);
+      for (let s = 0; s < placement.structures.length; s += 1) {
+        structures.push(placement.structures[s]);
+      }
       nodes.push({
         type: 'Feature',
         id,
@@ -511,7 +613,7 @@
           role: `Local street transformer feeding ${count} visible buildings`,
           badge
         },
-        geometry: { type: 'Point', coordinates: [snap[0], snap[1]] }
+        geometry: { type: 'Point', coordinates: [dtPoint[0], dtPoint[1]] }
       });
       spurs.push({
         type: 'Feature',
@@ -667,6 +769,31 @@
     };
   }
 
+  function getStreetMainForInfo(info) {
+    if (!info || !info.drop || !Array.isArray(info.drop) || !info.drop[0]) return null;
+    if (state.roadPathCache.has(info.id)) return state.roadPathCache.get(info.id);
+    let path = null;
+    const dropPoint = info.drop[0];
+    const rec = info.streetDtId ? state.streetDtById.get(info.streetDtId) : null;
+    if (rec && rec.roadPoint) {
+      const roadPath = findStreetPath(rec.roadPoint, dropPoint);
+      if (roadPath && roadPath.length >= 2) {
+        path = [[round6(rec.lng), round6(rec.lat)], ...roadPath];
+      }
+    } else if (info.dtId) {
+      const node = topology.getNode(info.dtId);
+      if (node && state.streetIndex) {
+        const startHit = nearestStreetPoint([node.lng, node.lat], state.streetIndex, 220, false);
+        if (startHit) {
+          const roadPath = findStreetPath(startHit.snap, dropPoint);
+          if (roadPath && roadPath.length >= 2) path = roadPath;
+        }
+      }
+    }
+    state.roadPathCache.set(info.id, path);
+    return path;
+  }
+
   function getBuildingTrace(info) {
     if (!info) return DROP_FC_EMPTY;
     const features = [];
@@ -683,9 +810,10 @@
         })
       );
     }
-    if (info.streetMain) {
+    const streetMain = getStreetMainForInfo(info);
+    if (streetMain) {
       features.push(
-        makeLineFeature(`MAIN-${info.id}`, info.streetMain, {
+        makeLineFeature(`MAIN-${info.id}`, streetMain, {
           assetId: info.id,
           buildingId: info.id,
           streetDtId: info.streetDtId,
@@ -723,81 +851,268 @@
     });
   }
 
-  function buildInfillCandidates(
-    needed,
-    streetSegments,
-    existingKeys,
-    width,
-    height,
-    centerX,
-    centerY
-  ) {
-    if (needed <= 0 || !streetSegments.length) return [];
-    const map = state.map;
-    if (!map) return [];
-    const pool = [];
-    const seen = new Set(existingKeys);
-    for (let i = 0; i < streetSegments.length && pool.length < needed * 12; i += 1) {
-      const a = streetSegments[i][0];
-      const b = streetSegments[i][1];
+  function lineRunsInsideBoundary(coordinates) {
+    if (!Array.isArray(coordinates) || coordinates.length < 2) return [];
+    const runs = [];
+    let current = [];
+    for (let i = 0; i < coordinates.length; i += 1) {
+      const point = coordinates[i];
+      const inside = topology.pointInBoundary(point[0], point[1]);
+      if (!inside) {
+        if (current.length >= 2) runs.push(current);
+        current = [];
+        continue;
+      }
+      if (!current.length) {
+        current.push(point);
+        continue;
+      }
+      const prev = coordinates[i - 1];
+      const midLng = (prev[0] + point[0]) / 2;
+      const midLat = (prev[1] + point[1]) / 2;
+      if (!topology.pointInBoundary(prev[0], prev[1]) || !topology.pointInBoundary(midLng, midLat)) {
+        if (current.length >= 2) runs.push(current);
+        current = [point];
+        continue;
+      }
+      current.push(point);
+    }
+    if (current.length >= 2) runs.push(current);
+    return runs;
+  }
+
+  function buildRoadMainFeatures(streetLines) {
+    const features = [];
+    let seq = 0;
+    for (let i = 0; i < streetLines.length; i += 1) {
+      const line = streetLines[i];
+      const runs = lineRunsInsideBoundary(line.coordinates);
+      for (let r = 0; r < runs.length; r += 1) {
+        seq += 1;
+        const coords = runs[r].map((pt) => [round6(pt[0]), round6(pt[1])]);
+        if (coords.length < 2) continue;
+        features.push(
+          makeLineFeature(`MAIN-ROAD-${seq}`, coords, {
+            kind: 'street_415v_main',
+            voltage: '415',
+            tier: 6,
+            roadClass: line.roadClass || '',
+            name: `415 V street main (${line.roadClass || 'street'})`,
+            oriented: 'upstream-downstream'
+          })
+        );
+      }
+    }
+    return features;
+  }
+
+  function buildStreetDtTapFeatures(streetDts) {
+    const features = [];
+    for (let i = 0; i < streetDts.length; i += 1) {
+      const rec = streetDts[i];
+      if (!Array.isArray(rec.tapCoordinates) || rec.tapCoordinates.length < 2) continue;
+      features.push(
+        makeLineFeature(`TAP-${rec.id}`, rec.tapCoordinates, {
+          assetId: rec.id,
+          dtId: rec.id,
+          kind: 'street_dt_tap',
+          voltage: '415',
+          tier: 6,
+          name: `415 V street tap ${rec.id}`,
+          lengthM: rec.tapLengthM || 0,
+          oriented: 'upstream-downstream'
+        })
+      );
+    }
+    return features;
+  }
+
+  function streetNodeKey(pt) {
+    return `${round6(pt[0])},${round6(pt[1])}`;
+  }
+
+  function ensureStreetGraph() {
+    if (
+      state.streetGraph &&
+      state.streetGraph.segmentCount === state.streetSegments.length &&
+      state.streetGraph.source === state.streetSegments
+    ) {
+      return state.streetGraph;
+    }
+    const adj = new Map();
+    const coords = new Map();
+    const segments = state.streetSegments;
+    function addEdge(aKey, bKey, weight) {
+      let bucket = adj.get(aKey);
+      if (!bucket) {
+        bucket = [];
+        adj.set(aKey, bucket);
+      }
+      bucket.push({ to: bKey, weight });
+    }
+    for (let i = 0; i < segments.length; i += 1) {
+      const a = segments[i][0];
+      const b = segments[i][1];
+      if (!topology.pointInBoundary(a[0], a[1]) || !topology.pointInBoundary(b[0], b[1])) continue;
       const midLng = (a[0] + b[0]) / 2;
       const midLat = (a[1] + b[1]) / 2;
       if (!topology.pointInBoundary(midLng, midLat)) continue;
-      const dx = (b[0] - a[0]) * M_PER_DEG_LNG;
-      const dy = (b[1] - a[1]) * M_PER_DEG_LAT;
-      const len = Math.hypot(dx, dy);
-      if (len < 4) continue;
-      const seed = hash32(`${round6(midLng)}:${round6(midLat)}`);
-      const side = seed % 2 === 0 ? 1 : -1;
-      const offM = 8 + (seed % 5);
-      const lng = midLng + ((-dy / len) * side * offM) / M_PER_DEG_LNG;
-      const lat = midLat + ((dx / len) * side * offM) / M_PER_DEG_LAT;
-      if (!topology.pointInBoundary(lng, lat)) continue;
-      const key = quantKey(lng, lat);
-      if (seen.has(key)) continue;
-      const screen = map.project([lng, lat]);
-      if (
-        screen.x < 34 ||
-        screen.x > width - 34 ||
-        screen.y < 96 ||
-        screen.y > height - 118
-      ) {
-        continue;
-      }
-      seen.add(key);
-      const col = Math.max(0, Math.min(5, Math.floor((screen.x / width) * 6)));
-      const row = Math.max(0, Math.min(5, Math.floor((screen.y / height) * 6)));
-      pool.push({
-        key,
-        centroid: [lng, lat],
-        areaM2: 110,
-        props: { render_height: 8, height: 8, __infill: true },
-        distanceToCenter: localMeters(centerX, centerY, lng, lat),
-        screenX: screen.x,
-        screenY: screen.y,
-        infill: true,
-        bucket: row * 6 + col
-      });
+      const ka = streetNodeKey(a);
+      const kb = streetNodeKey(b);
+      if (ka === kb) continue;
+      const weight = localMeters(a[0], a[1], b[0], b[1]);
+      if (!coords.has(ka)) coords.set(ka, [a[0], a[1]]);
+      if (!coords.has(kb)) coords.set(kb, [b[0], b[1]]);
+      addEdge(ka, kb, weight);
+      addEdge(kb, ka, weight);
     }
-    const buckets = Array.from({ length: 36 }, () => []);
-    pool.forEach((c) => buckets[c.bucket].push(c));
-    buckets.forEach((bucket) =>
-      bucket.sort((x, y) => hash32(x.key) - hash32(y.key))
-    );
-    const chosen = [];
-    let idx = 0;
-    while (chosen.length < needed) {
-      let added = false;
-      for (let c = 0; c < 36 && chosen.length < needed; c += 1) {
-        if (idx < buckets[c].length) {
-          chosen.push(buckets[c][idx]);
-          added = true;
+    state.streetGraph = { adj, coords, segmentCount: segments.length, source: segments };
+    return state.streetGraph;
+  }
+
+  function findStreetPath(startCoord, endCoord) {
+    if (
+      !startCoord ||
+      !endCoord ||
+      !state.streetIndex ||
+      !state.streetSegments.length ||
+      !state.streetSegments.length
+    ) {
+      return null;
+    }
+    const startHit = nearestStreetPoint(startCoord, state.streetIndex, 6, false);
+    const endHit = nearestStreetPoint(endCoord, state.streetIndex, 6, false);
+    if (!startHit || !endHit) return null;
+    const startSnap = [round6(startHit.snap[0]), round6(startHit.snap[1])];
+    const endSnap = [round6(endHit.snap[0]), round6(endHit.snap[1])];
+    if (localMeters(startSnap[0], startSnap[1], endSnap[0], endSnap[1]) < 0.5) {
+      return [startSnap, endSnap];
+    }
+    if (startHit.segmentIndex === endHit.segmentIndex) {
+      return [startSnap, endSnap];
+    }
+    const graph = ensureStreetGraph();
+    const startKeys = [
+      [streetNodeKey(startHit.segmentStart), startHit.segmentStart],
+      [streetNodeKey(startHit.segmentEnd), startHit.segmentEnd]
+    ];
+    const endKeys = [
+      [streetNodeKey(endHit.segmentStart), endHit.segmentStart],
+      [streetNodeKey(endHit.segmentEnd), endHit.segmentEnd]
+    ];
+    const endSet = new Set(endKeys.filter((pair) => graph.adj.has(pair[0])).map((pair) => pair[0]));
+    if (!endSet.size) return null;
+    const gScore = new Map();
+    const prev = new Map();
+    const heap = [];
+    function heapPush(item) {
+      heap.push(item);
+      let idx = heap.length - 1;
+      while (idx > 0) {
+        const parent = (idx - 1) >> 1;
+        if (heap[parent].f <= item.f) break;
+        heap[idx] = heap[parent];
+        idx = parent;
+      }
+      heap[idx] = item;
+    }
+    function heapPop() {
+      if (!heap.length) return null;
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length && last) {
+        let idx = 0;
+        while (true) {
+          const left = idx * 2 + 1;
+          const right = left + 1;
+          let smallest = idx;
+          if (left < heap.length && heap[left].f < heap[smallest].f) smallest = left;
+          if (right < heap.length && heap[right].f < heap[smallest].f) smallest = right;
+          if (smallest === idx) break;
+          const swap = heap[idx];
+          heap[idx] = heap[smallest];
+          heap[smallest] = swap;
+          idx = smallest;
         }
+        heap[idx] = last;
       }
-      if (!added) break;
-      idx += 1;
+      return top;
     }
-    return chosen;
+    for (let i = 0; i < startKeys.length; i += 1) {
+      const key = startKeys[i][0];
+      if (!graph.adj.has(key)) continue;
+      const coord = startKeys[i][1];
+      const cost = localMeters(startSnap[0], startSnap[1], coord[0], coord[1]);
+      if (cost < (gScore.get(key) ?? Infinity)) {
+        gScore.set(key, cost);
+        prev.set(key, null);
+        heapPush({
+          key,
+          g: cost,
+          f: cost + localMeters(coord[0], coord[1], endSnap[0], endSnap[1])
+        });
+      }
+    }
+    if (!heap.length) return null;
+    let goalKey = null;
+    let goalCost = Infinity;
+    let iterations = 0;
+    while (heap.length && iterations < 60000) {
+      iterations += 1;
+      const current = heapPop();
+      if (!current) break;
+      if (current.g > (gScore.get(current.key) ?? Infinity) + 1e-6) continue;
+      if (endSet.has(current.key)) {
+        const coord = graph.coords.get(current.key);
+        const totalCost =
+          current.g +
+          (coord ? localMeters(coord[0], coord[1], endSnap[0], endSnap[1]) : 0);
+        if (totalCost < goalCost) {
+          goalCost = totalCost;
+          goalKey = current.key;
+        }
+        if (current.f >= goalCost) break;
+      }
+      if (goalKey && current.f >= goalCost) break;
+      const edges = graph.adj.get(current.key) || [];
+      for (let e = 0; e < edges.length; e += 1) {
+        const edge = edges[e];
+        const nextG = current.g + edge.weight;
+        if (nextG >= (gScore.get(edge.to) ?? Infinity)) continue;
+        const nextCoord = graph.coords.get(edge.to);
+        if (!nextCoord) continue;
+        gScore.set(edge.to, nextG);
+        prev.set(edge.to, current.key);
+        heapPush({
+          key: edge.to,
+          g: nextG,
+          f: nextG + localMeters(nextCoord[0], nextCoord[1], endSnap[0], endSnap[1])
+        });
+      }
+    }
+    if (!goalKey) return null;
+    const chainKeys = [];
+    let cursor = goalKey;
+    while (cursor) {
+      chainKeys.push(cursor);
+      cursor = prev.get(cursor) || null;
+    }
+    chainKeys.reverse();
+    const path = [startSnap];
+    for (let i = 0; i < chainKeys.length; i += 1) {
+      const coord = graph.coords.get(chainKeys[i]);
+      if (!coord) continue;
+      const rounded = [round6(coord[0]), round6(coord[1])];
+      const last = path[path.length - 1];
+      if (!last || localMeters(last[0], last[1], rounded[0], rounded[1]) > 0.15) {
+        path.push(rounded);
+      }
+    }
+    const last = path[path.length - 1];
+    if (!last || localMeters(last[0], last[1], endSnap[0], endSnap[1]) > 0.15) {
+      path.push(endSnap);
+    }
+    return path;
   }
 
   function refresh(force) {
@@ -830,6 +1145,10 @@
       state.lastBuildings = [];
       state.streetDts = [];
       state.streetDtById = new Map();
+      state.streetSegments = [];
+      state.streetIndex = null;
+      state.streetGraph = null;
+      state.roadPathCache = new Map();
       state.stats = {
         ...emptyStats(),
         zoom: Math.round(zoom * 100) / 100,
@@ -890,8 +1209,16 @@
       b.screenX >= -14 && b.screenX <= width + 14 && b.screenY >= -14 && b.screenY <= height + 14;
     const visibleBuildings = allBuildings.filter(isOnScreen);
     const bufferBuildings = allBuildings.filter((b) => !isOnScreen(b));
-    const streetSegments = visibleBuildings.length ? extractStreetSegments() : [];
+    const streetNetwork = visibleBuildings.length
+      ? extractStreetNetwork()
+      : { segments: [], lines: [] };
+    const streetSegments = streetNetwork.segments;
+    const streetLines = streetNetwork.lines;
     const streetIndex = streetSegments.length ? buildStreetIndex(streetSegments) : null;
+    state.streetSegments = streetSegments;
+    state.streetIndex = streetIndex;
+    state.streetGraph = null;
+    state.roadPathCache = new Map();
     const streetBundle = buildStreetDts(visibleBuildings, streetIndex, zoom);
     const streetDts = streetBundle.records;
     state.streetDts = streetDts;
@@ -909,6 +1236,7 @@
       state.infoByKey = new Map();
       state.infoById = new Map();
       state.lastBuildings = [];
+      state.roadPathCache = new Map();
       state.stats = {
         ...emptyStats(),
         streetDtsActive: streetDts.length,
@@ -953,23 +1281,12 @@
       );
       selected.sort((a, b) => a.distanceToCenter - b.distanceToCenter);
     }
-    if (selected.length < MIN_WIRED_FLOOR) {
-      const existingKeys = new Set(allBuildings.map((b) => b.key));
-      const infill = buildInfillCandidates(
-        MIN_WIRED_FLOOR - selected.length,
-        streetSegments,
-        existingKeys,
-        width,
-        height,
-        centerX,
-        centerY
-      );
-      selected = selected.concat(infill);
-    }
     const dtIndex = nearestStreetDtIndex(streetDts);
     const dropFeatures = [];
     const meterFeatures = [];
-    const streetMainFeatures = [];
+    const streetMainFeatures = buildRoadMainFeatures(streetLines).concat(
+      buildStreetDtTapFeatures(streetDts)
+    );
     const infoByKey = new Map();
     const infoById = new Map();
     const quadrants = [0, 0, 0, 0];
@@ -993,38 +1310,31 @@
           ? staticDt.id
           : null;
       if (!servingId) continue;
-      const servingCoord = useStreetDt
-        ? [servingRec.lng, servingRec.lat]
-        : [staticDt.lng, staticDt.lat];
-      const streetHit = streetIndex
-        ? nearestStreetPoint(centroid, streetIndex, STREET_SEARCH_M, true)
-        : null;
-      let drop = null;
-      let streetMain = null;
-      let connection = '415 V direct drop';
-      if (
-        streetHit &&
-        segmentInsideBoundary(streetHit.snap, centroid) &&
-        segmentInsideBoundary(servingCoord, streetHit.snap)
-      ) {
-        drop = [
-          [round6(streetHit.snap[0]), round6(streetHit.snap[1])],
-          [round6(centroid[0]), round6(centroid[1])]
-        ];
-        streetMain = [
-          [round6(servingCoord[0]), round6(servingCoord[1])],
-          [round6(streetHit.snap[0]), round6(streetHit.snap[1])]
-        ];
-        connection = '415 V street main';
-      } else if (segmentInsideBoundary(servingCoord, centroid)) {
-        drop = [
-          [round6(servingCoord[0]), round6(servingCoord[1])],
-          [round6(centroid[0]), round6(centroid[1])]
-        ];
-        connection = useStreetDt ? '415 V Street DT drop' : '415 V direct drop';
-      } else {
-        continue;
-      }
+      if (!streetIndex) continue;
+      const streetHit = nearestStreetPoint(
+        centroid,
+        streetIndex,
+        MAX_BUILDING_DROP_M,
+        true,
+        { requireInterior: true }
+      );
+      if (!streetHit || streetHit.distanceMeters > MAX_BUILDING_DROP_M) continue;
+      if (!segmentInsideBoundary(streetHit.snap, centroid)) continue;
+      const drop = [
+        [round6(streetHit.snap[0]), round6(streetHit.snap[1])],
+        [round6(centroid[0]), round6(centroid[1])]
+      ];
+      const dropLengthM = localMeters(drop[0][0], drop[0][1], drop[1][0], drop[1][1]);
+      if (dropLengthM > MAX_BUILDING_DROP_M) continue;
+      const segDx = (streetHit.segmentEnd[0] - streetHit.segmentStart[0]) * M_PER_DEG_LNG;
+      const segDy = (streetHit.segmentEnd[1] - streetHit.segmentStart[1]) * M_PER_DEG_LAT;
+      const dropDx = (drop[1][0] - drop[0][0]) * M_PER_DEG_LNG;
+      const dropDy = (drop[1][1] - drop[0][1]) * M_PER_DEG_LAT;
+      const segLen = Math.hypot(segDx, segDy);
+      if (segLen < 0.01 || dropLengthM < 0.25) continue;
+      const perpendicularSin = Math.abs(segDx * dropDx + segDy * dropDy) / (segLen * dropLengthM);
+      if (perpendicularSin > 0.02) continue;
+      const connection = '415 V street main';
       const dropMeta = {
         streetDtId: servingRec ? servingRec.id : null,
         streetDtName: servingRec ? servingRec.name : null,
@@ -1045,9 +1355,8 @@
         kva: useStreetDt ? servingRec.kva : 250,
         loadPct: useStreetDt ? servingRec.loadPct : null,
         connection,
-        streetSnapDistanceM:
-          streetHit && connection === '415 V street main' ? round1(streetHit.distanceMeters) : null,
-        streetMain,
+        streetSnapDistanceM: round1(dropLengthM),
+        streetMain: null,
         drop
       };
       const info = makeCandidateInfo(
@@ -1085,21 +1394,6 @@
           oriented: 'upstream-downstream'
         })
       );
-      if (info.streetMain) {
-        streetMainFeatures.push(
-          makeLineFeature(`MAIN-${info.id}`, info.streetMain, {
-            assetId: info.id,
-            buildingId: info.id,
-            streetDtId: info.streetDtId,
-            dtId: info.dtId,
-            servingKind: info.servingKind,
-            kind: 'street_415v_main',
-            voltage: '415 V',
-            kva: info.kva,
-            oriented: 'upstream-downstream'
-          })
-        );
-      }
       meterFeatures.push({
         type: 'Feature',
         id: `MTR-${info.id}`,
@@ -1127,7 +1421,7 @@
         geometry: { type: 'Point', coordinates: [round6(centroid[0]), round6(centroid[1])] }
       });
       if (info.metered) meteredCount += 1;
-      if (info.connection === '415 V street main') streetConnected += 1;
+      streetConnected += 1;
       if (info.servingKind === 'street_dt') streetDtConnected += 1;
       else dtFallback += 1;
       if (isOnScreen(cand)) {
@@ -1382,19 +1676,6 @@
     const homes = getBuildingsForStreetDt(streetDtId);
     const features = [];
     homes.forEach((info) => {
-      if (info.streetMain) {
-        features.push(
-          makeLineFeature(`MAIN-${info.id}`, info.streetMain, {
-            assetId: info.id,
-            buildingId: info.id,
-            streetDtId,
-            dtId: info.dtId,
-            kind: 'street_415v_main',
-            voltage: '415',
-            tier: 6
-          })
-        );
-      }
       if (info.drop) {
         features.push(
           makeLineFeature(`DROP-${info.id}`, info.drop, {
@@ -1455,6 +1736,10 @@
     state.lastBuildings = [];
     state.streetDts = [];
     state.streetDtById = new Map();
+    state.streetSegments = [];
+    state.streetIndex = null;
+    state.streetGraph = null;
+    state.roadPathCache = new Map();
     state.stats = emptyStats();
     state.lastSig = '';
   }
@@ -1467,6 +1752,9 @@
     MAX_BUILDINGS_LOW_ZOOM,
     MAX_BUILDINGS_HIGH_ZOOM,
     STREET_SEARCH_M,
+    MAX_BUILDING_DROP_M,
+    STREET_DT_OFFSET_M,
+    STREET_DT_TAP_MAX_M,
     STREET_DT_CELL_DEG,
     STREET_DT_MIN_BUILDINGS,
     STREET_DT_MIN_STATIC_DIST_M,
