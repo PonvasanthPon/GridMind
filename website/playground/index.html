@@ -13,292 +13,69 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20x='1'%20y='1'%20width='30'%20height='30'%20rx='6'%20fill='%230b0c0f'/%3E%3Cpath%20d='M7%2011h18M7%2016h18M7%2021h18M11.5%207v18M16%207v18M20.5%207v18'%20stroke='%2356cdd3'%20stroke-width='1.3'%20fill='none'/%3E%3Cpath%20d='M17.5%206.5%2011%2017h4.8l-1.2%208.5L21.5%2014h-5z'%20fill='%23f0b54a'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body data-theme="day">
+<body data-theme="day" class="sidebar-collapsed">
   <a class="skip-link" href="#map">Skip to map</a>
 
   <main class="stage">
     <div id="map" class="map" role="application" tabindex="0" aria-label="Interactive 3D map of the Greater Chennai six-tier power grid"></div>
 
-    <!-- Left layer & camera dock -->
+    <!-- Minimal frosted-glass map controls panel (collapsed by default) -->
     <div class="left-dock" id="leftDock">
-      <button class="mini-brand" id="sidebarReopen" type="button" aria-controls="sidebar" aria-label="Open map layers" title="Open map layers">
-        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-          <rect x="1" y="1" width="30" height="30" rx="6" class="brand-mark__bg"></rect>
-          <path d="M8 11h16M8 16h16M8 21h16M11.5 7v18M16 7v18M20.5 7v18" class="brand-mark__line"></path>
-          <circle cx="8" cy="11" r="2.1" class="brand-mark__node"></circle>
-          <circle cx="16" cy="16" r="2.4" class="brand-mark__node brand-mark__node--hot"></circle>
-          <circle cx="20.5" cy="21" r="2.1" class="brand-mark__node"></circle>
-        </svg>
+      <button class="sidebar-reopen glass-toggle" id="sidebarReopen" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open map controls" title="Open map controls">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"></path></svg>
       </button>
 
-      <aside class="sidebar" id="sidebar" aria-label="Map layers, camera presets and network inventory">
+      <aside class="sidebar glass-panel is-collapsed" id="sidebar" aria-label="Map controls and camera presets" aria-hidden="true">
         <div class="sidebar__head">
-          <header class="sidebar__header">
-            <div class="brand">
-              <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-                <rect x="1" y="1" width="30" height="30" rx="6" class="brand-mark__bg"></rect>
-                <path d="M8 11h16M8 16h16M8 21h16M11.5 7v18M16 7v18M20.5 7v18" class="brand-mark__line"></path>
-                <circle cx="8" cy="11" r="2.1" class="brand-mark__node"></circle>
-                <circle cx="16" cy="16" r="2.4" class="brand-mark__node brand-mark__node--hot"></circle>
-                <circle cx="20.5" cy="21" r="2.1" class="brand-mark__node"></circle>
-              </svg>
-              <div class="brand__copy">
-                <p class="brand__name">GRIDMIND</p>
-                <p class="brand__sub">Chennai 6-Tier Grid Atlas</p>
-              </div>
-            </div>
-            <span class="version-chip" title="GRIDMIND desktop release">v6.2</span>
-          </header>
-          <div class="sidebar__toolbar">
           <div class="segmented segmented--drawer" role="group" aria-label="Basemap theme">
-            <button class="segmented__btn is-active" type="button" data-theme-btn="day" aria-pressed="true" title="Day basemap">
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <circle cx="8" cy="8" r="2.6"></circle>
-                <path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.4 3.4l1.15 1.15M11.45 11.45l1.15 1.15M12.6 3.4l-1.15 1.15M4.55 11.45 3.4 12.6"></path>
-              </svg>
-              <span>Day</span>
-            </button>
-            <button class="segmented__btn" type="button" data-theme-btn="cad" aria-pressed="false" title="CAD engineering basemap">
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M3 13V3h10M3 6.5h5M3 10h7.5M6.5 3v3.5M10 3v7"></path>
-              </svg>
-              <span>CAD</span>
-            </button>
-            <button class="segmented__btn" type="button" data-theme-btn="night" aria-pressed="false" title="Night jet-black obsidian basemap">
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M13.4 9.7A5.6 5.6 0 0 1 6.3 2.6a5.7 5.7 0 1 0 7.1 7.1Z"></path>
-              </svg>
-              <span>Night</span>
-            </button>
+            <button class="segmented__btn is-active" type="button" data-theme-btn="day" aria-pressed="true" title="Day basemap">Day</button>
+            <button class="segmented__btn" type="button" data-theme-btn="cad" aria-pressed="false" title="CAD engineering basemap">CAD</button>
+            <button class="segmented__btn" type="button" data-theme-btn="night" aria-pressed="false" title="Night jet-black basemap">Night</button>
           </div>
-          <div class="view-tools" role="group" aria-label="Map view controls">
-            <button class="tool-btn" id="compassBtn" type="button" aria-label="Reset bearing to north" title="Reset bearing to north">
-              <span class="compass-needle" id="compassNeedle" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <path d="M12 3.2 15.9 12 12 10.5 8.1 12 12 3.2Z" class="compass-needle__north"></path>
-                  <path d="M12 20.8 8.1 12l3.9 1.5 3.9-1.5-3.9 8.8Z" class="compass-needle__south"></path>
-                  <circle cx="12" cy="12" r="1.25" class="compass-needle__hub"></circle>
-                </svg>
-              </span>
-            </button>
-            <button class="tool-btn tool-btn--mode" id="tiltToggle" type="button" aria-pressed="true" aria-label="Switch to 2D view" title="Switch to 2D view">3D</button>
-            <button class="tool-btn tool-btn--zoom" id="zoomInBtn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
-            <button class="tool-btn tool-btn--zoom" id="zoomOutBtn" type="button" aria-label="Zoom out" title="Zoom out">−</button>
-            <button class="tool-btn" id="fitBtn" type="button" aria-label="Fit Greater Chennai in view" title="Fit Greater Chennai">
-              <svg viewBox="0 0 18 18" aria-hidden="true">
-                <path d="M6.2 2.8H2.8v3.4M11.8 2.8h3.4v3.4M15.2 11.8v3.4h-3.4M6.2 15.2H2.8v-3.4"></path>
-                <circle cx="9" cy="9" r="1.45" class="icon-fill"></circle>
-              </svg>
-            </button>
-          </div>
-          </div>
+          <button class="sidebar-collapse" id="sidebarToggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Collapse map controls" title="Collapse map controls">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"></path></svg>
+          </button>
         </div>
 
         <div class="sidebar__scroll">
-          <section class="panel-section" aria-labelledby="layersTitle">
+          <section class="panel-section panel-section--nav" aria-label="Map navigation">
             <div class="section-heading">
-              <h2 id="layersTitle">Map layers</h2>
-              <button class="text-btn" id="resetLayers" type="button" title="Turn every map layer on">Show all</button>
+              <h2>Navigation</h2>
             </div>
-            <div class="layer-list">
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="buildings" title="Toggle 3D City Buildings">
-                <span class="glyph glyph--buildings" aria-hidden="true"></span>
-                <span class="layer-row__label">3D City Buildings</span>
-                <span class="switch" aria-hidden="true"></span>
+            <div class="view-tools" role="group" aria-label="Map view controls">
+              <button class="tool-btn" id="compassBtn" type="button" aria-label="Reset bearing to north" title="Reset bearing to north">
+                <span class="compass-needle" id="compassNeedle" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <path d="M12 3.2 15.9 12 12 10.5 8.1 12 12 3.2Z" class="compass-needle__north"></path>
+                    <path d="M12 20.8 8.1 12l3.9 1.5 3.9-1.5-3.9 8.8Z" class="compass-needle__south"></path>
+                    <circle cx="12" cy="12" r="1.25" class="compass-needle__hub"></circle>
+                  </svg>
+                </span>
               </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="mask" title="Toggle Chennai Isolation Mask">
-                <span class="glyph glyph--mask" aria-hidden="true"></span>
-                <span class="layer-row__label">Chennai Isolation Mask</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="eht" title="Toggle 400 / 230 kV EHT &amp; Power Plants">
-                <span class="glyph glyph--plants" aria-hidden="true"></span>
-                <span class="layer-row__label">400 / 230 kV EHT &amp; Power Plants</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="ring110" title="Toggle 110 kV Sub-Transmission Ring">
-                <span class="glyph glyph--bulk" aria-hidden="true"></span>
-                <span class="layer-row__label">110 kV Sub-Transmission Ring</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="feeders33" title="Toggle 33 kV Primary Feeders">
-                <span class="glyph glyph--xfm" aria-hidden="true"></span>
-                <span class="layer-row__label">33 kV Primary Feeders</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="mesh11" title="Toggle 11 kV Urban Mesh &amp; Ward DTs">
-                <span class="glyph glyph--lines" aria-hidden="true"></span>
-                <span class="layer-row__label">11 kV Urban Mesh &amp; Ward DTs (z12.6+)</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="drops415" title="Toggle 415 V Street Mains &amp; Building Drops">
-                <span class="glyph glyph--der" aria-hidden="true"></span>
-                <span class="layer-row__label">415 V Street Mains &amp; Building Drops (z14+)</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="ties" title="Toggle FLISR Backup Ties">
-                <span class="glyph glyph--ties" aria-hidden="true"></span>
-                <span class="layer-row__label">FLISR Backup Ties</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="der" title="Toggle Solar / Wind / BESS">
-                <span class="glyph glyph--der" aria-hidden="true"></span>
-                <span class="layer-row__label">Solar / Wind / BESS</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="landmarks" title="Toggle Priority Landmarks">
-                <span class="glyph glyph--landmarks" aria-hidden="true"></span>
-                <span class="layer-row__label">Priority Landmarks</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
-              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="flow" title="Toggle Live Current Flow animation">
-                <span class="glyph glyph--flow" aria-hidden="true"></span>
-                <span class="layer-row__label">Live Current Flow</span>
-                <span class="switch" aria-hidden="true"></span>
-              </button>
+              <button class="tool-btn tool-btn--mode" id="tiltToggle" type="button" aria-pressed="true" aria-label="Switch to 2D view" title="Switch to 2D view">3D</button>
+              <button class="tool-btn tool-btn--zoom" id="zoomInBtn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+              <button class="tool-btn tool-btn--zoom" id="zoomOutBtn" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+              <button class="tool-btn tool-btn--reset" id="fitBtn" type="button" aria-label="Reset to Greater Chennai Overview" title="Reset to Greater Chennai Overview">Reset</button>
             </div>
           </section>
 
-          <section class="panel-section panel-section--flow" aria-labelledby="flowChainTitle">
+          <section class="panel-section panel-section--presets" aria-label="Camera presets">
             <div class="section-heading">
-              <h2 id="flowChainTitle">Power Flow Chain</h2>
-              <span class="section-hint">Live →</span>
-            </div>
-            <nav class="flow-strip" id="flowStrip" aria-label="Generation to home power flow chain">
-        <div class="flow-strip__track" id="flowStripTrack">
-          <button class="flow-stage flow-stage--plants" type="button" data-flow-stage="plants">⚡ Plants (3,630 MW)</button>
-          <span class="flow-chevron" aria-hidden="true">▸</span>
-          <button class="flow-stage" type="button" data-flow-stage="eht400">400 kV</button>
-          <span class="flow-chevron" aria-hidden="true">▸</span>
-          <button class="flow-stage" type="button" data-flow-stage="trunk230">230 kV</button>
-          <span class="flow-chevron" aria-hidden="true">▸</span>
-          <button class="flow-stage" type="button" data-flow-stage="ring110">110 kV</button>
-          <span class="flow-chevron" aria-hidden="true">▸</span>
-          <button class="flow-stage" type="button" data-flow-stage="feeders33">33 kV</button>
-          <span class="flow-chevron" aria-hidden="true">▸</span>
-          <button class="flow-stage" type="button" data-flow-stage="mesh11">11 kV</button>
-          <span class="flow-chevron" aria-hidden="true">▸</span>
-          <button class="flow-stage" type="button" data-flow-stage="streetdts">Street DTs</button>
-          <span class="flow-chevron" aria-hidden="true">▸</span>
-          <button class="flow-stage flow-stage--homes" type="button" data-flow-stage="homes415">415 V Homes</button>
-        </div>
-            </nav>
-          </section>
-
-          <section class="panel-section panel-section--presets" aria-labelledby="presetsTitle">
-            <div class="section-heading">
-              <h2 id="presetsTitle">Camera presets</h2>
-              <span class="section-hint">Fly to</span>
+              <h2>Camera presets</h2>
             </div>
             <div class="preset-list">
-              <button class="preset-btn" type="button" data-preset="overview">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">Greater Chennai Overview</span>
-                  <span class="preset-btn__sub">400 kV → 110 kV metro grid · z11.5</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
-              <button class="preset-btn" type="button" data-preset="ennore">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">Ennore &amp; Vallur Power Plants (3D)</span>
-                  <span class="preset-btn__sub">NCTPS stacks · 400 kV switchyard</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
-              <button class="preset-btn" type="button" data-preset="pulianthope">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">Pulianthope 400kV GIS &amp; Basin Bridge</span>
-                  <span class="preset-btn__sub">Central 400 kV GIS · gas turbine plant</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
-              <button class="preset-btn" type="button" data-preset="annanagar">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">Anna Nagar Street Grid (Every Home Wired)</span>
-                  <span class="preset-btn__sub">z16.2 · 415 V mains + live building drops</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
-              <button class="preset-btn" type="button" data-preset="tnagar">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">T. Nagar Commercial Density (z16.2)</span>
-                  <span class="preset-btn__sub">Dense offices &amp; shops wired at 415 V</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
-              <button class="preset-btn" type="button" data-preset="omr">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">OMR Tidel &amp; Sholinganallur 400kV</span>
-                  <span class="preset-btn__sub">IT corridor · solar + BESS + 400 kV</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
-              <button class="preset-btn" type="button" data-preset="ambattur">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">Ambattur Industrial Corridor</span>
-                  <span class="preset-btn__sub">Heavy factories · 230 kV hub · BESS</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
-              <button class="preset-btn" type="button" data-preset="guindy">
-                <span class="preset-btn__copy">
-                  <span class="preset-btn__title">Guindy &amp; MAA Airport</span>
-                  <span class="preset-btn__sub">Airport · solar · 230 kV hub</span>
-                </span>
-                <svg class="preset-btn__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"></path></svg>
-              </button>
+              <button class="preset-btn" type="button" data-preset="overview"><span class="preset-btn__title">Greater Chennai Overview</span></button>
+              <button class="preset-btn" type="button" data-preset="ennore"><span class="preset-btn__title">Ennore &amp; Vallur Power Plants (3D)</span></button>
+              <button class="preset-btn" type="button" data-preset="pulianthope"><span class="preset-btn__title">Pulianthope 400kV GIS &amp; Basin Bridge</span></button>
+              <button class="preset-btn" type="button" data-preset="annanagar"><span class="preset-btn__title">Anna Nagar Street Grid (Every Home Wired)</span></button>
+              <button class="preset-btn" type="button" data-preset="tnagar"><span class="preset-btn__title">T. Nagar Commercial Density (z16.2)</span></button>
+              <button class="preset-btn" type="button" data-preset="omr"><span class="preset-btn__title">OMR Tidel &amp; Sholinganallur 400kV</span></button>
+              <button class="preset-btn" type="button" data-preset="ambattur"><span class="preset-btn__title">Ambattur Industrial Corridor</span></button>
+              <button class="preset-btn" type="button" data-preset="guindy"><span class="preset-btn__title">Guindy &amp; MAA Airport</span></button>
             </div>
-          </section>
-
-          <section class="panel-section panel-section--legend" aria-labelledby="legendTitle">
-            <div class="section-heading">
-              <h2 id="legendTitle">Network key</h2>
-              <span class="section-hint">6-tier voltage</span>
-            </div>
-            <ul class="legend-grid">
-              <li class="legend-item"><span class="legend-line legend-line--400" aria-hidden="true"></span>400 kV backbone</li>
-              <li class="legend-item"><span class="legend-line legend-line--230" aria-hidden="true"></span>230 kV trunk</li>
-              <li class="legend-item"><span class="legend-line legend-line--110" aria-hidden="true"></span>110 kV ring</li>
-              <li class="legend-item"><span class="legend-line legend-line--33" aria-hidden="true"></span>33 kV feeder</li>
-              <li class="legend-item"><span class="legend-line legend-line--11" aria-hidden="true"></span>11 kV DT mesh</li>
-              <li class="legend-item"><span class="legend-line legend-line--415" aria-hidden="true"></span>415 V street main</li>
-              <li class="legend-item legend-item--wide"><span class="legend-line legend-line--tie" aria-hidden="true"></span>Normally-open FLISR backup tie</li>
-            </ul>
           </section>
         </div>
-
-        <footer class="sidebar__footer sidebar__footer--hud">
-          <div class="inventory-card" id="inventoryCard" data-buildings-wired="0" data-metered="0" data-unmetered="0">
-            <p class="inventory-card__title">Live network inventory <span class="sidebar__step">Step 02.5</span></p>
-            <p class="inventory-card__counts" id="inventoryCounts">Loading grid counts…</p>
-            <p class="inventory-card__live" id="inventoryWired">Live Viewport: 0 Homes Wired · 0 Street DTs Active</p>
-          </div>
-                <div class="readout-card sidebar__readout" aria-label="Camera and viewport readout">
-            <dl class="readout">
-              <div class="readout__cell">
-                <dt>Lat</dt>
-                <dd id="readoutLat">13.0650° N</dd>
-              </div>
-              <div class="readout__cell">
-                <dt>Lng</dt>
-                <dd id="readoutLng">80.2150° E</dd>
-              </div>
-              <div class="readout__cell">
-                <dt>Zoom</dt>
-                <dd id="readoutZoom">11.80</dd>
-              </div>
-            </dl>
-            <div class="readout__meta">
-              <span id="readoutView">3D · 45° · -12°</span>
-              <span class="readout__credit">© <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></span>
-            </div>
-          </div>
-        </footer>
       </aside>
-
-      <button class="sidebar-collapse" id="sidebarToggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar" title="Collapse sidebar">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"></path></svg>
-      </button>
     </div>
 
     <div class="map-status" id="mapStatus" role="status" aria-live="polite">

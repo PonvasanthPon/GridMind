@@ -991,7 +991,7 @@
       landmarks: true,
       flow: true
     },
-    sidebarCollapsed: false,
+    sidebarCollapsed: true,
     activePreset: null,
     selectedAssetId: null,
     selectedBuildingId: null,
@@ -4382,7 +4382,7 @@
       pad = {
         top: 48,
         bottom: 48,
-        left: sidebarOpen ? 336 : 48,
+        left: sidebarOpen ? 270 : 48,
         right: telemetryOpen ? panelWidth + 24 : 48
       };
     }
@@ -4459,7 +4459,7 @@
           top: 48,
           right: 48,
           bottom: 48,
-          left: state.sidebarCollapsed ? 48 : 336
+          left: state.sidebarCollapsed ? 48 : 270
         };
     let target = null;
     try {
@@ -4633,25 +4633,41 @@
   // ───────────────────────────────────────────────────────────────────────────
   // Sidebar
   // ───────────────────────────────────────────────────────────────────────────
+  function syncDockLeft() {
+    const dockLeft = state.sidebarCollapsed ? '12px' : '270px';
+    document.documentElement.style.setProperty('--dock-left', dockLeft);
+    document.body.style.setProperty('--dock-left', dockLeft);
+    if (sidebarEl) sidebarEl.dataset.open = String(!state.sidebarCollapsed);
+  }
+
   function setSidebarCollapsed(collapsed, options) {
     const value = Boolean(collapsed);
     const opts = options || { manageFocus: true };
     state.sidebarCollapsed = value;
     document.body.classList.toggle('sidebar-collapsed', value);
-    if (sidebarEl) sidebarEl.inert = value;
+    syncDockLeft();
+    if (sidebarEl) {
+      sidebarEl.inert = value;
+      sidebarEl.setAttribute('aria-hidden', String(value));
+      sidebarEl.dataset.open = String(!value);
+      sidebarEl.classList.toggle('is-collapsed', value);
+    }
     if (sidebarToggle) {
       sidebarToggle.setAttribute('aria-expanded', String(!value));
-      sidebarToggle.setAttribute('aria-label', value ? 'Expand sidebar' : 'Collapse sidebar');
-      sidebarToggle.title = value ? 'Expand map layers' : 'Collapse sidebar';
+      sidebarToggle.setAttribute('aria-label', value ? 'Open map controls' : 'Collapse map controls');
+      sidebarToggle.title = value ? 'Open map controls' : 'Collapse map controls';
     }
     if (sidebarReopen) {
       sidebarReopen.tabIndex = value ? 0 : -1;
       sidebarReopen.setAttribute('aria-hidden', String(!value));
+      sidebarReopen.setAttribute('aria-expanded', String(!value));
+      sidebarReopen.setAttribute('aria-label', value ? 'Open map controls' : 'Collapse map controls');
+      sidebarReopen.title = value ? 'Open map controls' : 'Collapse map controls';
     }
     if (opts.manageFocus !== false) {
       if (value) {
-        if (sidebarEl && sidebarEl.contains(document.activeElement) && sidebarToggle) {
-          sidebarToggle.focus({ preventScroll: true });
+        if (sidebarEl && sidebarEl.contains(document.activeElement) && sidebarReopen) {
+          sidebarReopen.focus({ preventScroll: true });
         }
       } else if (document.activeElement === sidebarReopen && sidebarToggle) {
         sidebarToggle.focus({ preventScroll: true });
@@ -5015,7 +5031,7 @@
       sidebarToggle.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
     }
     if (sidebarReopen) {
-      sidebarReopen.addEventListener('click', () => setSidebarCollapsed(false));
+      sidebarReopen.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
     }
     if (compassBtn) {
       compassBtn.addEventListener('click', () => {
@@ -5071,12 +5087,12 @@
     syncLayerUI();
     syncThemeButtons();
     lastMobileLayout = window.innerWidth <= MOBILE_BREAKPOINT;
-    setSidebarCollapsed(lastMobileLayout, { manageFocus: false });
+    setSidebarCollapsed(true, { manageFocus: false });
     window.addEventListener('resize', () => {
       const isMobile = window.innerWidth <= MOBILE_BREAKPOINT;
       if (isMobile !== lastMobileLayout) {
         lastMobileLayout = isMobile;
-        setSidebarCollapsed(isMobile, { manageFocus: false });
+        syncDockLeft();
       }
     });
     updateInventoryCard();
