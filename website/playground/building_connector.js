@@ -89,6 +89,10 @@
     return Math.round(value * 1e6) / 1e6;
   }
 
+  function round8(value) {
+    return Math.round(value * 1e8) / 1e8;
+  }
+
   function hash32(str) {
     let h = 2166136261 >>> 0;
     for (let i = 0; i < str.length; i += 1) {
@@ -404,14 +408,14 @@
       [centerLng - hw, centerLat + hh],
       [centerLng - hw, centerLat - hh]
     ];
-    return corners.map((pt) => [round6(pt[0]), round6(pt[1])]);
+    return corners.map((pt) => [round8(pt[0]), round8(pt[1])]);
   }
 
   function buildStreetDtStructures(id, lng, lat) {
     const parts = [
-      { part: 'plinth', tone: 'pad', width: 5.0, height: 3.5, top: 1.2, base: 0 },
-      { part: 'tank', tone: 'transformer', width: 3.6, height: 2.4, top: 5.5, base: 1.2 },
-      { part: 'bushing', tone: 'gantry', width: 0.8, height: 0.8, top: 7.2, base: 5.5 }
+      { part: 'plinth', tone: 'pad', width: 2.2, height: 1.6, top: 0.6, base: 0 },
+      { part: 'tank', tone: 'transformer', width: 2.2, height: 1.6, top: 3.2, base: 0.6 },
+      { part: 'bushing', tone: 'gantry', width: 0.5, height: 0.4, top: 4.0, base: 3.2 }
     ];
     const features = [];
     for (let i = 0; i < parts.length; i += 1) {

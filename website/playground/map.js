@@ -1074,7 +1074,38 @@
     ctx.restore();
   }
 
+  function renderStreetDtMarker() {
+    const size = 24;
+    const { canvas, ctx } = createCanvas2D(size, size);
+    ctx.save();
+    ctx.shadowColor = 'rgba(7, 22, 31, 0.34)';
+    ctx.shadowBlur = 1.8;
+    ctx.shadowOffsetY = 0.6;
+    roundRectPath(ctx, 2.5, 2.5, 19, 19, 3.2);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    roundRectPath(ctx, 2.5, 2.5, 19, 19, 3.2);
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.moveTo(14.2, 4.9);
+    ctx.lineTo(9.4, 12.4);
+    ctx.lineTo(12.1, 12.4);
+    ctx.lineTo(10.3, 18.8);
+    ctx.lineTo(16.2, 10.8);
+    ctx.lineTo(13.1, 10.8);
+    ctx.closePath();
+    ctx.fill();
+    return canvas;
+  }
+
   function renderMarker(spec) {
+    if (spec && spec.name === 'gm-street-dt') return renderStreetDtMarker();
     const { canvas, ctx } = createCanvas2D(MARKER_SIZE, MARKER_SIZE);
     drawMarkerBase(ctx, spec.shape, spec.fill, spec.stroke);
     drawMarkerGlyph(ctx, spec.glyph);
@@ -2111,17 +2142,36 @@
     };
   }
 
+  function buildStreetDtDotsLayer() {
+    return {
+      id: 'grid-street-dt-dots',
+      type: 'circle',
+      source: 'grid-street-dt-nodes',
+      minzoom: 14.2,
+      maxzoom: 16.0,
+      paint: {
+        'circle-color': '#f59e0b',
+        'circle-radius': widthExpression([14.2, 2.5, 16.0, 4.2]),
+        'circle-stroke-color': '#1e293b',
+        'circle-stroke-width': 1,
+        'circle-opacity': 0.96,
+        'circle-stroke-opacity': 0.9
+      }
+    };
+  }
+
   function buildStreetDtMarkersLayer(palette) {
     return {
       id: 'grid-street-dt-markers',
       type: 'symbol',
       source: 'grid-street-dt-nodes',
-      minzoom: 14.2,
+      minzoom: 16.0,
       layout: {
         'icon-image': 'gm-street-dt',
-        'icon-size': widthExpression([14.2, 0.62, 15.2, 0.74, 16.2, 0.86, 17.5, 0.98]),
-        'icon-allow-overlap': true,
-        'icon-ignore-placement': true,
+        'icon-size': widthExpression([16.0, 0.38, 17.0, 0.52, 18.0, 0.62]),
+        'icon-allow-overlap': false,
+        'icon-ignore-placement': false,
+        'icon-padding': 16,
         'icon-pitch-alignment': 'viewport',
         'symbol-sort-key': ['get', 'rank']
       },
@@ -2134,12 +2184,12 @@
       id: 'grid-street-dt-labels',
       type: 'symbol',
       source: 'grid-street-dt-nodes',
-      minzoom: 15.2,
+      minzoom: 16.5,
       layout: {
         'text-field': ['get', 'badge'],
         'text-font': ['Noto Sans Regular'],
-        'text-size': widthExpression([15.2, 8.4, 16.2, 9.4, 17.5, 10.4]),
-        'text-offset': [0, 1.25],
+        'text-size': 9.5,
+        'text-offset': [0, 2.8],
         'text-anchor': 'top',
         'text-max-width': 12,
         'text-padding': 2,
@@ -2349,9 +2399,10 @@
     // 31-32. Asset markers & labels
     addTop(buildAssetMarkersLayer(palette));
     addTop(buildAssetLabelsLayer(palette));
-    // 33-34. Street transformer badges + labels
-    addTop(buildStreetDtMarkersLayer(palette));
+    // 33-35. Street transformer dots / labels + compact badges (icons placed first)
+    addTop(buildStreetDtDotsLayer());
     addTop(buildStreetDtLabelsLayer(palette));
+    addTop(buildStreetDtMarkersLayer(palette));
     // 35. FLISR tie badges
     addTop(buildTieLabelsLayer());
 
@@ -2402,6 +2453,7 @@
     setVisibility('grid-building-meters', drops);
     setVisibility('grid-street-dt-spurs', drops);
     setVisibility('grid-street-dt-3d', drops);
+    setVisibility('grid-street-dt-dots', drops);
     setVisibility('grid-street-dt-markers', drops);
     setVisibility('grid-street-dt-labels', drops);
     setVisibility('grid-11kv-feeders', state.layers.mesh11);
@@ -3368,6 +3420,7 @@
     if (!map) return null;
     const layers = [
       'grid-tie-labels',
+      'grid-street-dt-dots',
       'grid-street-dt-markers',
       'grid-street-dt-labels',
       'grid-street-dt-3d',
@@ -3389,6 +3442,29 @@
       if (asset) return normaliseAsset(asset);
     }
     return null;
+  }
+
+  function queryNearbyStreetDtAt(point) {
+    if (!map || !point) return null;
+    const zoom = map.getZoom();
+    if (zoom < 14.2) return null;
+    const records = connector.getStreetDts();
+    if (!records || !records.length) return null;
+    const hitRadius = zoom >= 16 ? 10 : 6;
+    let best = null;
+    let bestDistance = hitRadius;
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      const projected = map.project([rec.lng, rec.lat]);
+      const distance = Math.hypot(projected.x - point.x, projected.y - point.y);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = rec;
+      }
+    }
+    if (!best) return null;
+    const node = topology.getNode(best.id) || best;
+    return normaliseAsset(node);
   }
 
   function flyToPowerJourney(assetOrBuildingId) {
@@ -4205,6 +4281,11 @@
     map.getCanvas().addEventListener('wheel', () => setActivePreset(null), { passive: true });
 
     map.on('click', (event) => {
+      const streetDt = queryNearbyStreetDtAt(event.point);
+      if (streetDt) {
+        openAssetPopup(streetDt);
+        return;
+      }
       const asset = queryAssetAt(event.point);
       if (asset) {
         openAssetPopup(asset);
@@ -4220,7 +4301,7 @@
       hoverRaf = window.requestAnimationFrame(() => {
         hoverRaf = 0;
         if (!map || !hoverPoint) return;
-        map.getCanvas().style.cursor = queryAssetAt(hoverPoint) ? 'pointer' : '';
+        map.getCanvas().style.cursor = queryAssetAt(hoverPoint) || queryNearbyStreetDtAt(hoverPoint) ? 'pointer' : '';
       });
     });
 
