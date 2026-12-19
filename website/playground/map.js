@@ -11,7 +11,8 @@
  *   .assets                      Flattened asset metadata
  *   .getAsset(id)                Look up an asset by ID
  *   .selectAsset(id, options?)   Highlight + open the asset card ({ fly = false })
- *   .closePopup()                Close the detail card and clear selection/trace
+ *   .closePopup()                Clear selection ring and trace visuals
+ *   .getSelectedAsset()          Selected asset/building + 7-stage journey trace, or null
  *   .on(event, handler)          Subscribe to map events
  *   .off(event, handler)         Unsubscribe
  *   .setLayerVisibility(key, on) Toggle a named layer group
@@ -991,13 +992,8 @@
   const inventoryWiredEl = document.getElementById('inventoryWired');
   const flowStageButtons = Array.from(document.querySelectorAll('[data-flow-stage]'));
   const flowChevrons = Array.from(document.querySelectorAll('.flow-chevron'));
-  const inspectorDrawer = document.getElementById('inspectorDrawer');
-  const inspectorDrawerBody = document.getElementById('inspectorDrawerBody');
-  const inspectorClose = document.getElementById('inspectorClose');
-
   let map = null;
-  let activePopup = null;
-  let inspectorResizeObserver = null;
+  let selectedContext = null;
   let lastMobileLayout = window.innerWidth <= MOBILE_BREAKPOINT;
   let lastIs3D = null;
   let readoutRaf = 0;
@@ -2870,6 +2866,15 @@
   }
 
   function restoreSelectionVisuals() {
+    if (selectedContext) {
+      if (Array.isArray(selectedContext.coordinates)) {
+        setSelectionPoint(selectedContext.coordinates);
+      }
+      if (selectedContext.traceCollection) {
+        setTraceSource(selectedContext.traceCollection, selectedContext.routeFeatures);
+      }
+      return;
+    }
     if (state.selectedBuildingId) {
       const info = connector.getBuildingInfoById(state.selectedBuildingId);
       if (info) setSelectionPoint(info.coordinates);
@@ -2999,9 +3004,26 @@
     return result;
   }
 
+  function hasActiveSelection() {
+    return Boolean(
+      selectedContext ||
+        state.selectedAssetId ||
+        state.selectedBuildingId ||
+        state.tracedNodeId ||
+        state.tracedBuildingId ||
+        state.lastTrace
+    );
+  }
+
   function clearTrace(options) {
     clearTraceVisuals();
-    if (options && options.closePopup) closePopup();
+    selectedContext = null;
+    state.selectedAssetId = null;
+    state.selectedBuildingId = null;
+    applySelectionVisuals(null);
+    setSelectionPoint(null);
+    restoreDefaultMaxBounds();
+    if (options && options.closePopup) emit('popupclose', {});
     else emit('traceclear', {});
     return true;
   }
@@ -3250,430 +3272,6 @@
     return { stages, trace: trace || null, homeTarget };
   }
 
-  function shortJourneyOrigin(name) {
-    const str = String(name || 'Power Plant');
-    if (/NCTPS/i.test(str)) return 'NCTPS';
-    if (/Vallur/i.test(str)) return 'Vallur';
-    if (/Basin/i.test(str)) return 'Basin Bridge';
-    if (/Manali/i.test(str)) return 'Manali';
-    if (/Alamathy/i.test(str)) return 'Alamathy';
-    if (/Sriperumbudur/i.test(str)) return 'Sriperumbudur';
-    const first = str.split(/[\s·(-]/)[0];
-    return first || 'Plant';
-  }
-
-  function appendJourneyPipeline(card, model) {
-    if (!model || !model.stages || !model.stages.length) return;
-    const details = document.createElement('details');
-    details.className = 'journey-details';
-    const summary = document.createElement('summary');
-    summary.className = 'journey-summary';
-    const origin = shortJourneyOrigin(model.stages[0] && model.stages[0].name);
-    summary.textContent = `⚡ Power Journey · ${model.stages.length} stages · ${origin} → Home ▾`;
-    const body = document.createElement('div');
-    body.className = 'journey-details__body';
-    const list = document.createElement('ol');
-    list.className = 'journey-pipeline';
-    model.stages.forEach((stage) => {
-      const item = document.createElement('li');
-      item.className = `journey-stage${stage.current ? ' is-current' : ''}${stage.clickable ? ' is-clickable' : ''}`;
-      item.dataset.stage = String(stage.index);
-      if (stage.coordinates) {
-        item.dataset.lng = String(stage.coordinates[0]);
-        item.dataset.lat = String(stage.coordinates[1]);
-        item.dataset.zoom = String(stage.zoom || 15);
-      }
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'journey-stage__btn';
-      button.disabled = !stage.clickable;
-      button.title = stage.clickable ? `Fly to ${stage.name}` : stage.label;
-      const num = document.createElement('span');
-      num.className = 'journey-stage__num';
-      num.textContent = String(stage.index);
-      const bodyCell = document.createElement('span');
-      bodyCell.className = 'journey-stage__body';
-      const label = document.createElement('span');
-      label.className = 'journey-stage__label';
-      label.textContent = stage.label;
-      const name = document.createElement('strong');
-      name.className = 'journey-stage__name';
-      name.textContent = stage.name;
-      const detail = document.createElement('em');
-      detail.className = 'journey-stage__meta';
-      detail.textContent = stage.meta || '';
-      bodyCell.append(label, name, detail);
-      button.append(num, bodyCell);
-      item.appendChild(button);
-      list.appendChild(item);
-    });
-    details.addEventListener('toggle', () => {
-      window.requestAnimationFrame(positionInspector);
-    });
-    body.appendChild(list);
-    details.append(summary, body);
-    card.appendChild(details);
-  }
-
-  function makeClearButton() {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'trace-clear-btn';
-    button.dataset.clearTrace = 'true';
-    button.textContent = 'Clear';
-    button.title = 'Clear path trace';
-    button.addEventListener('click', (event) => {
-      event.stopPropagation();
-      clearTrace({ closePopup: true });
-    });
-    return button;
-  }
-
-  function makeSensorBadge(text, metered) {
-    const value = String(text || 'Unmetered — M4 WLS');
-    const sensor = document.createElement('span');
-    sensor.className = `sensor-pill ${metered ? 'is-metered' : 'is-unmetered'}`;
-    sensor.title = value;
-    const dot = document.createElement('span');
-    dot.className = 'sensor-pill__dot';
-    dot.setAttribute('aria-hidden', 'true');
-    const label = document.createElement('span');
-    label.className = 'sensor-pill__text';
-    label.textContent = value;
-    sensor.append(dot, label);
-    return sensor;
-  }
-
-  function buildInspectorMetaGrid(items) {
-    const grid = document.createElement('div');
-    grid.className = 'asset-meta-grid';
-    items.forEach((item) => {
-      const cell = document.createElement('div');
-      cell.className = 'asset-meta';
-      const label = document.createElement('span');
-      label.className = 'asset-meta__label';
-      label.textContent = item.label;
-      const value = document.createElement('div');
-      value.className = `asset-meta__value${item.mono ? ' is-mono' : ''}`;
-      if (item.value instanceof Node) value.appendChild(item.value);
-      else {
-        const text = item.value === undefined || item.value === null || item.value === '' ? '—' : String(item.value);
-        value.textContent = text;
-        value.title = text;
-      }
-      cell.append(label, value);
-      grid.appendChild(cell);
-    });
-    return grid;
-  }
-
-  function appendInspectorActions(card, model) {
-    const actions = document.createElement('div');
-    actions.className = 'journey-actions inspector-actions';
-    if (model) {
-      const flyBtn = document.createElement('button');
-      flyBtn.type = 'button';
-      flyBtn.className = 'journey-btn journey-btn--primary';
-      flyBtn.dataset.flyJourney = 'true';
-      flyBtn.textContent = 'Fly Journey';
-      flyBtn.title = 'Fly Full Journey (Plant → Home)';
-      actions.appendChild(flyBtn);
-      if (model.homeTarget) {
-        const homeBtn = document.createElement('button');
-        homeBtn.type = 'button';
-        homeBtn.className = 'journey-btn';
-        homeBtn.dataset.zoomHome = 'true';
-        homeBtn.textContent = 'Zoom';
-        homeBtn.title = 'Zoom Back to Home';
-        actions.appendChild(homeBtn);
-      }
-    }
-    actions.appendChild(makeClearButton());
-    card.appendChild(actions);
-  }
-
-  function hideInspector() {
-    if (!inspectorDrawer) return;
-    if (inspectorResizeObserver) {
-      inspectorResizeObserver.disconnect();
-      inspectorResizeObserver = null;
-    }
-    inspectorDrawer.hidden = true;
-    inspectorDrawer.style.left = '';
-    inspectorDrawer.style.top = '';
-    if (inspectorDrawerBody) inspectorDrawerBody.replaceChildren();
-  }
-
-  function sidebarSafeLeft() {
-    if (state.sidebarCollapsed) return 68;
-    const dock = document.getElementById('leftDock');
-    if (dock) {
-      const rect = dock.getBoundingClientRect();
-      if (rect.width > 0) return Math.max(68, rect.right);
-    }
-    if (sidebarEl) {
-      const rect = sidebarEl.getBoundingClientRect();
-      if (rect.width > 0) return Math.max(68, rect.right);
-    }
-    return 336;
-  }
-
-  function positionInspector() {
-    if (!inspectorDrawer || inspectorDrawer.hidden) return;
-    if (window.innerWidth <= MOBILE_BREAKPOINT) {
-      inspectorDrawer.style.left = '';
-      inspectorDrawer.style.top = '';
-      return;
-    }
-    if (!map || !activePopup) return;
-    const coords =
-      activePopup.coordinates ||
-      (activePopup.asset && activePopup.asset.coordinates) ||
-      (activePopup.building && activePopup.building.coordinates) ||
-      null;
-    if (!Array.isArray(coords) || coords.length < 2) return;
-    const rect = inspectorDrawer.getBoundingClientRect();
-    const cardWidth = rect.width || 272;
-    const cardHeight = rect.height || 200;
-    const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 1600;
-    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 900;
-    const safeLeft = sidebarSafeLeft();
-    const minLeft = safeLeft + 12;
-    const maxLeft = Math.max(minLeft, viewportWidth - cardWidth - 12);
-    const minTop = 12;
-    const maxTop = Math.max(minTop, viewportHeight - cardHeight - 12);
-    let screenPoint = null;
-    try {
-      screenPoint = map.project(coords);
-    } catch (error) {
-      screenPoint = null;
-    }
-    const gap = 16;
-    let left;
-    let top;
-    if (!screenPoint) {
-      left = maxLeft;
-      top = minTop;
-    } else {
-      const x = screenPoint.x;
-      const y = screenPoint.y;
-      const spaceRight = viewportWidth - 12 - (x + gap);
-      const spaceLeft = x - gap - minLeft;
-      if (spaceRight >= cardWidth && spaceRight >= spaceLeft) {
-        left = x + gap;
-      } else if (spaceLeft >= cardWidth && spaceLeft > spaceRight) {
-        left = x - gap - cardWidth;
-      } else if (spaceRight >= spaceLeft) {
-        left = x + gap;
-      } else {
-        left = x - gap - cardWidth;
-      }
-      top = y - cardHeight / 2;
-    }
-    left = Math.min(Math.max(left, minLeft), maxLeft);
-    top = Math.min(Math.max(top, minTop), maxTop);
-    inspectorDrawer.style.left = `${Math.floor(left)}px`;
-    inspectorDrawer.style.top = `${Math.floor(top)}px`;
-  }
-
-  function showInspector(card, meta) {
-    if (!inspectorDrawer || !inspectorDrawerBody) return null;
-    inspectorDrawerBody.replaceChildren(card);
-    inspectorDrawer.hidden = false;
-    inspectorDrawer.scrollTop = 0;
-    const record = { ...(meta || {}), card };
-    activePopup = record;
-    positionInspector();
-    window.requestAnimationFrame(() => {
-      if (activePopup === record) positionInspector();
-    });
-    if (typeof ResizeObserver === 'function') {
-      if (inspectorResizeObserver) inspectorResizeObserver.disconnect();
-      inspectorResizeObserver = new ResizeObserver(() => positionInspector());
-      inspectorResizeObserver.observe(inspectorDrawer);
-    }
-    return record;
-  }
-
-  function formatGccZone(zoneId, zoneName) {
-    const name = String(zoneName || '').trim();
-    const rawId = String(zoneId || '').trim();
-    if (!rawId) return name || '—';
-    const match = rawId.match(/^Z0*(\d+)$/i);
-    const label = match ? `Zone ${parseInt(match[1], 10)}` : rawId;
-    return name ? `${label} · ${name}` : label;
-  }
-
-  function flyToJourneyPoint(lng, lat, zoom) {
-    if (!map || !Number.isFinite(lng) || !Number.isFinite(lat)) return false;
-    setActivePreset(null);
-    const camera = {
-      center: [lng, lat],
-      zoom: Math.max(10.8, Math.min(17.5, Number(zoom) || 15.5)),
-      pitch: Math.max(46, map.getPitch()),
-      bearing: map.getBearing() || -12,
-      essential: true
-    };
-    if (reduceMotion.matches) map.jumpTo(camera);
-    else map.flyTo({ ...camera, duration: 1300 });
-    emit('journeystage', { center: [lng, lat], zoom: camera.zoom });
-    return true;
-  }
-
-  function flyBackToHome(coordinates, info) {
-    if (!map || !coordinates) return false;
-    setActivePreset(null);
-    const camera = {
-      center: coordinates,
-      zoom: info ? 16.4 : Math.max(map.getZoom(), 15.8),
-      pitch: 56,
-      bearing: info ? -18 : map.getBearing(),
-      essential: true
-    };
-    if (reduceMotion.matches) map.jumpTo(camera);
-    else map.flyTo({ ...camera, duration: 1300 });
-    return true;
-  }
-
-  function bindCardActions(card, context) {
-    card.querySelectorAll('.journey-stage.is-clickable').forEach((item) => {
-      const button = item.querySelector('.journey-stage__btn');
-      if (!button) return;
-      button.addEventListener('click', (event) => {
-        event.stopPropagation();
-        flyToJourneyPoint(
-          Number(item.dataset.lng),
-          Number(item.dataset.lat),
-          Number(item.dataset.zoom)
-        );
-      });
-    });
-    const journeyBtn = card.querySelector('[data-fly-journey]');
-    if (journeyBtn) {
-      journeyBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        const id = context && context.buildingInfo
-          ? context.buildingInfo.id
-          : context && context.asset
-            ? context.asset.id
-            : null;
-        if (id) flyToPowerJourney(id);
-      });
-    }
-    const homeBtn = card.querySelector('[data-zoom-home]');
-    if (homeBtn) {
-      homeBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        const info = context && context.buildingInfo ? context.buildingInfo : null;
-        if (info) flyBackToHome(info.coordinates, info);
-        else if (card.dataset.homeLng && card.dataset.homeLat) {
-          const zoom = Number(card.dataset.homeZoom) || 16.4;
-          if (map) {
-            setActivePreset(null);
-            const camera = {
-              center: [Number(card.dataset.homeLng), Number(card.dataset.homeLat)],
-              zoom,
-              pitch: 56,
-              bearing: -18,
-              essential: true
-            };
-            if (reduceMotion.matches) map.jumpTo(camera);
-            else map.flyTo({ ...camera, duration: 1300 });
-          }
-        } else if (context && context.asset && context.asset.coordinates) {
-          flyBackToHome(context.asset.coordinates, null);
-        }
-      });
-    }
-  }
-
-  function createAssetCard(asset, trace) {
-    const card = document.createElement('article');
-    card.className = 'asset-card';
-    card.style.setProperty('--tone', TONE_BY_CATEGORY[asset.category] || 'var(--accent)');
-    const head = document.createElement('header');
-    head.className = 'asset-card__head';
-    const kicker = document.createElement('p');
-    kicker.className = 'asset-card__kicker';
-    kicker.textContent = asset.kindLabel || asset.category || 'Grid Asset';
-    const title = document.createElement('h2');
-    title.className = 'asset-card__title';
-    title.textContent = asset.name || asset.id;
-    head.append(kicker, title);
-
-    const metered = String(asset.sensorStatus || '').startsWith('Metered');
-    const sensor = makeSensorBadge(asset.sensorStatus || 'Unmetered — M4 WLS', metered);
-    const rating = [asset.voltage, asset.capacity].filter(Boolean).join(' · ') || '—';
-    const zone = asset.zoneName
-      ? formatGccZone(asset.zoneId, asset.zoneName)
-      : asset.zoneId || '—';
-    const grid = buildInspectorMetaGrid([
-      { label: 'ID', value: asset.id, mono: true },
-      { label: 'Rating', value: rating },
-      { label: 'Zone', value: zone },
-      { label: 'Sensor', value: sensor }
-    ]);
-    card.append(head, grid);
-
-    const model = trace ? buildJourneyModel(asset, trace) : null;
-    if (model) {
-      if (model.homeTarget) {
-        card.dataset.homeLng = String(model.homeTarget.coordinates[0]);
-        card.dataset.homeLat = String(model.homeTarget.coordinates[1]);
-        card.dataset.homeZoom = String(model.homeTarget.zoom || 16.4);
-      }
-      appendJourneyPipeline(card, model);
-    }
-    appendInspectorActions(card, model);
-    return card;
-  }
-
-  function createBuildingCard(info) {
-    const card = document.createElement('article');
-    card.className = 'asset-card asset-card--building';
-    card.style.setProperty('--tone', info.metered ? 'var(--cobalt)' : 'var(--green)');
-    const head = document.createElement('header');
-    head.className = 'asset-card__head';
-    const kicker = document.createElement('p');
-    kicker.className = 'asset-card__kicker';
-    kicker.textContent = 'Building · 415 V Service Drop';
-    const title = document.createElement('h2');
-    title.className = 'asset-card__title';
-    title.textContent = info.classification;
-    head.append(kicker, title);
-
-    const sensor = makeSensorBadge(info.meterStatus, info.metered);
-    const sizeLoad = `${Number(info.areaM2).toLocaleString()} m² · ${info.heightM} m · ${info.loadKw} kW`;
-    const zone = info.dtZone || info.streetDtName || info.dtId || '—';
-    const grid = buildInspectorMetaGrid([
-      { label: 'ID', value: info.id, mono: true },
-      { label: 'Size / Load', value: sizeLoad },
-      { label: 'Zone', value: zone },
-      { label: 'Meter', value: sensor }
-    ]);
-    card.append(head, grid);
-
-    const model = buildJourneyModel(info, info.trace);
-    if (model && model.homeTarget) {
-      card.dataset.homeLng = String(model.homeTarget.coordinates[0]);
-      card.dataset.homeLat = String(model.homeTarget.coordinates[1]);
-      card.dataset.homeZoom = String(model.homeTarget.zoom || 16.4);
-    }
-    appendJourneyPipeline(card, model);
-    appendInspectorActions(card, model);
-    bindCardActions(card, { buildingInfo: info });
-    return card;
-  }
-
-  function dismissPopup() {
-    if (activePopup) {
-      activePopup = null;
-      hideInspector();
-    }
-    applySelectionVisuals(null);
-    clearTraceVisuals();
-  }
-
   function expandJourneyMaxBounds(minLng, minLat, maxLng, maxLat) {
     if (!map) return;
     const marginLng = Math.max(0.5, (maxLng - minLng) * 2);
@@ -3698,18 +3296,7 @@
   }
 
   function closePopup() {
-    clearTraceVisuals();
-    const hadPopup = Boolean(activePopup);
-    if (activePopup) {
-      activePopup = null;
-      hideInspector();
-    }
-    state.selectedBuildingId = null;
-    state.selectedAssetId = null;
-    applySelectionVisuals(null);
-    setSelectionPoint(null);
-    restoreDefaultMaxBounds();
-    if (hadPopup) emit('popupclose', {});
+    return clearTrace({ closePopup: true });
   }
 
   function normaliseAsset(asset) {
@@ -3727,14 +3314,35 @@
     };
   }
 
+  function summariseTrace(trace, requestedId) {
+    if (!trace) return null;
+    return {
+      nodeId: trace.nodeId || requestedId,
+      requestedId,
+      hops: trace.hopsCount !== undefined ? trace.hopsCount : Math.max(0, (trace.chain ? trace.chain.length : 1) - 1),
+      segments: trace.segments && Array.isArray(trace.segments.features) ? trace.segments.features.length : 0,
+      chain: Array.isArray(trace.chain) ? trace.chain.slice() : [],
+      chainNodes: Array.isArray(trace.chainNodes) ? trace.chainNodes : [],
+      rootId: trace.rootId || '',
+      rootName: trace.rootName || '',
+      reachesBulk400kV: Boolean(trace.reachesBulk400kV),
+      hopsDetail: Array.isArray(trace.hops) ? trace.hops : [],
+      traceType: trace.traceType || 'static',
+      lengthM: trace.lengthM || 0
+    };
+  }
+
   function openAssetPopup(rawAsset) {
     if (!rawAsset || !map) return;
     const asset = normaliseAsset(rawAsset);
-    dismissPopup();
     closePopup();
     state.selectedAssetId = asset.id;
     applySelectionVisuals(asset.id);
     let traceResult = null;
+    let rawTrace = null;
+    let traceCollection = null;
+    let routeFeatures = null;
+    let traceFeatures = [];
     const node = topology.getNode(asset.id);
     if (node && node.kind === 'street_dt') {
       const trace = topology.traceUpstream(asset.id);
@@ -3750,54 +3358,143 @@
             lineFeatures.push(feature);
           }
         });
-        setTraceSource(
-          { type: 'FeatureCollection', features: lineFeatures },
-          trace.segments.features
-        );
+        traceCollection = {
+          type: 'FeatureCollection',
+          features: lineFeatures
+        };
+        routeFeatures = trace.segments.features;
+        traceFeatures = routeFeatures.slice();
+        setTraceSource(traceCollection, routeFeatures);
         state.tracedNodeId = trace.nodeId;
         state.tracedBuildingId = null;
         state.lastTrace = trace;
+        rawTrace = trace;
         traceResult = {
-          nodeId: trace.nodeId,
-          requestedId: asset.id,
-          hops: trace.hopsCount,
-          segments: trace.segments.features.length,
-          chain: trace.chain.slice(),
-          chainNodes: trace.chainNodes,
-          rootId: trace.rootId,
-          rootName: trace.rootName,
-          reachesBulk400kV: trace.reachesBulk400kV,
-          hopsDetail: trace.hops,
-          traceType: trace.traceType || 'street-dt',
-          lengthM: trace.lengthM || 0,
+          ...summariseTrace(trace, asset.id),
           servedHomes: feed && Array.isArray(feed.homes) ? feed.homes.length : 0
         };
         emit('trace', { ...traceResult });
       }
     } else if (topology.nodes.has(asset.id) || topology.ties.has(asset.id)) {
       traceResult = traceUpstream(asset.id);
+      rawTrace = state.lastTrace;
+      if (rawTrace) {
+        traceCollection = rawTrace.segments;
+        routeFeatures = rawTrace.segments.features;
+        traceFeatures = routeFeatures.slice();
+      }
     }
-
-    const card = createAssetCard(asset, traceResult);
-    bindCardActions(card, { asset });
-    showInspector(card, { type: 'asset', id: asset.id, asset, coordinates: asset.coordinates });
-    emit('assetselect', { assetId: asset.id, asset, trace: traceResult });
+    const model = buildJourneyModel(asset, rawTrace);
+    const traceWithStages = traceResult
+      ? {
+          ...traceResult,
+          stages: model ? model.stages : [],
+          journey: model,
+          homeTarget: model ? model.homeTarget : null
+        }
+      : model
+        ? {
+            requestedId: asset.id,
+            stages: model.stages,
+            journey: model,
+            homeTarget: model.homeTarget
+          }
+        : null;
+    selectedContext = {
+      type: 'asset',
+      id: asset.id,
+      asset,
+      building: null,
+      coordinates: asset.coordinates,
+      trace: traceWithStages,
+      journey: model,
+      rawTrace,
+      traceFeatures,
+      traceCollection,
+      routeFeatures
+    };
+    emit('assetselect', { assetId: asset.id, asset, trace: traceWithStages });
   }
 
   function openBuildingPopup(info) {
     if (!info || !map) return;
-    dismissPopup();
+    const enriched = info.trace ? info : connector.getBuildingInfoById(info.id) || info;
     closePopup();
-    state.selectedBuildingId = info.id;
-    state.tracedBuildingId = info.id;
-    state.tracedNodeId = info.dtId;
-    setSelectionPoint(info.coordinates);
-    setTraceSource(connector.getBuildingTrace(info));
-    state.lastTrace = info.trace;
+    state.selectedBuildingId = enriched.id;
+    state.tracedBuildingId = enriched.id;
+    state.tracedNodeId = enriched.dtId || null;
+    setSelectionPoint(enriched.coordinates);
+    const traceFC = connector.getBuildingTrace(enriched);
+    const routeFeatures = Array.isArray(traceFC.features) ? traceFC.features : [];
+    setTraceSource(traceFC, routeFeatures);
+    const rawTrace =
+      enriched.trace ||
+      (enriched.dtId ? topology.traceUpstream(enriched.dtId) : null);
+    state.lastTrace = rawTrace;
+    const model = buildJourneyModel(enriched, rawTrace);
+    const baseTrace = summariseTrace(rawTrace, enriched.id) || {
+      nodeId: enriched.dtId || enriched.id,
+      requestedId: enriched.id
+    };
+    const traceWithStages = {
+      ...baseTrace,
+      stages: model ? model.stages : [],
+      journey: model,
+      homeTarget: model ? model.homeTarget : null
+    };
+    selectedContext = {
+      type: 'building',
+      id: enriched.id,
+      asset: null,
+      building: enriched,
+      coordinates: enriched.coordinates,
+      trace: traceWithStages,
+      journey: model,
+      rawTrace,
+      traceFeatures: routeFeatures.slice(),
+      traceCollection: traceFC,
+      routeFeatures
+    };
+    emit('buildingselect', {
+      buildingId: enriched.id,
+      building: enriched,
+      trace: traceWithStages
+    });
+  }
 
-    const card = createBuildingCard(info);
-    showInspector(card, { type: 'building', id: info.id, building: info, coordinates: info.coordinates });
-    emit('buildingselect', { buildingId: info.id, building: info, trace: info.trace });
+  function getSelectedAsset() {
+    if (!selectedContext) return null;
+    const model = selectedContext.journey || null;
+    const stages = model && Array.isArray(model.stages) ? model.stages.slice() : [];
+    const traceBase = selectedContext.trace
+      ? { ...selectedContext.trace }
+      : {};
+    const trace = {
+      ...traceBase,
+      stages,
+      journey: model,
+      homeTarget: model ? model.homeTarget : null
+    };
+    return {
+      type: selectedContext.type,
+      id: selectedContext.id,
+      assetId: selectedContext.asset ? selectedContext.asset.id : null,
+      buildingId: selectedContext.building ? selectedContext.building.id : null,
+      nodeId: trace.nodeId || null,
+      asset: selectedContext.asset || null,
+      building: selectedContext.building || null,
+      subject: selectedContext.building || selectedContext.asset || null,
+      coordinates: Array.isArray(selectedContext.coordinates)
+        ? selectedContext.coordinates.slice()
+        : null,
+      trace,
+      traceResult: trace,
+      journey: model,
+      stages,
+      homeTarget: model ? model.homeTarget : null,
+      selectedAssetId: state.selectedAssetId,
+      selectedBuildingId: state.selectedBuildingId
+    };
   }
 
   function queryAssetAt(point) {
@@ -3870,39 +3567,51 @@
     }
     if (
       !buildingInfo &&
-      activePopup &&
-      activePopup.building &&
-      (activePopup.building.id === id || activePopup.building.buildingId === id)
+      selectedContext &&
+      selectedContext.building &&
+      (selectedContext.building.id === id || selectedContext.building.buildingId === id)
     ) {
-      buildingInfo = activePopup.building;
+      buildingInfo = selectedContext.building;
     }
     let asset = null;
     let traceFeatures = [];
     let journeyTrace = null;
     if (buildingInfo) {
-      if (state.selectedBuildingId !== buildingInfo.id || !activePopup) {
+      if (state.selectedBuildingId !== buildingInfo.id || !selectedContext) {
         openBuildingPopup(buildingInfo);
       } else {
-        setTraceSource(connector.getBuildingTrace(buildingInfo));
+        const traceFC = connector.getBuildingTrace(buildingInfo);
+        setTraceSource(traceFC, traceFC.features);
+        if (selectedContext) {
+          selectedContext.traceCollection = traceFC;
+          selectedContext.routeFeatures = traceFC.features;
+        }
       }
       traceFeatures = connector.getBuildingTrace(buildingInfo).features.slice();
       journeyTrace =
         buildingInfo.trace ||
-        (buildingInfo.dtId ? topology.traceUpstream(buildingInfo.dtId) : null);
+        (buildingInfo.dtId ? topology.traceUpstream(buildingInfo.dtId) : null) ||
+        (selectedContext && selectedContext.rawTrace) ||
+        null;
     } else {
       asset =
         assetById.get(id) ||
         normaliseAsset(topology.getNode(id)) ||
-        (activePopup && activePopup.asset && activePopup.asset.id === id
-          ? activePopup.asset
+        (selectedContext && selectedContext.asset && selectedContext.asset.id === id
+          ? selectedContext.asset
           : null);
       if (!asset) return null;
-      if (state.selectedAssetId !== id || !activePopup) {
+      if (state.selectedAssetId !== id || !selectedContext) {
         openAssetPopup(asset);
+      } else if (selectedContext.traceCollection) {
+        setTraceSource(selectedContext.traceCollection, selectedContext.routeFeatures);
+        traceFeatures = (selectedContext.routeFeatures || selectedContext.traceCollection.features || []).slice();
       }
-      const trace = topology.traceUpstream(id);
+      const trace = topology.traceUpstream(id) || (selectedContext && selectedContext.rawTrace) || null;
       if (trace) {
-        traceFeatures = trace.segments.features.slice();
+        if (!traceFeatures.length && trace.segments && Array.isArray(trace.segments.features)) {
+          traceFeatures = trace.segments.features.slice();
+        }
         journeyTrace = trace;
       }
     }
@@ -3959,8 +3668,8 @@
     const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
     const sidebarOpen = !state.sidebarCollapsed;
     const pad = narrow
-      ? { top: 48, bottom: 320, left: 24, right: 24 }
-      : { top: 48, bottom: 48, left: sidebarOpen ? 336 : 48, right: 392 };
+      ? { top: 48, bottom: 48, left: 24, right: 24 }
+      : { top: 48, bottom: 48, left: sidebarOpen ? 336 : 48, right: 48 };
     expandJourneyMaxBounds(minLng, minLat, maxLng, maxLat);
     const span = Math.max(maxLng - minLng, maxLat - minLat);
     state.journeyFitting = true;
@@ -4189,7 +3898,6 @@
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) themeMeta.setAttribute('content', THEME_META_COLORS[mode] || '#e9eff5');
     syncThemeButtons();
-    if (activePopup) window.requestAnimationFrame(positionInspector);
     emit('themechange', { theme: mode });
     if (map && state.mapReady) {
       state.styleReady = false;
@@ -4225,8 +3933,6 @@
         sidebarToggle.focus({ preventScroll: true });
       }
     }
-    positionInspector();
-    window.requestAnimationFrame(positionInspector);
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -4450,6 +4156,7 @@
     selectAsset,
     closePopup,
     openBuildingPopup,
+    getSelectedAsset,
     on,
     off,
     emit,
@@ -4529,9 +4236,6 @@
     if (sidebarReopen) {
       sidebarReopen.addEventListener('click', () => setSidebarCollapsed(false));
     }
-    if (inspectorClose) {
-      inspectorClose.addEventListener('click', () => closePopup());
-    }
     if (compassBtn) {
       compassBtn.addEventListener('click', () => {
         if (!map) return;
@@ -4578,7 +4282,7 @@
       fitBtn.addEventListener('click', () => fitGreaterChennai({ keepPreset: false }));
     }
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && activePopup) closePopup();
+      if (event.key === 'Escape' && hasActiveSelection()) clearTrace();
     });
     syncLayerUI();
     syncThemeButtons();
@@ -4659,10 +4363,6 @@
     });
 
     map.on('move', scheduleReadout);
-    map.on('move', positionInspector);
-    map.on('zoom', positionInspector);
-    map.on('resize', positionInspector);
-    window.addEventListener('resize', positionInspector);
     map.on('pitchend', syncTiltButton);
     map.on('moveend', syncTiltButton);
     map.on('dragstart', () => setActivePreset(null));
@@ -4689,7 +4389,11 @@
         return;
       }
       const building = connector.getBuildingAtPoint(event.point);
-      if (building) openBuildingPopup(building);
+      if (building) {
+        openBuildingPopup(building);
+        return;
+      }
+      if (hasActiveSelection()) clearTrace();
     });
 
     map.on('mousemove', (event) => {
