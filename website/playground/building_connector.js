@@ -38,6 +38,8 @@
   const M_PER_DEG_LNG = 111320 * COS_LAT;
   const EMPTY_FC = { type: 'FeatureCollection', features: [] };
   const DROP_FC_EMPTY = { type: 'FeatureCollection', features: [] };
+  const ROAD_CLASSES = new Set(['minor', 'service', 'tertiary', 'secondary', 'primary', 'trunk']);
+  const streetDtPlacementCache = new Map();
 
   const state = {
     map: null,
@@ -217,15 +219,54 @@
     return true;
   }
 
+  function geometryHashKey(geom) {
+    if (!geom || !Array.isArray(geom.coordinates)) return '';
+    let hash = 2166136261 >>> 0;
+    let pointCount = 0;
+    const mix = (str) => {
+      for (let i = 0; i < str.length; i += 1) {
+        hash ^= str.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+    };
+    const mixPoint = (pt) => {
+      if (!pt) return;
+      mix(`${round6(pt[0])},${round6(pt[1])};`);
+      pointCount += 1;
+    };
+    if (geom.type === 'LineString') {
+      geom.coordinates.forEach(mixPoint);
+    } else if (geom.type === 'MultiLineString') {
+      geom.coordinates.forEach((line) => {
+        if (Array.isArray(line)) line.forEach(mixPoint);
+      });
+    } else {
+      return '';
+    }
+    return `${geom.type}:${pointCount}:${(hash >>> 0).toString(16)}`;
+  }
+
   function extractStreetNetwork() {
     const map = state.map;
-    if (!map || !map.getLayer('grid-415v-street-mains')) return { segments: [], lines: [] };
+    if (!map) return { segments: [], lines: [] };
     let features = [];
     try {
-      features = map.queryRenderedFeatures({ layers: ['grid-415v-street-mains'] });
+      if (map.getSource('openmaptiles')) {
+        features = map.querySourceFeatures('openmaptiles', {
+          sourceLayer: 'transportation'
+        });
+      }
     } catch (error) {
-      return { segments: [], lines: [] };
+      features = [];
     }
+    if (!features || !features.length) {
+      try {
+        features = map.queryRenderedFeatures({ layers: ['grid-415v-street-mains'] });
+      } catch (error) {
+        features = [];
+      }
+    }
+    if (!features || !features.length) return { segments: [], lines: [] };
     let bounds = null;
     try {
       bounds = map.getBounds();
@@ -238,25 +279,30 @@
     const maxLat = bounds ? bounds.getNorth() + 0.0025 : Infinity;
     const segments = [];
     const lines = [];
+    const seenGeometries = new Set();
     const seenSegments = new Set();
     const seenLines = new Set();
-    for (let f = 0; f < features.length && segments.length < MAX_STREET_SEGMENTS; f += 1) {
+    for (let f = 0; f < features.length; f += 1) {
       const feature = features[f];
-      const geom = feature.geometry;
+      const geom = feature && feature.geometry;
       if (!geom || !geom.coordinates) continue;
       const props = feature.properties || {};
       const roadClass = String(props.class || '');
+      if (!ROAD_CLASSES.has(roadClass)) continue;
+      const geometryKey = geometryHashKey(geom);
+      if (!geometryKey || seenGeometries.has(geometryKey)) continue;
+      seenGeometries.add(geometryKey);
       const parts =
         geom.type === 'LineString'
           ? [geom.coordinates]
           : geom.type === 'MultiLineString'
             ? geom.coordinates
             : [];
-      for (let l = 0; l < parts.length && segments.length < MAX_STREET_SEGMENTS; l += 1) {
+      for (let l = 0; l < parts.length; l += 1) {
         const line = parts[l];
         if (!Array.isArray(line) || line.length < 2) continue;
         let lineInBounds = false;
-        for (let i = 1; i < line.length && segments.length < MAX_STREET_SEGMENTS; i += 1) {
+        for (let i = 1; i < line.length; i += 1) {
           const a = line[i - 1];
           const b = line[i];
           if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) < 1e-7) continue;
@@ -265,14 +311,16 @@
           const segMinLat = Math.min(a[1], b[1]);
           const segMaxLat = Math.max(a[1], b[1]);
           if (
-            segMaxLng < minLng ||
-            segMinLng > maxLng ||
-            segMaxLat < minLat ||
-            segMinLat > maxLat
+            !(
+              segMaxLng < minLng ||
+              segMinLng > maxLng ||
+              segMaxLat < minLat ||
+              segMinLat > maxLat
+            )
           ) {
-            continue;
+            lineInBounds = true;
           }
-          lineInBounds = true;
+          if (segments.length >= MAX_STREET_SEGMENTS) continue;
           const ka = `${round6(a[0])},${round6(a[1])}`;
           const kb = `${round6(b[0])},${round6(b[1])}`;
           const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
@@ -443,9 +491,10 @@
     return features;
   }
 
-  function kvaForDensity(count) {
-    if (count <= 8) return 100;
-    if (count <= 16) return 250;
+  function kvaForId(id) {
+    const bucket = hash32(`${id}:kva`) % 3;
+    if (bucket === 0) return 100;
+    if (bucket === 1) return 250;
     return 500;
   }
 
@@ -464,17 +513,12 @@
 
   function buildStreetDts(candidates, streetIndex, zoom) {
     const counts = new Map();
-    const sums = new Map();
     for (let i = 0; i < candidates.length; i += 1) {
       const c = candidates[i];
       const cx = Math.floor(c.centroid[0] / STREET_DT_CELL_DEG);
       const cy = Math.floor(c.centroid[1] / STREET_DT_CELL_DEG);
       const key = `${cx}:${cy}`;
       counts.set(key, (counts.get(key) || 0) + 1);
-      const acc = sums.get(key) || [0, 0];
-      acc[0] += c.centroid[0];
-      acc[1] += c.centroid[1];
-      sums.set(key, acc);
     }
     const records = [];
     const structures = [];
@@ -488,154 +532,184 @@
     for (let k = 0; k < cellKeys.length; k += 1) {
       const cellKey = cellKeys[k];
       const count = counts.get(cellKey) || 0;
-      if (count < STREET_DT_MIN_BUILDINGS) continue;
-      const parts = cellKey.split(':').map(Number);
-      const cellLng = parts[0];
-      const cellLat = parts[1];
-      const centerLng = (cellLng + 0.5) * STREET_DT_CELL_DEG;
-      const centerLat = (cellLat + 0.5) * STREET_DT_CELL_DEG;
-      const sum = sums.get(cellKey) || [centerLng, centerLat];
-      const target = [sum[0] / Math.max(1, count), sum[1] / Math.max(1, count)];
-      if (!topology.pointInBoundary(target[0], target[1])) {
+      let template = streetDtPlacementCache.get(cellKey) || null;
+      if (!template) {
+        if (count < STREET_DT_MIN_BUILDINGS) continue;
+        const parts = cellKey.split(':').map(Number);
+        const centerLng = (parts[0] + 0.5) * STREET_DT_CELL_DEG;
+        const centerLat = (parts[1] + 0.5) * STREET_DT_CELL_DEG;
         if (!topology.pointInBoundary(centerLng, centerLat)) continue;
-      }
-      const anchor = topology.pointInBoundary(target[0], target[1])
-        ? target
-        : [centerLng, centerLat];
-      const streetHit = streetIndex
-        ? nearestStreetPoint(anchor, streetIndex, STREET_DT_CELL_SPACING_M, true)
-        : null;
-      if (!streetHit) continue;
-      const snap = [round6(streetHit.snap[0]), round6(streetHit.snap[1])];
-      if (!topology.pointInBoundary(snap[0], snap[1])) continue;
-      const nearestWard = topology.nearestDT(snap[0], snap[1]);
-      if (!nearestWard || !nearestWard.dt) continue;
-      if (nearestWard.distanceMeters < STREET_DT_MIN_STATIC_DIST_M) continue;
-      const parent = nearestWard.dt;
-      const parentCoord = [round6(parent.lng), round6(parent.lat)];
-      const id = `DT-ST-${Math.round(centerLat * 1000)}-${Math.round(centerLng * 1000)}`;
-      let placement = null;
-      const candidateOffsets = [STREET_DT_OFFSET_M, 4, 0];
-      const sides = [1, -1];
-      for (let si = 0; si < sides.length && !placement; si += 1) {
-        for (let oi = 0; oi < candidateOffsets.length && !placement; oi += 1) {
-          const offsetM = candidateOffsets[oi];
-          const dtPoint =
-            offsetM === 0
-              ? [snap[0], snap[1]]
-              : offsetPerpendicular(
-                  snap,
-                  streetHit.segmentStart,
-                  streetHit.segmentEnd,
-                  offsetM,
-                  sides[si]
-                );
-          if (!dtPoint || !topology.pointInBoundary(dtPoint[0], dtPoint[1])) continue;
-          if (!segmentInsideBoundary(snap, dtPoint)) continue;
-          const tapLengthM = localMeters(dtPoint[0], dtPoint[1], snap[0], snap[1]);
-          if (tapLengthM > STREET_DT_TAP_MAX_M) continue;
-          const structureFeatures = buildStreetDtStructures(id, dtPoint[0], dtPoint[1]);
-          if (!structureFeatures) continue;
-          placement = {
-            point: dtPoint,
-            tapCoordinates: [[dtPoint[0], dtPoint[1]], snap],
-            tapLengthM,
-            structures: structureFeatures
-          };
+        const anchor = [centerLng, centerLat];
+        const streetHit = streetIndex
+          ? nearestStreetPoint(anchor, streetIndex, STREET_DT_CELL_SPACING_M, true)
+          : null;
+        if (!streetHit) continue;
+        const snap = [round6(streetHit.snap[0]), round6(streetHit.snap[1])];
+        if (!topology.pointInBoundary(snap[0], snap[1])) continue;
+        const nearestWard = topology.nearestDT(snap[0], snap[1]);
+        if (!nearestWard || !nearestWard.dt) continue;
+        if (nearestWard.distanceMeters < STREET_DT_MIN_STATIC_DIST_M) continue;
+        const parent = nearestWard.dt;
+        const parentCoord = [round6(parent.lng), round6(parent.lat)];
+        const id = `DT-ST-${Math.round(centerLat * 1000)}-${Math.round(centerLng * 1000)}`;
+        let placement = null;
+        const candidateOffsets = [STREET_DT_OFFSET_M, 4, 0];
+        const sides = [1, -1];
+        for (let si = 0; si < sides.length && !placement; si += 1) {
+          for (let oi = 0; oi < candidateOffsets.length && !placement; oi += 1) {
+            const offsetM = candidateOffsets[oi];
+            const dtPoint =
+              offsetM === 0
+                ? [snap[0], snap[1]]
+                : offsetPerpendicular(
+                    snap,
+                    streetHit.segmentStart,
+                    streetHit.segmentEnd,
+                    offsetM,
+                    sides[si]
+                  );
+            if (!dtPoint || !topology.pointInBoundary(dtPoint[0], dtPoint[1])) continue;
+            if (!segmentInsideBoundary(snap, dtPoint)) continue;
+            const tapLengthM = localMeters(dtPoint[0], dtPoint[1], snap[0], snap[1]);
+            if (tapLengthM > STREET_DT_TAP_MAX_M) continue;
+            const structureFeatures = buildStreetDtStructures(id, dtPoint[0], dtPoint[1]);
+            if (!structureFeatures) continue;
+            placement = {
+              point: dtPoint,
+              tapCoordinates: [[dtPoint[0], dtPoint[1]], snap],
+              tapLengthM,
+              structures: structureFeatures
+            };
+          }
         }
+        if (!placement) continue;
+        if (
+          records.some(
+            (rec) =>
+              localMeters(placement.point[0], placement.point[1], rec.lng, rec.lat) <
+              STREET_DT_MIN_STATIC_DIST_M
+          )
+        ) {
+          continue;
+        }
+        if (!segmentInsideBoundary(parentCoord, placement.point)) continue;
+        const kva = kvaForId(id);
+        const loadPct = 42 + (hash32(`${id}:load`) % 43);
+        const zoneId = parent.zoneId || '';
+        const zoneName = parent.zoneName || 'Greater Chennai';
+        const name = `Street DT ${zoneName} ${id.slice(-5)}`;
+        const label = `TX ${kva} kVA`;
+        const badge = `${kva} kVA · 11kV/415V`;
+        const dtPoint = placement.point;
+        const spurLengthM = localMeters(parentCoord[0], parentCoord[1], dtPoint[0], dtPoint[1]);
+        const metered = hash32(`${id}:meter`) % 100 < 35;
+        template = {
+          cellKey,
+          id,
+          lng: dtPoint[0],
+          lat: dtPoint[1],
+          coordinates: [dtPoint[0], dtPoint[1]],
+          roadPoint: [snap[0], snap[1]],
+          roadLng: snap[0],
+          roadLat: snap[1],
+          tapCoordinates: placement.tapCoordinates,
+          tapLengthM: round1(placement.tapLengthM),
+          name,
+          label,
+          badge,
+          zoneId,
+          zoneName,
+          kva,
+          loadPct,
+          metered,
+          parent,
+          parentId: parent.id,
+          parentName: parent.name,
+          parentLabel: parent.label || parent.id,
+          parentLng: parentCoord[0],
+          parentLat: parentCoord[1],
+          spurCoordinates: [parentCoord, dtPoint],
+          spurLengthM: round1(spurLengthM),
+          structures: placement.structures
+        };
+        streetDtPlacementCache.set(cellKey, template);
       }
-      if (!placement) continue;
-      if (
-        records.some(
-          (rec) =>
-            localMeters(placement.point[0], placement.point[1], rec.lng, rec.lat) <
-            STREET_DT_MIN_STATIC_DIST_M
-        )
-      ) {
-        continue;
-      }
-      if (!segmentInsideBoundary(parentCoord, placement.point)) continue;
-      const kva = kvaForDensity(count);
-      const loadPct = 42 + (hash32(`${id}:load`) % 43);
-      const zoneId = parent.zoneId || '';
-      const zoneName = parent.zoneName || 'Greater Chennai';
-      const name = `Street DT ${zoneName} ${id.slice(-5)}`;
-      const label = `TX ${kva} kVA`;
-      const badge = `${kva} kVA · 11kV/415V`;
-      const dtPoint = placement.point;
-      const spurLengthM = localMeters(parentCoord[0], parentCoord[1], dtPoint[0], dtPoint[1]);
-      const metered = hash32(`${id}:meter`) % 100 < 35;
       const rec = {
-        id,
-        lng: dtPoint[0],
-        lat: dtPoint[1],
-        coordinates: [dtPoint[0], dtPoint[1]],
-        roadLng: snap[0],
-        roadLat: snap[1],
-        roadPoint: snap,
-        tapCoordinates: placement.tapCoordinates,
-        tapLengthM: round1(placement.tapLengthM),
-        name,
-        label,
-        badge,
-        zoneId,
-        zoneName,
+        id: template.id,
+        lng: template.lng,
+        lat: template.lat,
+        coordinates: [template.lng, template.lat],
+        roadLng: template.roadLng,
+        roadLat: template.roadLat,
+        roadPoint: [template.roadLng, template.roadLat],
+        tapCoordinates: template.tapCoordinates,
+        tapLengthM: template.tapLengthM,
+        name: template.name,
+        label: template.label,
+        badge: template.badge,
+        zoneId: template.zoneId,
+        zoneName: template.zoneName,
         cellKey,
-        kva,
-        loadPct,
+        kva: template.kva,
+        loadPct: template.loadPct,
         connectedHomes: count,
-        parentId: parent.id,
-        parentName: parent.name,
-        parentLabel: parent.label || parent.id,
-        parentLng: parentCoord[0],
-        parentLat: parentCoord[1],
-        spurCoordinates: [parentCoord, dtPoint],
-        spurLengthM: round1(spurLengthM),
-        metered,
+        parentId: template.parentId,
+        parentName: template.parentName,
+        parentLabel: template.parentLabel,
+        parentLng: template.parentLng,
+        parentLat: template.parentLat,
+        spurCoordinates: template.spurCoordinates,
+        spurLengthM: template.spurLengthM,
+        metered: template.metered,
         rank: 80
       };
       records.push(rec);
-      for (let s = 0; s < placement.structures.length; s += 1) {
-        structures.push(placement.structures[s]);
+      for (let s = 0; s < template.structures.length; s += 1) {
+        structures.push(template.structures[s]);
       }
       nodes.push({
         type: 'Feature',
-        id,
+        id: template.id,
         properties: {
           ...rec,
-          assetId: id,
+          assetId: template.id,
           kind: 'street_dt',
           category: 'street_dt',
           group: 'street_dt',
           kindLabel: 'Street-Level Distribution Transformer (11 kV / 415 V)',
           voltage: '11/0.415 kV',
-          capacity: `${kva} kVA`,
-          sensorStatus: metered ? 'Metered — Ecrio iota-e' : 'Unmetered — M4 WLS',
-          status: `Load ${loadPct}% · ${count} homes`,
+          capacity: `${template.kva} kVA`,
+          sensorStatus: template.metered
+            ? 'Metered — Ecrio iota-e'
+            : 'Unmetered — M4 WLS',
+          status: `Load ${template.loadPct}% · ${count} homes`,
           operator: 'TANGEDCO',
           icon: 'gm-street-dt',
           role: `Local street transformer feeding ${count} visible buildings`,
-          badge
+          badge: template.badge
         },
-        geometry: { type: 'Point', coordinates: [dtPoint[0], dtPoint[1]] }
+        geometry: { type: 'Point', coordinates: [template.lng, template.lat] }
       });
       spurs.push({
         type: 'Feature',
-        id: `SPUR-${id}`,
+        id: `SPUR-${template.id}`,
         properties: {
-          id: `SPUR-${id}`,
-          assetId: id,
-          dtId: id,
+          id: `SPUR-${template.id}`,
+          assetId: template.id,
+          dtId: template.id,
           kind: 'street_dt_spur',
           voltage: '11',
           tier: 5,
-          from: parent.id,
-          to: id,
-          name: `11 kV spur ${rec.parentLabel} → ${id}`,
-          lengthM: rec.spurLengthM,
+          from: template.parentId,
+          to: template.id,
+          name: `11 kV spur ${template.parentLabel} → ${template.id}`,
+          lengthM: template.spurLengthM,
           oriented: 'upstream-downstream'
         },
-        geometry: { type: 'LineString', coordinates: rec.spurCoordinates }
+        geometry: {
+          type: 'LineString',
+          coordinates: template.spurCoordinates
+        }
       });
       if (records.length >= 260) break;
     }
