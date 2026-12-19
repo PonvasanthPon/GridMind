@@ -1396,6 +1396,7 @@ class GraphBuilder:
                             "assetId": node_id,
                             "group": group,
                             "part": part_name,
+                            "tone": structure_tone(part_name),
                             "height": height,
                             "base": base,
                         },
@@ -1410,60 +1411,97 @@ class GraphBuilder:
         node_id = str(node["id"])
         if node_id == "GM-PL-01":
             return [
-                ("turbine_hall", 0, 0, 230, 92, 30, 0, 0),
-                ("boiler_block", 45, 95, 150, 84, 46, 0, 0),
-                ("flue_stack_a", -70, 112, 24, 24, 90, 0, 0),
-                ("flue_stack_b", -35, 112, 24, 24, 90, 0, 0),
-                ("switchyard_400kv", -195, -30, 280, 170, 14, 0, 0),
-                ("coal_yard", 180, -105, 210, 130, 12, 0, 0),
+                ("turbine_hall", 0, 0, 68, 38, 24, 0, 0),
+                ("boiler_block_a", -20, 34, 30, 20, 34, 0, 0),
+                ("boiler_block_b", 18, 34, 30, 20, 34, 0, 0),
+                ("smokestack_a", -20, 50, 8, 8, 64, 0, 0),
+                ("smokestack_b", 18, 50, 8, 8, 64, 0, 0),
+                ("switchyard_compound", 0, -48, 84, 42, 1.6, 0, 0),
+                ("transformer_bay_a", -25, -48, 17, 11, 8.5, 0, 0),
+                ("transformer_bay_b", 0, -48, 17, 11, 8.5, 0, 0),
+                ("transformer_bay_c", 25, -48, 17, 11, 8.5, 0, 0),
+            ]
+        if node_id == "GM-PL-02":
+            return [
+                ("turbine_hall", -14, 0, 46, 24, 18, 0, 0),
+                ("boiler_block", 34, 0, 24, 18, 28, 0, 0),
+                ("smokestack", 34, 22, 9, 9, 55, 0, 0),
+                ("switchyard_compound", 0, -36, 72, 36, 1.5, 0, 0),
+                ("transformer_bay_a", -20, -36, 16, 10, 8.5, 0, 0),
+                ("transformer_bay_b", 10, -36, 16, 10, 8.5, 0, 0),
+                ("gantry_pylon_a", -30, -54, 4, 4, 18, 0, 0),
+                ("gantry_pylon_b", 30, -54, 4, 4, 18, 0, 0),
+                ("control_building", 0, 34, 20, 12, 9, 0, 0),
+            ]
+        if node_id == "GM-PL-03":
+            return [
+                ("turbine_hall", 0, 8, 42, 22, 16, 0, 0),
+                ("exhaust_stack_a", -12, 24, 7, 7, 42, 0, 0),
+                ("exhaust_stack_b", 10, 24, 7, 7, 42, 0, 0),
+                ("switchyard_compound", 0, -22, 40, 26, 1.4, 0, 0),
+                ("transformer_bank_a", 0, -22, 13, 8, 6, 0, 0),
+                ("control_building", 26, 0, 16, 10, 8, 0, 0),
+            ]
+        if node_id == "GM-PL-04":
+            return [
+                ("turbine_hall", -10, 8, 44, 24, 18, 0, 0),
+                ("boiler_block", 26, 14, 22, 16, 30, 0, 0),
+                ("smokestack", 46, 8, 8, 8, 48, 0, 0),
+                ("switchyard_compound", 0, -26, 44, 28, 1.4, 0, 0),
+                ("transformer_bank_a", -10, -26, 13, 8, 8, 0, 0),
+                ("transformer_bank_b", 12, -26, 13, 8, 8, 0, 0),
+                ("control_building", 26, -26, 16, 10, 8, 0, 0),
             ]
         if kind == "eht_gate":
             return [
-                ("switchyard_400kv", 0, 0, 320, 185, 13, 0, 0),
-                ("gantry_line_a", -75, 35, 180, 30, 27, 0, 0),
-                ("gantry_line_b", 85, -45, 150, 28, 24, 0, 0),
-                ("control_building", 100, 85, 70, 48, 15, 0, 0),
+                ("switchyard_compound", 0, 0, 74, 50, 1.6, 0, 0),
+                ("transformer_bank_a", -22, 0, 16, 10, 8.5, 0, 0),
+                ("transformer_bank_b", 0, 0, 16, 10, 8.5, 0, 0),
+                ("transformer_bank_c", 22, 0, 16, 10, 8.5, 0, 0),
+                ("gantry_pylon_a", -28, 18, 4, 4, 18, 0, 0),
+                ("gantry_pylon_b", 28, 18, 4, 4, 18, 0, 0),
+                ("gis_hall", 0, -16, 26, 14, 12, 0, 0),
+                ("control_building", 30, -18, 16, 10, 9, 0, 0),
             ]
         if kind == "substation_400":
             return [
-                ("switchyard_400kv", 0, 0, 380, 240, 12, 0, 0),
-                ("gis_hall", -90, 20, 140, 86, 18, 0, 0),
-                ("transformer_bay_a", 70, 55, 44, 32, 10, 0, 0),
-                ("transformer_bay_b", 120, 55, 44, 32, 10, 0, 0),
-                ("transformer_bay_c", 70, -25, 44, 32, 10, 0, 0),
-                ("control_building", 120, -35, 78, 48, 16, 0, 0),
+                ("compound_pad", 0, 0, 108, 76, 1.2, 0, 0),
+                ("transformer_bank_a", -34, 22, 16, 11, 8.5, 0, 0),
+                ("transformer_bank_b", -10, 22, 16, 11, 8.5, 0, 0),
+                ("transformer_bank_c", 14, 22, 16, 11, 8.5, 0, 0),
+                ("transformer_bank_d", 38, 22, 16, 11, 8.5, 0, 0),
+                ("gis_hall", -18, -10, 38, 22, 14, 0, 0),
+                ("control_building", 28, -10, 22, 14, 9, 0, 0),
+                ("gantry_pylon_a", -40, -28, 4, 4, 18, 0, 0),
+                ("gantry_pylon_b", -14, -28, 4, 4, 18, 0, 0),
+                ("gantry_pylon_c", 14, -28, 4, 4, 18, 0, 0),
+                ("gantry_pylon_d", 40, -28, 4, 4, 18, 0, 0),
             ]
         if kind == "substation_230":
             return [
-                ("switchyard_230kv", 0, 0, 270, 185, 10, 0, 0),
-                ("transformer_bay", 55, 45, 38, 28, 9, 0, 0),
-                ("gantry", -55, 20, 120, 32, 22, 0, 0),
-                ("control_building", 68, -42, 68, 44, 14, 0, 0),
+                ("compound_pad", 0, 0, 72, 52, 1.1, 0, 0),
+                ("transformer_bank_a", -18, 14, 14, 9, 8, 0, 0),
+                ("transformer_bank_b", 4, 14, 14, 9, 8, 0, 0),
+                ("transformer_bank_c", 24, 14, 12, 9, 8, 0, 0),
+                ("control_building", 16, -10, 18, 12, 8.5, 0, 0),
+                ("gantry_pylon_a", -26, -16, 3.5, 3.5, 16, 0, 0),
+                ("gantry_pylon_b", -6, -16, 3.5, 3.5, 16, 0, 0),
+                ("gantry_pylon_c", 14, -16, 3.5, 3.5, 16, 0, 0),
             ]
         if kind == "substation_110":
             return [
-                ("switchyard_110kv", 0, 0, 160, 110, 8, 0, 0),
-                ("transformer_bay", 46, 26, 28, 22, 8, 0, 0),
-                ("control_building", -42, -22, 52, 34, 11, 0, 0),
+                ("compound_pad", 0, 0, 45, 34, 1.0, 0, 0),
+                ("transformer_tank_a", -10, 7, 9, 6.5, 6, 0, 0),
+                ("transformer_tank_b", 6, 7, 9, 6.5, 6, 0, 0),
+                ("control_room", 10, -7, 13, 8, 8, 0, 0),
+                ("gantry_pylon", -14, -8, 3, 3, 12, 0, 0),
             ]
         if kind == "distribution_33":
             return [
-                ("distribution_pad", 0, 0, 88, 58, 6, 0, 0),
-                ("control_building", 16, 10, 30, 20, 7, 0, 0),
-            ]
-        if kind == "power_plant":
-            if node_id == "GM-PL-03":
-                return [
-                    ("turbine_hall", 0, 0, 150, 74, 22, 0, 0),
-                    ("exhaust_stack_a", 65, 25, 18, 18, 45, 0, 0),
-                    ("exhaust_stack_b", 65, -25, 18, 18, 45, 0, 0),
-                    ("switchyard", -95, 10, 140, 100, 9, 0, 0),
-                ]
-            return [
-                ("turbine_hall", 0, 0, 165, 82, 24, 0, 0),
-                ("boiler_block", 20, 70, 110, 60, 38, 0, 0),
-                ("stack", 78, 45, 22, 22, 60, 0, 0),
-                ("switchyard", -115, 0, 170, 120, 10, 0, 0),
+                ("compound_pad", 0, 0, 28, 22, 1.0, 0, 0),
+                ("transformer_tank_a", -7, 4, 5.5, 4, 4.5, 0, 0),
+                ("transformer_tank_b", 4, 4, 5.5, 4, 4.5, 0, 0),
+                ("control_room", 4, -5, 8, 6, 6, 0, 0),
             ]
         if kind == "der_solar":
             return [
@@ -1489,6 +1527,25 @@ class GraphBuilder:
                 ("inverter_station", 24, 18, 46, 22, 8, 0, 0),
             ]
         return []
+
+
+def structure_tone(part_name: str) -> str:
+    name = part_name.lower()
+    if any(k in name for k in ("compound", "pad", "switchyard", "coal_yard", "nacelle")):
+        return "pad"
+    if any(k in name for k in ("transformer", "tank", "bay")):
+        return "transformer"
+    if any(k in name for k in ("gantry", "pylon", "bushing")):
+        return "gantry"
+    if "smokestack" in name or "stack" in name or "cooling" in name:
+        return "stack"
+    if "boiler" in name:
+        return "boiler"
+    if "container" in name:
+        return "container"
+    if "pv_array" in name:
+        return "solar"
+    return "building"
 
 
 def make_rect_ring(
@@ -2614,7 +2671,15 @@ def merge_osm_lines(gb: GraphBuilder, line_elements: list[Js], summary: dict[str
                 edge = gb.edges[existing_id]
                 if edge.get("geometrySource") == "osm":
                     continue
-                candidate_pts = [gb.coords[start_node], *part, gb.coords[end_node]]
+                edge_from = str(edge["from"])
+                edge_to = str(edge["to"])
+                if edge_from == start_node and edge_to == end_node:
+                    aligned_part = part
+                elif edge_from == end_node and edge_to == start_node:
+                    aligned_part = list(reversed(part))
+                else:
+                    continue
+                candidate_pts = [gb.coords[edge_from], *aligned_part, gb.coords[edge_to]]
                 candidate_pts[0] = round6_pt(candidate_pts[0])
                 candidate_pts[-1] = round6_pt(candidate_pts[-1])
                 if not polyline_inside(candidate_pts, gb.ring, 20.0):
@@ -2889,6 +2954,31 @@ def parse_boundary_meta() -> dict[str, Any]:
     return meta
 
 
+def orient_edges(gb: GraphBuilder) -> None:
+    """Orient every edge strictly upstream -> downstream with matching coordinates."""
+    for eid in gb.edge_order:
+        edge = gb.edges[eid]
+        frm = str(edge["from"])
+        to = str(edge["to"])
+        df = len(gb.upstream_chain(frm))
+        dt = len(gb.upstream_chain(to))
+        swap = False
+        if gb.parent.get(to) == frm:
+            swap = False
+        elif gb.parent.get(frm) == to or df > dt or (df == dt and frm > to):
+            swap = True
+        if swap:
+            edge["from"], edge["to"] = to, frm
+            edge["_coords"] = list(reversed(cast(list[Pt], edge["_coords"])))
+        edge["oriented"] = "upstream-downstream"
+    for tie in gb.tie_switches:
+        tie_edge_id = tie.get("edgeId")
+        tie_edge = gb.edges.get(str(tie_edge_id)) if tie_edge_id is not None else None
+        if tie_edge is not None:
+            tie["from"] = tie_edge["from"]
+            tie["to"] = tie_edge["to"]
+
+
 def validate(gb: GraphBuilder, ring: list[Pt], stats: Js) -> None:
     if int(stats["plants"]) < 6:
         raise RuntimeError("Expected at least 6 plants / EHT gates")
@@ -2935,6 +3025,16 @@ def validate(gb: GraphBuilder, ring: list[Pt], stats: Js) -> None:
         coords = cast(list[Pt], edge["_coords"])
         if not polyline_inside(coords, ring, 18.0):
             raise RuntimeError(f"Edge leaves boundary: {eid} ({edge['name']})")
+        frm = str(edge["from"])
+        to = str(edge["to"])
+        if round6_pt(coords[0]) != round6_pt(gb.coords[frm]):
+            raise RuntimeError(f"Edge start not at upstream node: {eid}")
+        if round6_pt(coords[-1]) != round6_pt(gb.coords[to]):
+            raise RuntimeError(f"Edge end not at downstream node: {eid}")
+        df = len(gb.upstream_chain(frm))
+        dt = len(gb.upstream_chain(to))
+        if df > dt or (df == dt and frm > to):
+            raise RuntimeError(f"Edge not oriented upstream -> downstream: {eid}")
     for structure in gb.structures:
         ring_coords = cast(list[list[float]], structure["geometry"]["coordinates"][0])
         for coord in ring_coords:
@@ -2960,6 +3060,7 @@ def main() -> None:
         if gb.nodes[nid]["kind"] == "ward_dt" and gb.nodes[nid]["source"] == "osm"
     )
     merge_osm_lines(gb, line_elements, osm_summary)
+    orient_edges(gb)
     # Wire any OSM 110/230 nodes added by ingest_osm (already handled in wire_core_graph
     # because those loops sweep all nodes after ingest). Ensure DER stays connected.
     gb.build_structures()

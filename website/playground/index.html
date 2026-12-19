@@ -18,6 +18,32 @@
   <main class="stage">
     <div id="map" class="map" role="application" tabindex="0" aria-label="Interactive 3D map of the Greater Chennai six-tier power grid"></div>
 
+    <!-- Compact citywide Generation-to-Home Power Flow Strip -->
+    <nav class="flow-strip" id="flowStrip" aria-label="Generation to home power flow chain">
+      <button class="flow-strip__toggle" id="flowStripToggle" type="button" aria-expanded="false" aria-controls="flowStripTrack">
+        <span class="flow-strip__bolt" aria-hidden="true">⚡</span>
+        <span>Power Flow</span>
+        <span class="flow-strip__chev" aria-hidden="true">▸</span>
+      </button>
+      <div class="flow-strip__track" id="flowStripTrack">
+        <button class="flow-stage flow-stage--plants" type="button" data-flow-stage="plants">⚡ Plants (2,820 MW)</button>
+        <span class="flow-chevron" aria-hidden="true">▸</span>
+        <button class="flow-stage" type="button" data-flow-stage="eht400">400 kV</button>
+        <span class="flow-chevron" aria-hidden="true">▸</span>
+        <button class="flow-stage" type="button" data-flow-stage="trunk230">230 kV</button>
+        <span class="flow-chevron" aria-hidden="true">▸</span>
+        <button class="flow-stage" type="button" data-flow-stage="ring110">110 kV</button>
+        <span class="flow-chevron" aria-hidden="true">▸</span>
+        <button class="flow-stage" type="button" data-flow-stage="feeders33">33 kV</button>
+        <span class="flow-chevron" aria-hidden="true">▸</span>
+        <button class="flow-stage" type="button" data-flow-stage="mesh11">11 kV</button>
+        <span class="flow-chevron" aria-hidden="true">▸</span>
+        <button class="flow-stage" type="button" data-flow-stage="streetdts">Street DTs</button>
+        <span class="flow-chevron" aria-hidden="true">▸</span>
+        <button class="flow-stage flow-stage--homes" type="button" data-flow-stage="homes415">415 V Homes</button>
+      </div>
+    </nav>
+
     <!-- Left layer & camera dock -->
     <div class="left-dock" id="leftDock">
       <button class="mini-brand" id="sidebarReopen" type="button" aria-controls="sidebar" aria-label="Open map layers" title="Open map layers">
@@ -103,6 +129,11 @@
               <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="landmarks" title="Toggle Priority Landmarks">
                 <span class="glyph glyph--landmarks" aria-hidden="true"></span>
                 <span class="layer-row__label">Priority Landmarks</span>
+                <span class="switch" aria-hidden="true"></span>
+              </button>
+              <button class="layer-row" type="button" role="switch" aria-checked="true" data-layer="flow" title="Toggle Live Current Flow animation">
+                <span class="glyph glyph--flow" aria-hidden="true"></span>
+                <span class="layer-row__label">Live Current Flow</span>
                 <span class="switch" aria-hidden="true"></span>
               </button>
             </div>
@@ -192,9 +223,9 @@
 
         <footer class="sidebar__footer sidebar__footer--inventory">
           <div class="inventory-card" id="inventoryCard" data-buildings-wired="0" data-metered="0" data-unmetered="0">
-            <p class="inventory-card__title">Live network inventory <span class="sidebar__step">Step 02</span></p>
+            <p class="inventory-card__title">Live network inventory <span class="sidebar__step">Step 02.5</span></p>
             <p class="inventory-card__counts" id="inventoryCounts">Loading grid counts…</p>
-            <p class="inventory-card__live" id="inventoryWired">Live Viewport Buildings Wired: 0</p>
+            <p class="inventory-card__live" id="inventoryWired">Live Viewport: 0 Homes Wired · 0 Street DTs Active</p>
           </div>
         </footer>
       </aside>

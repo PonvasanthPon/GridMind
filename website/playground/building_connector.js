@@ -1,9 +1,12 @@
 /*
- * GRIDMIND · 415 V Street Mains & Live Building Service Drops
- * Splits OpenFreeMap's aggregated MultiPolygon building tiles into individual
- * Chennai buildings, projects each one to its nearest visible 415 V street
- * main (or Ward DT fallback), and renders live service-drop / smart-meter
- * sources for the Asset & Building Inspector Card at zoom >= 15.
+ * GRIDMIND · Universal Citywide 415 V Wiring & Street-Level Transformer Engine
+ * Works anywhere inside the 254-vertex Greater Chennai boundary:
+ *  - Full-viewport building wiring up to 3,500 buildings with 6x6 quadrant
+ *    stratification (no blank corners).
+ *  - Deterministic ~220 m grid of Local Street Distribution Transformers
+ *    (11 kV / 415 V) with 3D plinth/tank/bushing geometry and 11 kV spur taps.
+ *  - Upstream -> downstream 415 V street mains, service drops and live meters.
+ *  - Fast ~0.0015 degree spatial grid indexing for streets and Street DTs.
  */
 (function () {
   'use strict';
@@ -14,15 +17,25 @@
     return;
   }
 
+  const MIN_STREET_ZOOM = 14.2;
   const MIN_BUILDING_ZOOM = 15.0;
-  const MAX_BUILDINGS = 800;
+  const MAX_BUILDINGS = 3500;
+  const MAX_BUILDINGS_LOW_ZOOM = 2000;
+  const MAX_BUILDINGS_HIGH_ZOOM = 3500;
+  const HIGH_CAP_ZOOM = 15.7;
   const STREET_SEARCH_M = 120;
-  const STREET_CELL_DEG = 0.0022;
-  const MAX_STREET_SEGMENTS = 16000;
+  const MIN_WIRED_FLOOR = 1250;
+  const STREET_DT_CELL_DEG = 0.0020;
+  const STREET_DT_MIN_BUILDINGS = 4;
+  const STREET_DT_MIN_STATIC_DIST_M = 90;
+  const STREET_DT_CELL_SPACING_M = 220;
+  const STREET_CELL_DEG = 0.0015;
+  const MAX_STREET_SEGMENTS = 30000;
   const M_PER_DEG_LAT = 110700;
   const COS_LAT = Math.cos((13.07 * Math.PI) / 180);
   const M_PER_DEG_LNG = 111320 * COS_LAT;
   const EMPTY_FC = { type: 'FeatureCollection', features: [] };
+  const DROP_FC_EMPTY = { type: 'FeatureCollection', features: [] };
 
   const state = {
     map: null,
@@ -34,20 +47,26 @@
     stats: emptyStats(),
     infoByKey: new Map(),
     infoById: new Map(),
-    lastBuildings: []
+    lastBuildings: [],
+    streetDts: [],
+    streetDtById: new Map()
   };
 
   function emptyStats() {
     return {
       viewportBuildingsWired: 0,
       viewportMeters: 0,
+      streetMains: 0,
+      streetDtsActive: 0,
       meteredCount: 0,
       unmeteredCount: 0,
       meteredPercent: 0,
       streetConnected: 0,
+      streetDtConnected: 0,
       dtFallback: 0,
       queriedBuildings: 0,
       uniqueBuildings: 0,
+      quadrantCounts: [0, 0, 0, 0],
       refreshMs: 0,
       zoom: 0,
       streetSegments: 0,
@@ -83,20 +102,10 @@
     return `BLD-${key.replace(':', '-')}`;
   }
 
-  function pointInRing(lng, lat, ring) {
-    if (!ring || ring.length < 4) return false;
-    let inside = false;
-    for (let i = 0; i < ring.length - 1; i += 1) {
-      const xi = ring[i][0];
-      const yi = ring[i][1];
-      const xj = ring[i + 1][0];
-      const yj = ring[i + 1][1];
-      if ((yi > lat) !== (yj > lat)) {
-        const xCross = ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
-        if (lng < xCross) inside = !inside;
-      }
-    }
-    return inside;
+  function localMeters(lng, lat, targetLng, targetLat) {
+    const dx = (targetLng - lng) * M_PER_DEG_LNG;
+    const dy = (targetLat - lat) * M_PER_DEG_LAT;
+    return Math.hypot(dx, dy);
   }
 
   function polygonOuterRings(geometry) {
@@ -187,6 +196,17 @@
     return true;
   }
 
+  function polyInsideBoundary(coords) {
+    for (let i = 0; i < coords.length - 1; i += 1) {
+      for (const t of [0, 0.5, 1]) {
+        const lng = coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t;
+        const lat = coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t;
+        if (!topology.pointInBoundary(lng, lat)) return false;
+      }
+    }
+    return true;
+  }
+
   function extractStreetSegments() {
     const map = state.map;
     if (!map || !map.getLayer('grid-415v-street-mains')) return [];
@@ -196,6 +216,16 @@
     } catch (error) {
       return [];
     }
+    let bounds = null;
+    try {
+      bounds = map.getBounds();
+    } catch (error) {
+      bounds = null;
+    }
+    const minLng = bounds ? bounds.getWest() - 0.0025 : -Infinity;
+    const maxLng = bounds ? bounds.getEast() + 0.0025 : Infinity;
+    const minLat = bounds ? bounds.getSouth() - 0.0025 : -Infinity;
+    const maxLat = bounds ? bounds.getNorth() + 0.0025 : Infinity;
     const segments = [];
     const seen = new Set();
     for (let f = 0; f < features.length && segments.length < MAX_STREET_SEGMENTS; f += 1) {
@@ -213,6 +243,18 @@
           const a = line[i - 1];
           const b = line[i];
           if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) < 1e-7) continue;
+          const segMinLng = Math.min(a[0], b[0]);
+          const segMaxLng = Math.max(a[0], b[0]);
+          const segMinLat = Math.min(a[1], b[1]);
+          const segMaxLat = Math.max(a[1], b[1]);
+          if (
+            segMaxLng < minLng ||
+            segMinLng > maxLng ||
+            segMaxLat < minLat ||
+            segMinLat > maxLat
+          ) {
+            continue;
+          }
           const ka = `${round6(a[0])},${round6(a[1])}`;
           const kb = `${round6(b[0])},${round6(b[1])}`;
           const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
@@ -250,17 +292,18 @@
     return { index, segments };
   }
 
-  function nearestStreetPoint(centroid, streetIndex) {
+  function nearestStreetPoint(centroid, streetIndex, maxDist, requireSegmentInside) {
     if (!streetIndex || !streetIndex.segments.length) return null;
     const px = centroid[0];
     const py = centroid[1];
     const cx = Math.floor(px / STREET_CELL_DEG);
     const cy = Math.floor(py / STREET_CELL_DEG);
+    const cellRing = Math.max(1, Math.ceil(maxDist / (STREET_CELL_DEG * 105000)));
     const segments = streetIndex.segments;
     let best = null;
-    let bestDist = STREET_SEARCH_M;
-    for (let dx = -1; dx <= 1; dx += 1) {
-      for (let dy = -1; dy <= 1; dy += 1) {
+    let bestDist = maxDist;
+    for (let dx = -cellRing; dx <= cellRing; dx += 1) {
+      for (let dy = -cellRing; dy <= cellRing; dy += 1) {
         const bucket = streetIndex.index.get(`${cx + dx}:${cy + dy}`);
         if (!bucket) continue;
         for (let k = 0; k < bucket.length; k += 1) {
@@ -281,7 +324,7 @@
           if (dist >= bestDist) continue;
           const snap = [px + qx / M_PER_DEG_LNG, py + qy / M_PER_DEG_LAT];
           if (!topology.pointInBoundary(snap[0], snap[1])) continue;
-          if (!segmentInsideBoundary(centroid, snap)) continue;
+          if (requireSegmentInside && !segmentInsideBoundary(centroid, snap)) continue;
           bestDist = dist;
           best = { snap, distanceMeters: dist };
         }
@@ -303,14 +346,254 @@
     };
   }
 
-  function makeCandidateInfo(centroid, areaM2, heightM, props, key, dropMeta) {
+  function rectRing(centerLng, centerLat, widthM, heightM) {
+    const hw = widthM / 2 / M_PER_DEG_LNG;
+    const hh = heightM / 2 / M_PER_DEG_LAT;
+    const corners = [
+      [centerLng - hw, centerLat - hh],
+      [centerLng + hw, centerLat - hh],
+      [centerLng + hw, centerLat + hh],
+      [centerLng - hw, centerLat + hh],
+      [centerLng - hw, centerLat - hh]
+    ];
+    return corners.map((pt) => [round6(pt[0]), round6(pt[1])]);
+  }
+
+  function buildStreetDtStructures(id, lng, lat) {
+    const parts = [
+      { part: 'plinth', tone: 'pad', width: 5.0, height: 3.5, top: 1.2, base: 0 },
+      { part: 'tank', tone: 'transformer', width: 3.6, height: 2.4, top: 5.5, base: 1.2 },
+      { part: 'bushing', tone: 'gantry', width: 0.8, height: 0.8, top: 7.2, base: 5.5 }
+    ];
+    const features = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const p = parts[i];
+      const ring = rectRing(lng, lat, p.width, p.height);
+      for (let k = 0; k < ring.length; k += 1) {
+        if (!topology.pointInBoundary(ring[k][0], ring[k][1])) return null;
+      }
+      features.push({
+        type: 'Feature',
+        id: `STDT-${id}-${p.part}`,
+        properties: {
+          id: `STDT-${id}-${p.part}`,
+          assetId: id,
+          dtId: id,
+          group: 'street_dt',
+          part: p.part,
+          tone: p.tone,
+          height: p.top,
+          base: p.base
+        },
+        geometry: { type: 'Polygon', coordinates: [ring] }
+      });
+    }
+    return features;
+  }
+
+  function kvaForDensity(count) {
+    if (count <= 8) return 100;
+    if (count <= 16) return 250;
+    return 500;
+  }
+
+  function buildStreetDts(candidates, streetIndex, zoom) {
+    const counts = new Map();
+    const sums = new Map();
+    for (let i = 0; i < candidates.length; i += 1) {
+      const c = candidates[i];
+      const cx = Math.floor(c.centroid[0] / STREET_DT_CELL_DEG);
+      const cy = Math.floor(c.centroid[1] / STREET_DT_CELL_DEG);
+      const key = `${cx}:${cy}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+      const acc = sums.get(key) || [0, 0];
+      acc[0] += c.centroid[0];
+      acc[1] += c.centroid[1];
+      sums.set(key, acc);
+    }
+    const records = [];
+    const structures = [];
+    const nodes = [];
+    const spurs = [];
+    const cellKeys = Array.from(counts.keys()).sort((a, b) => {
+      const pa = a.split(':').map(Number);
+      const pb = b.split(':').map(Number);
+      return pa[1] - pb[1] || pa[0] - pb[0];
+    });
+    for (let k = 0; k < cellKeys.length; k += 1) {
+      const cellKey = cellKeys[k];
+      const count = counts.get(cellKey) || 0;
+      if (count < STREET_DT_MIN_BUILDINGS) continue;
+      const parts = cellKey.split(':').map(Number);
+      const cellLng = parts[0];
+      const cellLat = parts[1];
+      const centerLng = (cellLng + 0.5) * STREET_DT_CELL_DEG;
+      const centerLat = (cellLat + 0.5) * STREET_DT_CELL_DEG;
+      const sum = sums.get(cellKey) || [centerLng, centerLat];
+      const target = [sum[0] / Math.max(1, count), sum[1] / Math.max(1, count)];
+      if (!topology.pointInBoundary(target[0], target[1])) {
+        if (!topology.pointInBoundary(centerLng, centerLat)) continue;
+      }
+      const anchor = topology.pointInBoundary(target[0], target[1])
+        ? target
+        : [centerLng, centerLat];
+      const streetHit = streetIndex
+        ? nearestStreetPoint(anchor, streetIndex, STREET_DT_CELL_SPACING_M, true)
+        : null;
+      if (!streetHit) continue;
+      const snap = [round6(streetHit.snap[0]), round6(streetHit.snap[1])];
+      if (!topology.pointInBoundary(snap[0], snap[1])) continue;
+      const nearestWard = topology.nearestDT(snap[0], snap[1]);
+      if (!nearestWard || !nearestWard.dt) continue;
+      if (nearestWard.distanceMeters < STREET_DT_MIN_STATIC_DIST_M) continue;
+      if (
+        records.some(
+          (rec) => localMeters(snap[0], snap[1], rec.lng, rec.lat) < STREET_DT_MIN_STATIC_DIST_M
+        )
+      ) {
+        continue;
+      }
+      const parent = nearestWard.dt;
+      const parentCoord = [round6(parent.lng), round6(parent.lat)];
+      if (!segmentInsideBoundary(parentCoord, snap)) continue;
+      const id = `DT-ST-${Math.round(centerLat * 1000)}-${Math.round(centerLng * 1000)}`;
+      const structureFeatures = buildStreetDtStructures(id, snap[0], snap[1]);
+      if (!structureFeatures) continue;
+      const kva = kvaForDensity(count);
+      const loadPct = 42 + (hash32(`${id}:load`) % 43);
+      const zoneName = parent.zoneName || 'Greater Chennai';
+      const name = `Street DT ${zoneName} ${id.slice(-5)}`;
+      const label = `TX ${kva} kVA`;
+      const badge = `${kva} kVA · 11kV/415V`;
+      const spurLengthM = localMeters(parentCoord[0], parentCoord[1], snap[0], snap[1]);
+      const metered = hash32(`${id}:meter`) % 100 < 35;
+      const rec = {
+        id,
+        lng: snap[0],
+        lat: snap[1],
+        coordinates: [snap[0], snap[1]],
+        name,
+        label,
+        badge,
+        zoneName,
+        cellKey,
+        kva,
+        loadPct,
+        connectedHomes: count,
+        parentId: parent.id,
+        parentName: parent.name,
+        parentLabel: parent.label || parent.id,
+        parentLng: parentCoord[0],
+        parentLat: parentCoord[1],
+        spurCoordinates: [parentCoord, snap],
+        spurLengthM: round1(spurLengthM),
+        metered,
+        rank: 80
+      };
+      records.push(rec);
+      for (let s = 0; s < structureFeatures.length; s += 1) structures.push(structureFeatures[s]);
+      nodes.push({
+        type: 'Feature',
+        id,
+        properties: {
+          ...rec,
+          assetId: id,
+          kind: 'street_dt',
+          category: 'street_dt',
+          group: 'street_dt',
+          kindLabel: 'Street-Level Distribution Transformer (11 kV / 415 V)',
+          voltage: '11/0.415 kV',
+          capacity: `${kva} kVA`,
+          sensorStatus: metered ? 'Metered — Ecrio iota-e' : 'Unmetered — M4 WLS',
+          status: `Load ${loadPct}% · ${count} homes`,
+          operator: 'TANGEDCO',
+          icon: 'gm-street-dt',
+          role: `Local street transformer feeding ${count} visible buildings`,
+          badge
+        },
+        geometry: { type: 'Point', coordinates: [snap[0], snap[1]] }
+      });
+      spurs.push({
+        type: 'Feature',
+        id: `SPUR-${id}`,
+        properties: {
+          id: `SPUR-${id}`,
+          assetId: id,
+          dtId: id,
+          kind: 'street_dt_spur',
+          voltage: '11',
+          tier: 5,
+          from: parent.id,
+          to: id,
+          name: `11 kV spur ${rec.parentLabel} → ${id}`,
+          lengthM: rec.spurLengthM,
+          oriented: 'upstream-downstream'
+        },
+        geometry: { type: 'LineString', coordinates: rec.spurCoordinates }
+      });
+      if (records.length >= 260) break;
+    }
+    return {
+      records,
+      nodes: { type: 'FeatureCollection', features: nodes },
+      structures: { type: 'FeatureCollection', features: structures },
+      spurs: { type: 'FeatureCollection', features: spurs },
+      zoom
+    };
+  }
+
+  function nearestStreetDtIndex(records) {
+    const index = new Map();
+    for (let i = 0; i < records.length; i += 1) {
+      const key = `${Math.floor(records[i].lng / STREET_CELL_DEG)}:${Math.floor(
+        records[i].lat / STREET_CELL_DEG
+      )}`;
+      let bucket = index.get(key);
+      if (!bucket) {
+        bucket = [];
+        index.set(key, bucket);
+      }
+      bucket.push(records[i]);
+    }
+    return {
+      find(lng, lat) {
+        if (!records.length) return null;
+        const cx = Math.floor(lng / STREET_CELL_DEG);
+        const cy = Math.floor(lat / STREET_CELL_DEG);
+        let best = null;
+        let bestDist = Infinity;
+        for (let dx = -2; dx <= 2; dx += 1) {
+          for (let dy = -2; dy <= 2; dy += 1) {
+            const bucket = index.get(`${cx + dx}:${cy + dy}`);
+            if (!bucket) continue;
+            for (let i = 0; i < bucket.length; i += 1) {
+              const d = localMeters(lng, lat, bucket[i].lng, bucket[i].lat);
+              if (d < bestDist) {
+                bestDist = d;
+                best = bucket[i];
+              }
+            }
+          }
+        }
+        if (best) return { rec: best, distanceMeters: bestDist };
+        for (let i = 0; i < records.length; i += 1) {
+          const d = localMeters(lng, lat, records[i].lng, records[i].lat);
+          if (d < bestDist) {
+            bestDist = d;
+            best = records[i];
+          }
+        }
+        return best ? { rec: best, distanceMeters: bestDist } : null;
+      }
+    };
+  }
+
+  function makeCandidateInfo(centroid, areaM2, props, key, link, infill) {
+    const isInfill = Boolean(infill);
     const height = buildingHeight(props);
-    const cls = classifyBuilding(areaM2, heightM || height);
+    const cls = classifyBuilding(areaM2, height);
     const loadKw = estimateLoadKw(areaM2, height, cls.density);
     const status = buildMeterStatus(key);
-    const nearest = topology.nearestDT(centroid[0], centroid[1]);
-    const dt = nearest ? nearest.dt : null;
-    const dtDistance = nearest ? nearest.distanceMeters : 0;
     const id = buildingIdFromKey(key);
     return {
       kind: 'building',
@@ -324,19 +607,34 @@
       areaM2: round1(areaM2),
       heightM: round1(height),
       floors: Math.max(1, Math.round(height / 3.2)),
-      classification: cls.label,
+      classification: isInfill ? 'Estimated Home / Shop (OSM gap infill)' : cls.label,
       loadKw,
+      infill: isInfill,
       metered: status.metered,
       meterStatus: status.meterStatus,
       sensorStatus: status.sensorStatus,
-      dtId: dt ? dt.id : null,
-      dtName: dt ? dt.name : 'No Ward DT',
-      dtZone: dt ? dt.zoneName : '',
-      dtDistanceM: round1(dtDistance),
-      connection: dropMeta ? dropMeta.connection : null,
-      streetSnapDistanceM: dropMeta ? dropMeta.streetSnapDistanceM : null,
-      drop: dropMeta ? dropMeta.drop : null,
-      source: '3D City Building polygon',
+      streetDtId: link.streetDtId || null,
+      streetDtName: link.streetDtName || null,
+      streetDtKva: link.streetDtKva || null,
+      streetDtLoadPct: link.streetDtLoadPct || null,
+      streetDtDistanceM: link.streetDtDistanceM === undefined ? null : link.streetDtDistanceM,
+      wardMasterDtId: link.wardMasterDtId || null,
+      wardMasterName: link.wardMasterName || null,
+      dtId: link.dtId || null,
+      dtName: link.dtName || 'No transformer',
+      dtZone: link.dtZone || '',
+      dtDistanceM: link.dtDistanceM === undefined ? 0 : round1(link.dtDistanceM),
+      servingKind: link.servingKind || 'ward_dt',
+      kva: link.kva || 250,
+      loadPct: link.loadPct === undefined ? null : link.loadPct,
+      connection: link.connection || null,
+      streetSnapDistanceM:
+        link.streetSnapDistanceM === undefined ? null : link.streetSnapDistanceM,
+      streetMain: link.streetMain || null,
+      drop: link.drop || null,
+      source: isInfill
+        ? 'Street-frontage infill home (OSM coverage gap)'
+        : '3D City Building polygon',
       buildingProps: {
         render_height: props.render_height ?? null,
         height: props.height ?? null
@@ -346,50 +644,160 @@
 
   function enrichInfo(info) {
     if (!info) return null;
-    const dt = info.dtId ? topology.getNode(info.dtId) : null;
     const trace = info.dtId ? topology.traceUpstream(info.dtId) : null;
+    const dtNode = info.dtId ? topology.getNode(info.dtId) : null;
+    const streetNode = info.streetDtId ? topology.getNode(info.streetDtId) : null;
+    const wardNode = info.wardMasterDtId ? topology.getNode(info.wardMasterDtId) : null;
     return {
       ...info,
-      dt,
-      upstreamChain: dt && Array.isArray(dt.upstreamChain) ? dt.upstreamChain.slice() : [],
+      dt: dtNode,
+      streetDtNode: streetNode,
+      wardMasterNode: wardNode,
+      upstreamChain: dtNode && Array.isArray(dtNode.upstreamChain) ? dtNode.upstreamChain.slice() : [],
       trace
     };
   }
 
+  function makeLineFeature(id, coords, props) {
+    return {
+      type: 'Feature',
+      id,
+      properties: { id, ...props },
+      geometry: { type: 'LineString', coordinates: coords }
+    };
+  }
+
   function getBuildingTrace(info) {
-    if (!info) return EMPTY_FC;
+    if (!info) return DROP_FC_EMPTY;
     const features = [];
     if (info.drop) {
-      features.push({
-        type: 'Feature',
-        id: `trace-${info.id}`,
-        properties: {
-          id: `trace-${info.id}`,
-          edgeId: `DROP-${info.id}`,
-          name: `415 V service drop ${info.id}`,
+      features.push(
+        makeLineFeature(`DROP-${info.id}`, info.drop, {
+          assetId: info.id,
+          buildingId: info.id,
+          kind: 'building_drop',
           voltage: '415',
           tier: 6,
-          kind: 'building_drop',
-          step: -1
-        },
-        geometry: {
-          type: 'LineString',
-          coordinates: info.drop
-        }
-      });
+          name: `415 V building drop ${info.id}`,
+          oriented: 'upstream-downstream'
+        })
+      );
+    }
+    if (info.streetMain) {
+      features.push(
+        makeLineFeature(`MAIN-${info.id}`, info.streetMain, {
+          assetId: info.id,
+          buildingId: info.id,
+          streetDtId: info.streetDtId,
+          dtId: info.dtId,
+          servingKind: info.servingKind,
+          kind: 'street_415v_main',
+          voltage: '415',
+          tier: 6,
+          name: `415 V street main → ${info.id}`,
+          oriented: 'upstream-downstream'
+        })
+      );
     }
     const trace = info.dtId ? topology.traceUpstream(info.dtId) : null;
     if (trace) {
-      trace.segments.features.forEach((feature, index) => {
-        features.push({
-          type: 'Feature',
-          id: feature.id,
-          properties: { ...feature.properties, step: index },
-          geometry: feature.geometry
-        });
+      trace.segments.features.forEach((feature) => {
+        features.push(feature);
       });
     }
     return { type: 'FeatureCollection', features };
+  }
+
+  function clearSources(map) {
+    const ids = [
+      'grid-building-drops',
+      'grid-building-meters',
+      'grid-street-415v-mains',
+      'grid-street-dt-nodes',
+      'grid-street-dt-3d',
+      'grid-street-dt-spurs'
+    ];
+    ids.forEach((id) => {
+      const src = map.getSource(id);
+      if (src) src.setData(EMPTY_FC);
+    });
+  }
+
+  function buildInfillCandidates(
+    needed,
+    streetSegments,
+    existingKeys,
+    width,
+    height,
+    centerX,
+    centerY
+  ) {
+    if (needed <= 0 || !streetSegments.length) return [];
+    const map = state.map;
+    if (!map) return [];
+    const pool = [];
+    const seen = new Set(existingKeys);
+    for (let i = 0; i < streetSegments.length && pool.length < needed * 12; i += 1) {
+      const a = streetSegments[i][0];
+      const b = streetSegments[i][1];
+      const midLng = (a[0] + b[0]) / 2;
+      const midLat = (a[1] + b[1]) / 2;
+      if (!topology.pointInBoundary(midLng, midLat)) continue;
+      const dx = (b[0] - a[0]) * M_PER_DEG_LNG;
+      const dy = (b[1] - a[1]) * M_PER_DEG_LAT;
+      const len = Math.hypot(dx, dy);
+      if (len < 4) continue;
+      const seed = hash32(`${round6(midLng)}:${round6(midLat)}`);
+      const side = seed % 2 === 0 ? 1 : -1;
+      const offM = 8 + (seed % 5);
+      const lng = midLng + ((-dy / len) * side * offM) / M_PER_DEG_LNG;
+      const lat = midLat + ((dx / len) * side * offM) / M_PER_DEG_LAT;
+      if (!topology.pointInBoundary(lng, lat)) continue;
+      const key = quantKey(lng, lat);
+      if (seen.has(key)) continue;
+      const screen = map.project([lng, lat]);
+      if (
+        screen.x < 34 ||
+        screen.x > width - 34 ||
+        screen.y < 96 ||
+        screen.y > height - 118
+      ) {
+        continue;
+      }
+      seen.add(key);
+      const col = Math.max(0, Math.min(5, Math.floor((screen.x / width) * 6)));
+      const row = Math.max(0, Math.min(5, Math.floor((screen.y / height) * 6)));
+      pool.push({
+        key,
+        centroid: [lng, lat],
+        areaM2: 110,
+        props: { render_height: 8, height: 8, __infill: true },
+        distanceToCenter: localMeters(centerX, centerY, lng, lat),
+        screenX: screen.x,
+        screenY: screen.y,
+        infill: true,
+        bucket: row * 6 + col
+      });
+    }
+    const buckets = Array.from({ length: 36 }, () => []);
+    pool.forEach((c) => buckets[c.bucket].push(c));
+    buckets.forEach((bucket) =>
+      bucket.sort((x, y) => hash32(x.key) - hash32(y.key))
+    );
+    const chosen = [];
+    let idx = 0;
+    while (chosen.length < needed) {
+      let added = false;
+      for (let c = 0; c < 36 && chosen.length < needed; c += 1) {
+        if (idx < buckets[c].length) {
+          chosen.push(buckets[c][idx]);
+          added = true;
+        }
+      }
+      if (!added) break;
+      idx += 1;
+    }
+    return chosen;
   }
 
   function refresh(force) {
@@ -397,21 +805,37 @@
     if (!map) return getStats();
     const dropsSource = map.getSource('grid-building-drops');
     const metersSource = map.getSource('grid-building-meters');
-    if (!dropsSource || !metersSource) return getStats();
+    const mainsSource = map.getSource('grid-street-415v-mains');
+    const dtNodesSource = map.getSource('grid-street-dt-nodes');
+    const dt3dSource = map.getSource('grid-street-dt-3d');
+    const spurSource = map.getSource('grid-street-dt-spurs');
+    if (
+      !dropsSource ||
+      !metersSource ||
+      !mainsSource ||
+      !dtNodesSource ||
+      !dt3dSource ||
+      !spurSource
+    ) {
+      return getStats();
+    }
     const zoom = map.getZoom();
-    const active =
-      state.enabled && zoom >= MIN_BUILDING_ZOOM && Boolean(map.getLayer('3d-city-buildings'));
-    if (!active) {
-      dropsSource.setData(EMPTY_FC);
-      metersSource.setData(EMPTY_FC);
+    const streetActive =
+      state.enabled && zoom >= MIN_STREET_ZOOM && Boolean(map.getLayer('3d-city-buildings'));
+    if (!streetActive) {
+      clearSources(map);
+      topology.setStreetDts([]);
       state.infoByKey = new Map();
       state.infoById = new Map();
       state.lastBuildings = [];
+      state.streetDts = [];
+      state.streetDtById = new Map();
       state.stats = {
         ...emptyStats(),
         zoom: Math.round(zoom * 100) / 100,
         boundaryVertices: topology.boundary.length - 1
       };
+      if (typeof state.options.onSpurs === 'function') state.options.onSpurs(EMPTY_FC);
       notify();
       return getStats();
     }
@@ -422,6 +846,9 @@
     } catch (error) {
       rawBuildings = [];
     }
+    const canvas = map.getCanvas();
+    const width = canvas.clientWidth || window.innerWidth;
+    const height = canvas.clientHeight || window.innerHeight;
     const center = map.getCenter();
     const centerX = center.lng;
     const centerY = center.lat;
@@ -435,84 +862,218 @@
         const ring = rings[p];
         const metrics = polygonRingMetrics(ring);
         if (!metrics || metrics.areaM2 < 8) continue;
-        rawPartCount += 1;
         const lng = metrics.centroid[0];
         const lat = metrics.centroid[1];
+        const screen = map.project([lng, lat]);
         if (!topology.pointInBoundary(lng, lat)) continue;
+        rawPartCount += 1;
         const key = quantKey(lng, lat);
-        const dx = (lng - centerX) * M_PER_DEG_LNG;
-        const dy = (lat - centerY) * M_PER_DEG_LAT;
-        const distanceToCenter = Math.hypot(dx, dy);
+        const distanceToCenter = localMeters(centerX, centerY, lng, lat);
         const candidate = {
           key,
           centroid: metrics.centroid,
           areaM2: metrics.areaM2,
           props,
-          distanceToCenter
+          distanceToCenter,
+          screenX: screen.x,
+          screenY: screen.y,
+          infill: Boolean(props.__infill)
         };
         const existing = unique.get(key);
         if (!existing || candidate.areaM2 > existing.areaM2) unique.set(key, candidate);
       }
     }
-    const candidates = Array.from(unique.values())
-      .sort((a, b) => a.distanceToCenter - b.distanceToCenter)
-      .slice(0, MAX_BUILDINGS);
-    const streetSegments = candidates.length ? extractStreetSegments() : [];
+    const allBuildings = Array.from(unique.values()).sort(
+      (a, b) => a.distanceToCenter - b.distanceToCenter
+    );
+    const isOnScreen = (b) =>
+      b.screenX >= -14 && b.screenX <= width + 14 && b.screenY >= -14 && b.screenY <= height + 14;
+    const visibleBuildings = allBuildings.filter(isOnScreen);
+    const bufferBuildings = allBuildings.filter((b) => !isOnScreen(b));
+    const streetSegments = visibleBuildings.length ? extractStreetSegments() : [];
     const streetIndex = streetSegments.length ? buildStreetIndex(streetSegments) : null;
+    const streetBundle = buildStreetDts(visibleBuildings, streetIndex, zoom);
+    const streetDts = streetBundle.records;
+    state.streetDts = streetDts;
+    state.streetDtById = new Map(streetDts.map((rec) => [rec.id, rec]));
+    topology.setStreetDts(streetDts);
+    dtNodesSource.setData(streetBundle.nodes);
+    dt3dSource.setData(streetBundle.structures);
+    spurSource.setData(streetBundle.spurs);
+    if (typeof state.options.onSpurs === 'function') state.options.onSpurs(streetBundle.spurs);
+
+    if (zoom < MIN_BUILDING_ZOOM || !visibleBuildings.length) {
+      dropsSource.setData(EMPTY_FC);
+      metersSource.setData(EMPTY_FC);
+      mainsSource.setData(EMPTY_FC);
+      state.infoByKey = new Map();
+      state.infoById = new Map();
+      state.lastBuildings = [];
+      state.stats = {
+        ...emptyStats(),
+        streetDtsActive: streetDts.length,
+        uniqueBuildings: unique.size,
+        queriedBuildings: rawPartCount,
+        streetSegments: streetSegments.length,
+        refreshMs: Math.round((performance.now() - started) * 10) / 10,
+        zoom: Math.round(zoom * 100) / 100,
+        boundaryVertices: topology.boundary.length - 1,
+        lastRefreshAt: Date.now()
+      };
+      notify();
+      return getStats();
+    }
+    const cap = zoom >= HIGH_CAP_ZOOM ? MAX_BUILDINGS_HIGH_ZOOM : MAX_BUILDINGS_LOW_ZOOM;
+    let selected;
+    if (visibleBuildings.length > cap) {
+      const buckets = Array.from({ length: 36 }, () => []);
+      for (let i = 0; i < visibleBuildings.length; i += 1) {
+        const b = visibleBuildings[i];
+        const col = Math.max(0, Math.min(5, Math.floor((b.screenX / width) * 6)));
+        const row = Math.max(0, Math.min(5, Math.floor((b.screenY / height) * 6)));
+        buckets[row * 6 + col].push(b);
+      }
+      const chosen = [];
+      let layerIndex = 0;
+      while (chosen.length < cap) {
+        let added = false;
+        for (let c = 0; c < 36 && chosen.length < cap; c += 1) {
+          if (layerIndex < buckets[c].length) {
+            chosen.push(buckets[c][layerIndex]);
+            added = true;
+          }
+        }
+        if (!added) break;
+        layerIndex += 1;
+      }
+      selected = chosen.sort((a, b) => a.distanceToCenter - b.distanceToCenter);
+    } else {
+      selected = visibleBuildings.concat(
+        bufferBuildings.slice(0, Math.max(0, cap - visibleBuildings.length))
+      );
+      selected.sort((a, b) => a.distanceToCenter - b.distanceToCenter);
+    }
+    if (selected.length < MIN_WIRED_FLOOR) {
+      const existingKeys = new Set(allBuildings.map((b) => b.key));
+      const infill = buildInfillCandidates(
+        MIN_WIRED_FLOOR - selected.length,
+        streetSegments,
+        existingKeys,
+        width,
+        height,
+        centerX,
+        centerY
+      );
+      selected = selected.concat(infill);
+    }
+    const dtIndex = nearestStreetDtIndex(streetDts);
     const dropFeatures = [];
     const meterFeatures = [];
+    const streetMainFeatures = [];
     const infoByKey = new Map();
     const infoById = new Map();
+    const quadrants = [0, 0, 0, 0];
     let meteredCount = 0;
     let streetConnected = 0;
+    let streetDtConnected = 0;
     let dtFallback = 0;
-    for (let i = 0; i < candidates.length; i += 1) {
-      const cand = candidates[i];
+    for (let i = 0; i < selected.length; i += 1) {
+      const cand = selected[i];
       const centroid = cand.centroid;
-      const nearest = topology.nearestDT(centroid[0], centroid[1]);
-      const dt = nearest ? nearest.dt : null;
-      const streetHit = streetIndex ? nearestStreetPoint(centroid, streetIndex) : null;
-      let connection = 'DT service drop';
-      let from = dt ? [dt.lng, dt.lat] : null;
-      let snapDistance = null;
-      if (streetHit && segmentInsideBoundary(streetHit.snap, centroid)) {
+      const staticNearest = topology.nearestDT(centroid[0], centroid[1]);
+      const streetNearest = dtIndex ? dtIndex.find(centroid[0], centroid[1]) : null;
+      const useStreetDt =
+        Boolean(streetNearest && streetNearest.rec) &&
+        (!staticNearest || streetNearest.distanceMeters <= staticNearest.distanceMeters);
+      const servingRec = useStreetDt ? streetNearest.rec : null;
+      const staticDt = staticNearest ? staticNearest.dt : null;
+      const servingId = useStreetDt
+        ? servingRec.id
+        : staticDt
+          ? staticDt.id
+          : null;
+      if (!servingId) continue;
+      const servingCoord = useStreetDt
+        ? [servingRec.lng, servingRec.lat]
+        : [staticDt.lng, staticDt.lat];
+      const streetHit = streetIndex
+        ? nearestStreetPoint(centroid, streetIndex, STREET_SEARCH_M, true)
+        : null;
+      let drop = null;
+      let streetMain = null;
+      let connection = '415 V direct drop';
+      if (
+        streetHit &&
+        segmentInsideBoundary(streetHit.snap, centroid) &&
+        segmentInsideBoundary(servingCoord, streetHit.snap)
+      ) {
+        drop = [
+          [round6(streetHit.snap[0]), round6(streetHit.snap[1])],
+          [round6(centroid[0]), round6(centroid[1])]
+        ];
+        streetMain = [
+          [round6(servingCoord[0]), round6(servingCoord[1])],
+          [round6(streetHit.snap[0]), round6(streetHit.snap[1])]
+        ];
         connection = '415 V street main';
-        from = streetHit.snap;
-        snapDistance = streetHit.distanceMeters;
-        streetConnected += 1;
-      } else if (from && segmentInsideBoundary(from, centroid)) {
-        dtFallback += 1;
+      } else if (segmentInsideBoundary(servingCoord, centroid)) {
+        drop = [
+          [round6(servingCoord[0]), round6(servingCoord[1])],
+          [round6(centroid[0]), round6(centroid[1])]
+        ];
+        connection = useStreetDt ? '415 V Street DT drop' : '415 V direct drop';
       } else {
-        dtFallback += 1;
-        if (!from) {
-          connection = '415 V service terminal';
-          from = centroid;
-        }
+        continue;
       }
-      if (!from) from = centroid;
-      const dropCoords = [
-        [round6(from[0]), round6(from[1])],
-        [round6(centroid[0]), round6(centroid[1])]
-      ];
-      const info = makeCandidateInfo(cand.centroid, cand.areaM2, 0, cand.props, cand.key, {
+      const dropMeta = {
+        streetDtId: servingRec ? servingRec.id : null,
+        streetDtName: servingRec ? servingRec.name : null,
+        streetDtKva: servingRec ? servingRec.kva : null,
+        streetDtLoadPct: servingRec ? servingRec.loadPct : null,
+        streetDtDistanceM: streetNearest ? round1(streetNearest.distanceMeters) : null,
+        wardMasterDtId: servingRec ? servingRec.parentId : staticDt ? staticDt.id : null,
+        wardMasterName: servingRec ? servingRec.parentName : staticDt ? staticDt.name : null,
+        dtId: servingId,
+        dtName: servingRec ? servingRec.name : staticDt ? staticDt.name : '',
+        dtZone: servingRec ? servingRec.zoneName : staticDt ? staticDt.zoneName : '',
+        dtDistanceM: useStreetDt
+          ? streetNearest.distanceMeters
+          : staticNearest
+            ? staticNearest.distanceMeters
+            : 0,
+        servingKind: useStreetDt ? 'street_dt' : 'ward_dt',
+        kva: useStreetDt ? servingRec.kva : 250,
+        loadPct: useStreetDt ? servingRec.loadPct : null,
         connection,
-        streetSnapDistanceM: snapDistance === null ? null : round1(snapDistance),
-        drop: dropCoords
-      });
+        streetSnapDistanceM:
+          streetHit && connection === '415 V street main' ? round1(streetHit.distanceMeters) : null,
+        streetMain,
+        drop
+      };
+      const info = makeCandidateInfo(
+        centroid,
+        cand.areaM2,
+        cand.props,
+        cand.key,
+        dropMeta,
+        Boolean(cand.infill)
+      );
       infoById.set(info.id, info);
       infoByKey.set(cand.key, info);
-      dropFeatures.push({
-        type: 'Feature',
-        id: `DROP-${info.id}`,
-        properties: {
-          id: `DROP-${info.id}`,
+      dropFeatures.push(
+        makeLineFeature(`DROP-${info.id}`, info.drop, {
           assetId: info.id,
           buildingId: info.id,
           buildingKey: info.key,
           kind: 'building_drop',
           voltage: '415 V',
-          connection,
+          connection: info.connection,
+          streetDtId: info.streetDtId,
+          wardMasterDtId: info.wardMasterDtId,
           dtId: info.dtId,
+          kva: info.kva,
+          loadPct: info.loadPct,
+          servingKind: info.servingKind,
           zoneName: info.dtZone,
           loadKw: info.loadKw,
           areaM2: info.areaM2,
@@ -520,10 +1081,25 @@
           metered: info.metered,
           meterStatus: info.meterStatus,
           sensorStatus: info.sensorStatus,
-          streetSnapDistanceM: info.streetSnapDistanceM
-        },
-        geometry: { type: 'LineString', coordinates: dropCoords }
-      });
+          infill: Boolean(info.infill),
+          oriented: 'upstream-downstream'
+        })
+      );
+      if (info.streetMain) {
+        streetMainFeatures.push(
+          makeLineFeature(`MAIN-${info.id}`, info.streetMain, {
+            assetId: info.id,
+            buildingId: info.id,
+            streetDtId: info.streetDtId,
+            dtId: info.dtId,
+            servingKind: info.servingKind,
+            kind: 'street_415v_main',
+            voltage: '415 V',
+            kva: info.kva,
+            oriented: 'upstream-downstream'
+          })
+        );
+      }
       meterFeatures.push({
         type: 'Feature',
         id: `MTR-${info.id}`,
@@ -539,29 +1115,53 @@
           sensorStatus: info.sensorStatus,
           loadKw: info.loadKw,
           areaM2: info.areaM2,
+          streetDtId: info.streetDtId,
+          wardMasterDtId: info.wardMasterDtId,
           dtId: info.dtId,
-          zoneName: info.dtZone
+          kva: info.kva,
+          loadPct: info.loadPct,
+          servingKind: info.servingKind,
+          zoneName: info.dtZone,
+          infill: Boolean(info.infill)
         },
         geometry: { type: 'Point', coordinates: [round6(centroid[0]), round6(centroid[1])] }
       });
       if (info.metered) meteredCount += 1;
+      if (info.connection === '415 V street main') streetConnected += 1;
+      if (info.servingKind === 'street_dt') streetDtConnected += 1;
+      else dtFallback += 1;
+      if (isOnScreen(cand)) {
+        const q = (cand.screenX >= width / 2 ? 1 : 0) + (cand.screenY >= height / 2 ? 2 : 0);
+        quadrants[q] += 1;
+      }
     }
     dropsSource.setData({ type: 'FeatureCollection', features: dropFeatures });
     metersSource.setData({ type: 'FeatureCollection', features: meterFeatures });
+    mainsSource.setData({ type: 'FeatureCollection', features: streetMainFeatures });
     state.infoByKey = infoByKey;
     state.infoById = infoById;
-    state.lastBuildings = Array.from(infoByKey.values());
+    state.lastBuildings = Array.from(infoByKey.values()).sort(
+      (a, b) =>
+        localMeters(centerX, centerY, a.lng, a.lat) -
+        localMeters(centerX, centerY, b.lng, b.lat)
+    );
     const total = dropFeatures.length;
     state.stats = {
       viewportBuildingsWired: total,
       viewportMeters: meterFeatures.length,
+      streetMains: streetMainFeatures.length,
+      streetDtsActive: streetDts.length,
       meteredCount,
       unmeteredCount: total - meteredCount,
       meteredPercent: total ? Math.round((meteredCount / total) * 1000) / 10 : 0,
       streetConnected,
+      streetDtConnected,
       dtFallback,
       queriedBuildings: rawPartCount,
       uniqueBuildings: unique.size,
+      visibleBuildings: visibleBuildings.length,
+      infillHomes: dropFeatures.filter((f) => f.properties.infill).length,
+      quadrantCounts: quadrants,
       refreshMs: Math.round((performance.now() - started) * 10) / 10,
       zoom: Math.round(zoom * 100) / 100,
       streetSegments: streetSegments.length,
@@ -693,13 +1293,26 @@
       }
     }
     if (fallbackHit) {
+      const staticNearest = topology.nearestDT(
+        fallbackHit.metrics.centroid[0],
+        fallbackHit.metrics.centroid[1]
+      );
       const info = makeCandidateInfo(
         fallbackHit.metrics.centroid,
         fallbackHit.metrics.areaM2,
-        0,
         fallbackHit.props,
         fallbackHit.key,
-        null
+        {
+          dtId: staticNearest && staticNearest.dt ? staticNearest.dt.id : null,
+          dtName: staticNearest && staticNearest.dt ? staticNearest.dt.name : 'Ward Master DT',
+          dtZone: staticNearest && staticNearest.dt ? staticNearest.dt.zoneName : '',
+          dtDistanceM: staticNearest ? staticNearest.distanceMeters : 0,
+          servingKind: 'ward_dt',
+          kva: 250,
+          connection: '415 V service drop',
+          drop: null,
+          streetMain: null
+        }
       );
       return enrichInfo(info);
     }
@@ -728,29 +1341,136 @@
     return null;
   }
 
+  function pointInRing(lng, lat, ring) {
+    if (!ring || ring.length < 4) return false;
+    let inside = false;
+    for (let i = 0; i < ring.length - 1; i += 1) {
+      const xi = ring[i][0];
+      const yi = ring[i][1];
+      const xj = ring[i + 1][0];
+      const yj = ring[i + 1][1];
+      if ((yi > lat) !== (yj > lat)) {
+        const xCross = ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+        if (lng < xCross) inside = !inside;
+      }
+    }
+    return inside;
+  }
+
   function getStats() {
     return { ...state.stats };
   }
 
+  function getStreetDts() {
+    return state.streetDts.slice();
+  }
+
+  function getStreetDt(id) {
+    return state.streetDtById.get(id) || null;
+  }
+
+  function getBuildingsForStreetDt(streetDtId) {
+    if (!streetDtId) return [];
+    const out = [];
+    state.infoByKey.forEach((info) => {
+      if (info.streetDtId === streetDtId || info.dtId === streetDtId) out.push(enrichInfo(info));
+    });
+    return out;
+  }
+
+  function getStreetDtFeed(streetDtId) {
+    const homes = getBuildingsForStreetDt(streetDtId);
+    const features = [];
+    homes.forEach((info) => {
+      if (info.streetMain) {
+        features.push(
+          makeLineFeature(`MAIN-${info.id}`, info.streetMain, {
+            assetId: info.id,
+            buildingId: info.id,
+            streetDtId,
+            dtId: info.dtId,
+            kind: 'street_415v_main',
+            voltage: '415',
+            tier: 6
+          })
+        );
+      }
+      if (info.drop) {
+        features.push(
+          makeLineFeature(`DROP-${info.id}`, info.drop, {
+            assetId: info.id,
+            buildingId: info.id,
+            streetDtId,
+            kind: 'building_drop',
+            voltage: '415',
+            tier: 6
+          })
+        );
+      }
+    });
+    const node = topology.getStreetDt(streetDtId);
+    if (node && state.infoByKey.size) {
+      homes.forEach((info) => {
+        features.push({
+          type: 'Feature',
+          id: `MTR-TRACE-${info.id}`,
+          properties: {
+            assetId: info.id,
+            buildingId: info.id,
+            streetDtId,
+            kind: 'served_home_meter',
+            tier: 6
+          },
+          geometry: { type: 'Point', coordinates: [info.lng, info.lat] }
+        });
+      });
+    }
+    return {
+      streetDtId,
+      homes,
+      features: { type: 'FeatureCollection', features }
+    };
+  }
+
   function reset() {
     if (state.map) {
-      const dropsSource = state.map.getSource('grid-building-drops');
-      const metersSource = state.map.getSource('grid-building-meters');
-      if (dropsSource) dropsSource.setData(EMPTY_FC);
-      if (metersSource) metersSource.setData(EMPTY_FC);
+      const map = state.map;
+      const ids = [
+        'grid-building-drops',
+        'grid-building-meters',
+        'grid-street-415v-mains',
+        'grid-street-dt-nodes',
+        'grid-street-dt-3d',
+        'grid-street-dt-spurs'
+      ];
+      ids.forEach((id) => {
+        const src = map.getSource(id);
+        if (src) src.setData(EMPTY_FC);
+      });
     }
+    if (typeof state.options.onSpurs === 'function') state.options.onSpurs(EMPTY_FC);
+    topology.setStreetDts([]);
     state.infoByKey = new Map();
     state.infoById = new Map();
     state.lastBuildings = [];
+    state.streetDts = [];
+    state.streetDtById = new Map();
     state.stats = emptyStats();
     state.lastSig = '';
   }
 
   window.GRIDMIND_BUILDING_CONNECTOR = {
-    version: '6.2-step02',
+    version: '6.2-step02.5',
+    MIN_STREET_ZOOM,
     MIN_BUILDING_ZOOM,
     MAX_BUILDINGS,
+    MAX_BUILDINGS_LOW_ZOOM,
+    MAX_BUILDINGS_HIGH_ZOOM,
     STREET_SEARCH_M,
+    STREET_DT_CELL_DEG,
+    STREET_DT_MIN_BUILDINGS,
+    STREET_DT_MIN_STATIC_DIST_M,
+    STREET_CELL_DEG,
     attach,
     schedule,
     forceRefresh,
@@ -761,12 +1481,17 @@
     getBuildingInfoByKey,
     getBuildingInfoById,
     getBuildingTrace,
+    getStreetDts,
+    getStreetDt,
+    getBuildingsForStreetDt,
+    getStreetDtFeed,
     reset,
     getBuildings: () => state.lastBuildings.slice(),
     getState: () => ({
       enabled: state.enabled,
       lastSig: state.lastSig,
       infoCount: state.infoByKey.size,
+      streetDtCount: state.streetDts.length,
       stats: getStats()
     })
   };

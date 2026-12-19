@@ -106,6 +106,17 @@
     guindy: { center: [80.1770, 12.9950], zoom: 14.4, pitch: 54, bearing: -22, duration: 1600 }
   };
 
+  const FLOW_STAGE_CAMERAS = {
+    plants: { center: [80.315, 13.203], zoom: 14.2, pitch: 56, bearing: -26 },
+    eht400: { center: [80.263, 13.096], zoom: 14.5, pitch: 54, bearing: -16 },
+    trunk230: { center: [80.1983, 13.0683], zoom: 14.4, pitch: 52, bearing: -18 },
+    ring110: { center: [80.2078, 13.0891], zoom: 14.5, pitch: 54, bearing: -18 },
+    feeders33: { center: [80.156, 13.093], zoom: 14.6, pitch: 54, bearing: -16 },
+    mesh11: { center: [80.2078, 13.0891], zoom: 15.2, pitch: 54, bearing: -18 },
+    streetdts: { center: [80.2078, 13.0891], zoom: 16.4, pitch: 56, bearing: -18 },
+    homes415: { center: [80.1779, 13.0407], zoom: 16.47, pitch: 56, bearing: -18 }
+  };
+
   const PALETTES = {
     day: {
       maskFill: '#dce8f2',
@@ -211,11 +222,84 @@
     }
   };
 
+  const PALETTE_EXTRAS = {
+    day: {
+      flowEht: '#f59e0b',
+      flowSub: '#10b981',
+      flow11: '#2563eb',
+      flow415: '#10B981',
+      traceComet: '#f59e0b',
+      meterMetered: '#10b981',
+      meterUnmetered: '#0ea5e9',
+      dropMetered: '#10b981',
+      dropUnmetered: '#0ea5e9',
+      dtMetered: '#10b981',
+      dtUnmetered: '#0ea5e9',
+      streetDt: '#d97706',
+      structPad: '#cbd5e1',
+      structBuilding: '#94a3b8',
+      structTransformer: '#d97706',
+      structGantry: '#334155',
+      structStack: '#b91c1c',
+      structBoiler: '#64748b',
+      structContainer: '#0f766e',
+      structSolar: '#1d4ed8'
+    },
+    cad: {
+      flowEht: '#f59e0b',
+      flowSub: '#0d9488',
+      flow11: '#0284c7',
+      flow415: '#0D9488',
+      traceComet: '#f59e0b',
+      meterMetered: '#10b981',
+      meterUnmetered: '#0284c7',
+      dropMetered: '#10b981',
+      dropUnmetered: '#0284c7',
+      dtMetered: '#10b981',
+      dtUnmetered: '#0284c7',
+      streetDt: '#d97706',
+      structPad: '#d7dfe8',
+      structBuilding: '#8da2b8',
+      structTransformer: '#d97706',
+      structGantry: '#3f5872',
+      structStack: '#b3332a',
+      structBoiler: '#62778c',
+      structContainer: '#0e7490',
+      structSolar: '#1565c0'
+    },
+    night: {
+      flowEht: '#fbbf24',
+      flowSub: '#2dd4bf',
+      flow11: '#93c5fd',
+      flow415: '#22C55E',
+      traceComet: '#fde047',
+      meterMetered: '#22c55e',
+      meterUnmetered: '#38bdf8',
+      dropMetered: '#22c55e',
+      dropUnmetered: '#38bdf8',
+      dtMetered: '#22c55e',
+      dtUnmetered: '#38bdf8',
+      streetDt: '#f59e0b',
+      structPad: '#1e293b',
+      structBuilding: '#334155',
+      structTransformer: '#f59e0b',
+      structGantry: '#475569',
+      structStack: '#ef4444',
+      structBoiler: '#334155',
+      structContainer: '#10b981',
+      structSolar: '#3b82f6'
+    }
+  };
+  Object.keys(PALETTE_EXTRAS).forEach((mode) => {
+    if (PALETTES[mode]) Object.assign(PALETTES[mode], PALETTE_EXTRAS[mode]);
+  });
+
   const TONE_BY_CATEGORY = {
     power_plant: 'var(--gold)',
     bulk_substation: 'var(--cobalt)',
     distribution_xfm: 'var(--amber)',
     ward_dt: 'var(--amber)',
+    street_dt: 'var(--amber)',
     der: 'var(--green)',
     landmark: 'var(--ink-soft)',
     tie_switch: 'var(--danger)'
@@ -442,8 +526,53 @@
     };
   }
 
-  let pulseRaf = 0;
-  let lastPulsePaint = -Infinity;
+  const DASH_STEP_COUNT = 12;
+  function makeDashPhases(dash, gap) {
+    const period = dash + gap;
+    const phases = [];
+    for (let i = 0; i < DASH_STEP_COUNT; i += 1) {
+      const shift = (i / DASH_STEP_COUNT) * period;
+      const stub = 0.05;
+      if (shift <= gap) {
+        phases.push([
+          stub,
+          Math.max(stub, shift),
+          dash,
+          Math.max(stub, gap - shift),
+          dash,
+          gap
+        ]);
+      } else {
+        const intoDash = shift - gap;
+        phases.push([
+          Math.max(stub, dash - intoDash),
+          gap,
+          dash,
+          gap,
+          dash,
+          gap
+        ]);
+      }
+    }
+    return phases;
+  }
+
+  const DASH_PHASES = {
+    eht: makeDashPhases(1.35, 1.85),
+    sub: makeDashPhases(0.85, 1.45),
+    k11: makeDashPhases(0.65, 1.15),
+    street415: makeDashPhases(0.55, 1.25),
+    drops: makeDashPhases(0.35, 0.85)
+  };
+
+  const flowAnim = {
+    raf: 0,
+    step: 0,
+    lastDash: -Infinity,
+    lastComet: -Infinity,
+    lastHalo: -Infinity,
+    interacting: false
+  };
 
   function setPulseData(timeSeconds) {
     const source = map && map.getSource('grid-flow');
@@ -454,33 +583,96 @@
     return state.layers.eht || state.layers.ring110 || state.layers.feeders33;
   }
 
-  function pulseTick(now) {
-    pulseRaf = 0;
-    if (!map || !state.mapReady || !flowLayersVisible() || !map.getSource('grid-flow')) return;
-    if (now - lastPulsePaint >= 33) {
-      lastPulsePaint = now;
-      setPulseData(now / 1000);
+  function applyFlowDashStep(step) {
+    if (!map) return;
+    const index = ((step % DASH_STEP_COUNT) + DASH_STEP_COUNT) % DASH_STEP_COUNT;
+    const updates = [
+      ['grid-flow-eht-pulse', DASH_PHASES.eht[index]],
+      ['grid-flow-sub-pulse', DASH_PHASES.sub[index]],
+      ['grid-flow-11kv-pulse', DASH_PHASES.k11[index]],
+      ['grid-415v-flow-pulse', DASH_PHASES.street415[index]],
+      ['grid-building-drops-flow', DASH_PHASES.drops[index]]
+    ];
+    updates.forEach(([layerId, pattern]) => {
+      if (!map.getLayer(layerId)) return;
+      try {
+        map.setPaintProperty(layerId, 'line-dasharray', pattern);
+      } catch (error) {
+        // Paint updates are best-effort during style transitions.
+      }
+    });
+  }
+
+  function updateMeterHalo(nowMs) {
+    if (!map || !map.getLayer('grid-building-meters-halo')) return;
+    const breath = 0.5 + 0.5 * Math.sin((nowMs / 1000) * 2 * Math.PI * 1.4);
+    const radius = [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      15.0,
+      3.0 + breath * 3.2,
+      16.2,
+      4.0 + breath * 3.8,
+      17.5,
+      4.8 + breath * 4.2
+    ];
+    try {
+      map.setPaintProperty('grid-building-meters-halo', 'circle-radius', radius);
+      map.setPaintProperty('grid-building-meters-halo', 'circle-opacity', 0.07 + breath * 0.19);
+    } catch (error) {
+      // Ignore transient style errors.
     }
-    pulseRaf = window.requestAnimationFrame(pulseTick);
+  }
+
+  function flowTick(now) {
+    flowAnim.raf = 0;
+    if (!map || !state.mapReady) return;
+    if (!state.layers.flow || document.hidden || flowAnim.interacting) return;
+    if (reduceMotion.matches) {
+      applyFlowDashStep(0);
+      updateMeterHalo(now);
+      return;
+    }
+    if (now - flowAnim.lastDash >= 42) {
+      flowAnim.lastDash = now;
+      flowAnim.step = (flowAnim.step + 1) % DASH_STEP_COUNT;
+      applyFlowDashStep(flowAnim.step);
+    }
+    if (now - flowAnim.lastComet >= 42) {
+      flowAnim.lastComet = now;
+      setPulseData(now / 1000);
+      updateTraceComets(now / 1000);
+    }
+    if (now - flowAnim.lastHalo >= 70) {
+      flowAnim.lastHalo = now;
+      updateMeterHalo(now);
+    }
+    flowAnim.raf = window.requestAnimationFrame(flowTick);
+  }
+
+  function syncFlowAnimations() {
+    if (flowAnim.raf) {
+      window.cancelAnimationFrame(flowAnim.raf);
+      flowAnim.raf = 0;
+    }
+    if (!map || !state.mapReady) return;
+    if (!state.layers.flow || reduceMotion.matches) {
+      applyFlowDashStep(0);
+      setPulseData(STATIC_PULSE_TIME);
+      updateMeterHalo(performance.now());
+      updateTraceComets(STATIC_PULSE_TIME);
+      return;
+    }
+    if (document.hidden || flowAnim.interacting) return;
+    flowAnim.lastDash = -Infinity;
+    flowAnim.lastComet = -Infinity;
+    flowAnim.lastHalo = -Infinity;
+    flowAnim.raf = window.requestAnimationFrame(flowTick);
   }
 
   function syncPulseAnimation() {
-    if (pulseRaf) {
-      window.cancelAnimationFrame(pulseRaf);
-      pulseRaf = 0;
-    }
-    if (!map || !map.getSource('grid-flow')) return;
-    if (reduceMotion.matches) {
-      setPulseData(STATIC_PULSE_TIME);
-      return;
-    }
-    if (state.mapReady && flowLayersVisible()) {
-      lastPulsePaint = -Infinity;
-      setPulseData(performance.now() / 1000);
-      pulseRaf = window.requestAnimationFrame(pulseTick);
-    } else {
-      setPulseData(STATIC_PULSE_TIME);
-    }
+    syncFlowAnimations();
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -498,7 +690,8 @@
       drops415: true,
       ties: true,
       der: true,
-      landmarks: true
+      landmarks: true,
+      flow: true
     },
     sidebarCollapsed: false,
     activePreset: null,
@@ -507,6 +700,9 @@
     tracedNodeId: null,
     tracedBuildingId: null,
     lastTrace: null,
+    traceRouteData: null,
+    lastSpurs: null,
+    journeyFitting: false,
     assetStates: new Map(),
     edgeStates: new Map(),
     liveBuildingStats: connector.getStats(),
@@ -536,6 +732,10 @@
   const readoutView = document.getElementById('readoutView');
   const inventoryCountsEl = document.getElementById('inventoryCounts');
   const inventoryWiredEl = document.getElementById('inventoryWired');
+  const flowStripEl = document.getElementById('flowStrip');
+  const flowStripToggle = document.getElementById('flowStripToggle');
+  const flowStripTrack = document.getElementById('flowStripTrack');
+  const flowStageButtons = Array.from(document.querySelectorAll('[data-flow-stage]'));
 
   let map = null;
   let activePopup = null;
@@ -608,7 +808,8 @@
     { name: 'gm-sub400', shape: 'circle', fill: '#f9fbfa', stroke: '#dc2626', glyph: 'bulk' },
     { name: 'gm-sub230', shape: 'square', fill: '#f9fbfa', stroke: '#1565c0', glyph: 'bulk' },
     { name: 'gm-sub110', shape: 'diamond', fill: '#f9fbfa', stroke: '#0d9488', glyph: 'bulk' },
-    { name: 'gm-dist33', shape: 'square', fill: '#f9fbfa', stroke: '#c26919', glyph: 'xfm' }
+    { name: 'gm-dist33', shape: 'square', fill: '#f9fbfa', stroke: '#c26919', glyph: 'xfm' },
+    { name: 'gm-street-dt', shape: 'square', fill: '#f59e0b', stroke: '#1e293b', glyph: 'bolt' }
   ];
 
   function roundRectPath(ctx, x, y, width, height, radius) {
@@ -848,6 +1049,21 @@
       ctx.lineTo(19.9, 26);
       ctx.closePath();
       ctx.fill();
+    } else if (glyph === 'bolt') {
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.moveTo(22.2, 9.4);
+      ctx.lineTo(14.8, 20.2);
+      ctx.lineTo(18.7, 20.2);
+      ctx.lineTo(16.4, 28.6);
+      ctx.lineTo(24.2, 17.4);
+      ctx.lineTo(20.1, 17.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fef3c7';
+      ctx.font = 'bold 6px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('TX', 19, 32.5);
     }
 
     ctx.restore();
@@ -1436,18 +1652,38 @@
       paint: {
         'fill-extrusion-color': [
           'match',
-          ['get', 'group'],
-          'plants',
-          palette.footprints.plants,
-          'eht',
-          palette.footprints.eht,
-          'sub110',
-          palette.footprints.sub110,
-          'dist33',
-          palette.footprints.dist33,
-          'der',
-          palette.footprints.der,
-          palette.footprints.eht
+          ['get', 'tone'],
+          'pad',
+          palette.structPad,
+          'building',
+          palette.structBuilding,
+          'transformer',
+          palette.structTransformer,
+          'gantry',
+          palette.structGantry,
+          'stack',
+          palette.structStack,
+          'boiler',
+          palette.structBoiler,
+          'container',
+          palette.structContainer,
+          'solar',
+          palette.structSolar,
+          [
+            'match',
+            ['get', 'group'],
+            'plants',
+            palette.footprints.plants,
+            'eht',
+            palette.footprints.eht,
+            'sub110',
+            palette.footprints.sub110,
+            'dist33',
+            palette.footprints.dist33,
+            'der',
+            palette.footprints.der,
+            palette.footprints.eht
+          ]
         ],
         'fill-extrusion-height': ['get', 'height'],
         'fill-extrusion-base': ['get', 'base'],
@@ -1691,6 +1927,233 @@
     };
   }
 
+  function buildStreetFlowLayer(palette) {
+    return {
+      id: 'grid-415v-flow-pulse',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 13.8,
+      filter: ['in', ['get', 'class'], ['literal', MINOR_SECONDARY_CLASSES]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': palette.flow415,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 0.9, 15.0, 1.5, 16.5, 2.1],
+        'line-dasharray': DASH_PHASES.street415[0],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.0, 0.72, 16.5, 0.86]
+      }
+    };
+  }
+
+  function buildPulseEdgeLayer(id, filter, palette, color, width, opacity, phases, sourceId) {
+    return {
+      id,
+      type: 'line',
+      source: sourceId || 'grid-edges',
+      filter,
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: {
+        'line-color': color,
+        'line-width': width,
+        'line-dasharray': phases[0],
+        'line-opacity': opacity
+      }
+    };
+  }
+
+  function buildFlowCometsLayer(palette) {
+    return {
+      id: 'grid-flow-comets',
+      type: 'circle',
+      source: 'grid-flow',
+      paint: {
+        'circle-color': [
+          'match',
+          ['get', 'voltage'],
+          '400',
+          palette.line400,
+          '230',
+          palette.line230,
+          '110',
+          palette.line110,
+          '33',
+          palette.line33,
+          palette.line11
+        ],
+        'circle-radius': widthExpression([10.8, 3.4, 13, 4.0, 15, 4.6]),
+        'circle-blur': 0.42,
+        'circle-opacity': 0.9,
+        'circle-stroke-color': palette.casing,
+        'circle-stroke-width': 0.6,
+        'circle-pitch-alignment': 'viewport'
+      }
+    };
+  }
+
+  function buildTraceCometsLayer(palette) {
+    return {
+      id: 'grid-trace-comets',
+      type: 'circle',
+      source: 'grid-trace-comets-src',
+      paint: {
+        'circle-color': palette.traceComet,
+        'circle-radius': widthExpression([10.8, 4.0, 13, 5.0, 15, 6.0]),
+        'circle-blur': 0.3,
+        'circle-opacity': 0.96,
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 0.8,
+        'circle-pitch-alignment': 'viewport'
+      }
+    };
+  }
+
+  function buildBuildingDropsFlowLayer(palette) {
+    return {
+      id: 'grid-building-drops-flow',
+      type: 'line',
+      source: 'grid-building-drops',
+      minzoom: 15.0,
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: {
+        'line-color': [
+          'case',
+          ['get', 'metered'],
+          palette.dropMetered,
+          palette.dropUnmetered
+        ],
+        'line-width': widthExpression([15.0, 1.25, 16.2, 1.8, 17.5, 2.2]),
+        'line-dasharray': DASH_PHASES.drops[0],
+        'line-opacity': 0.95
+      }
+    };
+  }
+
+  function buildBuildingMetersHaloLayer(palette) {
+    return {
+      id: 'grid-building-meters-halo',
+      type: 'circle',
+      source: 'grid-building-meters',
+      minzoom: 15.0,
+      paint: {
+        'circle-color': [
+          'case',
+          ['get', 'metered'],
+          palette.meterMetered,
+          palette.meterUnmetered
+        ],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 15.0, 4.6, 16.2, 5.9, 17.5, 7.0],
+        'circle-blur': 0.65,
+        'circle-opacity': 0.16,
+        'circle-pitch-alignment': 'viewport'
+      }
+    };
+  }
+
+  function buildStreetMains415Layer(palette) {
+    return {
+      id: 'grid-street-415v-mains',
+      type: 'line',
+      source: 'grid-street-415v-mains',
+      minzoom: 15.0,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': palette.street415,
+        'line-width': widthExpression([15.0, 0.8, 16.2, 1.25, 17.5, 1.6]),
+        'line-opacity': 0.55
+      }
+    };
+  }
+
+  function buildStreetDtSpursLayer(palette) {
+    return {
+      id: 'grid-street-dt-spurs',
+      type: 'line',
+      source: 'grid-street-dt-spurs',
+      minzoom: 14.2,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': palette.line11,
+        'line-width': widthExpression([14.2, 1.1, 15.6, 1.5, 17.0, 1.9]),
+        'line-dasharray': [1.6, 1.0],
+        'line-opacity': 0.72
+      }
+    };
+  }
+
+  function buildStreetDt3dLayer(palette) {
+    return {
+      id: 'grid-street-dt-3d',
+      type: 'fill-extrusion',
+      source: 'grid-street-dt-3d',
+      minzoom: 14.2,
+      paint: {
+        'fill-extrusion-color': [
+          'match',
+          ['get', 'tone'],
+          'pad',
+          palette.structGantry,
+          'transformer',
+          palette.streetDt,
+          'gantry',
+          palette.structPad,
+          palette.streetDt
+        ],
+        'fill-extrusion-height': ['get', 'height'],
+        'fill-extrusion-base': ['get', 'base'],
+        'fill-extrusion-opacity': 0.98,
+        'fill-extrusion-vertical-gradient': true
+      }
+    };
+  }
+
+  function buildStreetDtMarkersLayer(palette) {
+    return {
+      id: 'grid-street-dt-markers',
+      type: 'symbol',
+      source: 'grid-street-dt-nodes',
+      minzoom: 14.2,
+      layout: {
+        'icon-image': 'gm-street-dt',
+        'icon-size': widthExpression([14.2, 0.62, 15.2, 0.74, 16.2, 0.86, 17.5, 0.98]),
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'icon-pitch-alignment': 'viewport',
+        'symbol-sort-key': ['get', 'rank']
+      },
+      paint: { 'icon-opacity': 1 }
+    };
+  }
+
+  function buildStreetDtLabelsLayer(palette) {
+    return {
+      id: 'grid-street-dt-labels',
+      type: 'symbol',
+      source: 'grid-street-dt-nodes',
+      minzoom: 15.2,
+      layout: {
+        'text-field': ['get', 'badge'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': widthExpression([15.2, 8.4, 16.2, 9.4, 17.5, 10.4]),
+        'text-offset': [0, 1.25],
+        'text-anchor': 'top',
+        'text-max-width': 12,
+        'text-padding': 2,
+        'text-allow-overlap': false,
+        'text-ignore-placement': false,
+        'text-optional': true,
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport',
+        'symbol-sort-key': ['get', 'rank']
+      },
+      paint: {
+        'text-color': palette.labelColor,
+        'text-halo-color': palette.labelHalo,
+        'text-halo-width': 1.6,
+        'text-opacity': 0.98
+      }
+    };
+  }
+
   // ───────────────────────────────────────────────────────────────────────────
   // Style load: attach layers in the exact six-tier Z-order
   // ───────────────────────────────────────────────────────────────────────────
@@ -1706,7 +2169,7 @@
       state.styleReady = true;
       applyLayerVisibility();
       restoreSelectionVisuals();
-      syncPulseAnimation();
+      syncFlowAnimations();
       if (connector) connector.forceRefresh();
       return;
     }
@@ -1718,6 +2181,12 @@
     }
     applyBaseSkinTuning();
     const palette = currentPalette();
+    const static11Flow = {
+      type: 'FeatureCollection',
+      features: (dist.edges.features || []).filter(
+        (feature) => String((feature.properties || {}).voltage) === '11'
+      )
+    };
 
     ensureSource('grid-isolation', { type: 'geojson', data: data.isolation, tolerance: 0.5 });
     ensureSource('grid-edges', {
@@ -1726,6 +2195,7 @@
       promoteId: 'id',
       tolerance: 0.4
     });
+    ensureSource('grid-flow-11kv', { type: 'geojson', data: static11Flow, tolerance: 0.4 });
     ensureSource('grid-network-nodes', {
       type: 'geojson',
       data: NETWORK_NODE_FC,
@@ -1739,10 +2209,15 @@
       tolerance: 0.5
     });
     ensureSource('grid-trace', { type: 'geojson', data: EMPTY_FC, tolerance: 0.4 });
+    ensureSource('grid-trace-comets-src', { type: 'geojson', data: EMPTY_FC });
     ensureSource('grid-flow', { type: 'geojson', data: buildPulseCollection(STATIC_PULSE_TIME) });
     ensureSource('grid-selection', { type: 'geojson', data: EMPTY_FC });
     ensureSource('grid-building-drops', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
     ensureSource('grid-building-meters', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
+    ensureSource('grid-street-415v-mains', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
+    ensureSource('grid-street-dt-nodes', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
+    ensureSource('grid-street-dt-3d', { type: 'geojson', data: EMPTY_FC, tolerance: 0.4 });
+    ensureSource('grid-street-dt-spurs', { type: 'geojson', data: EMPTY_FC, tolerance: 0.4 });
 
     function addTop(layer) {
       map.addLayer(layer);
@@ -1750,16 +2225,21 @@
 
     // 1. 3D buildings above base layers
     addTop(buildRealBuildingsLayer(palette));
-    // 2–3. 415 V street mains (Night glow + mains), still BELOW the isolation mask
+    // 2-4. 415 V street mains + animated current pulses, still BELOW the isolation mask
     addTop(buildStreetMainsLayer(palette, true));
     addTop(buildStreetMainsLayer(palette, false));
-    // 4–5. 100% opaque isolation mask + crisp perimeter outline
+    addTop(buildStreetFlowLayer(palette));
+    // 5-6. 100% opaque isolation mask + crisp perimeter outline
     addTop(buildMaskFillLayer(palette));
     addTop(buildMaskOutlineLayer(palette));
-    // 6. Live 415 V building service drops + meters
+    // 7-11. Live 415 V street mains, home drops, flowing drops + pulsing meters
+    addTop(buildStreetMains415Layer(palette));
     addTop(buildBuildingDropsLayer(palette));
+    addTop(buildBuildingDropsFlowLayer(palette));
+    addTop(buildBuildingMetersHaloLayer(palette));
     addTop(buildBuildingMetersLayer(palette));
-    // 7. 11 kV urban mesh + 300+ Ward DTs
+    // 12-14. 11 kV street DT spurs + urban mesh + Ward DTs
+    addTop(buildStreetDtSpursLayer(palette));
     addTop(
       buildGridEdgeLayer('grid-11kv-feeders', '11', palette, {
         colorKey: 'line11',
@@ -1769,7 +2249,7 @@
       })
     );
     addTop(buildDtNodesLayer(palette));
-    // 8. 33 kV primary feeders + FLISR backup ties
+    // 15-16. 33 kV primary feeders + FLISR backup ties
     addTop(
       buildGridEdgeLayer('grid-33kv-feeders', '33', palette, {
         colorKey: 'line33',
@@ -1785,7 +2265,7 @@
         width: widthExpression([11.2, 1.3, 13.0, 1.7, 15.0, 2.2])
       })
     );
-    // 9. 110 / 230 / 400 kV hierarchy
+    // 17-19. 110 / 230 / 400 kV hierarchy
     addTop(
       buildGridEdgeLayer('grid-110kv-ring', '110', palette, {
         colorKey: 'line110',
@@ -1807,25 +2287,74 @@
         opacity: 0.96
       })
     );
-    // 10. 3D power structures
+    // 20-21. 3D power structures + 3D street-level transformers
     addTop(buildPowerStructuresLayer(palette));
-    // 11. Upstream trace highlight
+    addTop(buildStreetDt3dLayer(palette));
+    // 22-23. Upstream trace highlight + active trace super-flow comets
     addTop(buildTraceLayer(palette));
-    // 12. Animated power flow pulses
+    addTop(buildTraceCometsLayer(palette));
+    // 24-28. Moving trunk comets + animated current pulse overlays
     addTop(buildFlowLayer(palette));
-    // 13. Selection halo + ring
+    addTop(buildFlowCometsLayer(palette));
+    addTop(
+      buildPulseEdgeLayer(
+        'grid-flow-eht-pulse',
+        [
+          'all',
+          ['in', ['get', 'voltage'], ['literal', ['400', '230']]],
+          ['!=', ['get', 'kind'], 'tie']
+        ],
+        palette,
+        palette.flowEht,
+        widthExpression([10.8, 1.8, 13, 2.4, 15, 3.0]),
+        0.88,
+        DASH_PHASES.eht
+      )
+    );
+    addTop(
+      buildPulseEdgeLayer(
+        'grid-flow-sub-pulse',
+        [
+          'all',
+          ['in', ['get', 'voltage'], ['literal', ['110', '33']]],
+          ['!=', ['get', 'kind'], 'tie']
+        ],
+        palette,
+        palette.flowSub,
+        widthExpression([10.8, 1.2, 13, 1.6, 15, 2.2]),
+        0.86,
+        DASH_PHASES.sub
+      )
+    );
+    addTop(
+      buildPulseEdgeLayer(
+        'grid-flow-11kv-pulse',
+        ['==', ['get', 'voltage'], '11'],
+        palette,
+        palette.flow11,
+        widthExpression([12.6, 0.9, 14, 1.2, 16, 1.6]),
+        0.9,
+        DASH_PHASES.k11,
+        'grid-flow-11kv'
+      )
+    );
+    // 29-30. Selection halo + ring
     addTop(buildSelectionGlowLayer(palette));
     addTop(buildSelectionRingLayer(palette));
-    // 14. Asset markers & labels
+    // 31-32. Asset markers & labels
     addTop(buildAssetMarkersLayer(palette));
     addTop(buildAssetLabelsLayer(palette));
-    // 15. FLISR tie badges
+    // 33-34. Street transformer badges + labels
+    addTop(buildStreetDtMarkersLayer(palette));
+    addTop(buildStreetDtLabelsLayer(palette));
+    // 35. FLISR tie badges
     addTop(buildTieLabelsLayer());
 
     state.styleReady = true;
     applyLayerVisibility();
     restoreSelectionVisuals();
-    syncPulseAnimation();
+    applyFlowDashStep(0);
+    syncFlowAnimations();
     if (connector) connector.forceRefresh();
   }
 
@@ -1853,13 +2382,23 @@
       if (!map.getLayer(layerId)) return;
       map.setLayoutProperty(layerId, 'visibility', visible ? 'visible' : 'none');
     };
+    const flow = state.layers.flow;
+    const drops = state.layers.drops415;
     setVisibility('3d-city-buildings', state.layers.buildings);
     setVisibility('chennai-isolation-mask', state.layers.mask);
     setVisibility('chennai-perimeter-outline', state.layers.mask);
-    setVisibility('grid-415v-street-mains', state.layers.drops415);
-    setVisibility('grid-415v-street-mains-glow', state.layers.drops415 && state.theme === 'night');
-    setVisibility('grid-building-drops', state.layers.drops415);
-    setVisibility('grid-building-meters', state.layers.drops415);
+    setVisibility('grid-415v-street-mains', drops);
+    setVisibility('grid-415v-street-mains-glow', drops && state.theme === 'night');
+    setVisibility('grid-415v-flow-pulse', drops && flow);
+    setVisibility('grid-street-415v-mains', drops);
+    setVisibility('grid-building-drops', drops);
+    setVisibility('grid-building-drops-flow', drops && flow);
+    setVisibility('grid-building-meters-halo', drops && flow);
+    setVisibility('grid-building-meters', drops);
+    setVisibility('grid-street-dt-spurs', drops);
+    setVisibility('grid-street-dt-3d', drops);
+    setVisibility('grid-street-dt-markers', drops);
+    setVisibility('grid-street-dt-labels', drops);
     setVisibility('grid-11kv-feeders', state.layers.mesh11);
     setVisibility('grid-dt-nodes', state.layers.mesh11);
     setVisibility('grid-33kv-feeders', state.layers.feeders33);
@@ -1868,8 +2407,16 @@
     setVisibility('grid-110kv-ring', state.layers.ring110);
     setVisibility('grid-230kv-trunks', state.layers.eht);
     setVisibility('grid-400kv-backbone', state.layers.eht);
-    setVisibility('grid-animated-flow', flowLayersVisible());
+    setVisibility('grid-animated-flow', flow && flowLayersVisible());
+    setVisibility('grid-flow-comets', flow && flowLayersVisible());
+    setVisibility('grid-flow-eht-pulse', flow && state.layers.eht);
+    setVisibility(
+      'grid-flow-sub-pulse',
+      flow && (state.layers.ring110 || state.layers.feeders33)
+    );
+    setVisibility('grid-flow-11kv-pulse', flow && state.layers.mesh11);
     setVisibility('grid-trace-highlight', true);
+    setVisibility('grid-trace-comets', flow);
 
     const groups = allowedMarkerGroups();
     const markerFilter = groupFilter(groups);
@@ -1891,7 +2438,7 @@
     if (map.getLayer('building-3d')) {
       map.setLayoutProperty('building-3d', 'visibility', 'none');
     }
-    if (connector) connector.setEnabled(state.layers.drops415);
+    if (connector) connector.setEnabled(drops);
   }
 
   function syncLayerUI() {
@@ -1910,7 +2457,7 @@
     state.layers[key] = next;
     applyLayerVisibility();
     syncLayerUI();
-    if (key === 'eht' || key === 'ring110' || key === 'feeders33') syncPulseAnimation();
+    syncFlowAnimations();
     if (key === 'buildings' && connector) connector.schedule();
     if (!next && map) map.getCanvas().style.cursor = '';
     emit('layerchange', { layer: key, visible: next, layers: { ...state.layers } });
@@ -1926,7 +2473,7 @@
     if (changed) {
       applyLayerVisibility();
       syncLayerUI();
-      syncPulseAnimation();
+      syncFlowAnimations();
       if (connector) connector.schedule();
       if (map) map.getCanvas().style.cursor = '';
       emit('layerchange', {
@@ -1975,13 +2522,92 @@
     }
   }
 
-  function setTraceSource(featureCollection) {
+  function buildRouteFromFeatures(features) {
+    const list = Array.isArray(features) ? features.slice() : [];
+    const drops = [];
+    const mains = [];
+    const upstream = [];
+    list.forEach((feature) => {
+      const props = feature.properties || {};
+      const geom = feature.geometry;
+      if (!geom || geom.type !== 'LineString' || !Array.isArray(geom.coordinates)) return;
+      const kind = String(props.kind || '');
+      if (kind === 'building_drop') drops.push(feature);
+      else if (kind === 'street_415v_main') mains.push(feature);
+      else upstream.push(feature);
+    });
+    upstream.reverse();
+    const ordered = [...upstream, ...mains, ...drops];
+    const points = [];
+    ordered.forEach((feature) => {
+      feature.geometry.coordinates.forEach((pt) => {
+        const last = points[points.length - 1];
+        if (!last || Math.abs(last[0] - pt[0]) > 1e-8 || Math.abs(last[1] - pt[1]) > 1e-8) {
+          points.push([pt[0], pt[1]]);
+        }
+      });
+    });
+    if (points.length < 2) return null;
+    const segmentLengths = [];
+    let totalMeters = 0;
+    for (let i = 1; i < points.length; i += 1) {
+      const dx = (points[i][0] - points[i - 1][0]) * 111320 * Math.cos((13.07 * Math.PI) / 180);
+      const dy = (points[i][1] - points[i - 1][1]) * 110700;
+      const length = Math.hypot(dx, dy);
+      segmentLengths.push(length);
+      totalMeters += length;
+    }
+    return { points, segmentLengths, totalMeters };
+  }
+
+  function updateTraceComets(timeSeconds) {
+    const source = map && map.getSource('grid-trace-comets-src');
+    if (!source) return;
+    const route = state.traceRouteData;
+    if (!route || route.totalMeters < 1) {
+      if (state.traceCometsDrawn) {
+        source.setData(EMPTY_FC);
+        state.traceCometsDrawn = false;
+      }
+      return;
+    }
+    const count = Math.min(9, Math.max(3, Math.round(route.totalMeters / 900) + 3));
+    const features = [];
+    for (let i = 0; i < count; i += 1) {
+      const phase = (((timeSeconds / 3.4 + i / count) % 1) + 1) % 1;
+      const position = pointAtDistance(route, phase * route.totalMeters);
+      features.push({
+        type: 'Feature',
+        properties: {
+          id: `trace-comet-${i}`,
+          index: i,
+          voltage: 'trace'
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [Math.round(position[0] * 1e6) / 1e6, Math.round(position[1] * 1e6) / 1e6]
+        }
+      });
+    }
+    source.setData({ type: 'FeatureCollection', features });
+    state.traceCometsDrawn = true;
+  }
+
+  function setTraceSource(featureCollection, routeFeatures) {
     const source = map && map.getSource('grid-trace');
     if (source) source.setData(featureCollection || EMPTY_FC);
+    const routeList =
+      routeFeatures || (featureCollection && featureCollection.features) || [];
+    state.traceRouteData = buildRouteFromFeatures(routeList);
+    updateTraceComets(performance.now() / 1000);
   }
 
   function clearTraceVisuals() {
-    setTraceSource(EMPTY_FC);
+    setTraceSource(EMPTY_FC, []);
+    const cometSource = map && map.getSource('grid-trace-comets-src');
+    if (cometSource) cometSource.setData(EMPTY_FC);
+    state.traceCometsDrawn = false;
+    state.traceRouteData = null;
     state.tracedNodeId = null;
     state.tracedBuildingId = null;
     state.lastTrace = null;
@@ -1991,7 +2617,7 @@
     if (!nodeId) return null;
     const trace = topology.traceUpstream(nodeId);
     if (!trace) return null;
-    setTraceSource(trace.segments);
+    setTraceSource(trace.segments, trace.segments.features);
     state.tracedNodeId = trace.nodeId;
     state.tracedBuildingId = null;
     state.lastTrace = trace;
@@ -2005,7 +2631,9 @@
       rootId: trace.rootId,
       rootName: trace.rootName,
       reachesBulk400kV: trace.reachesBulk400kV,
-      hopsDetail: trace.hops
+      hopsDetail: trace.hops,
+      traceType: trace.traceType || 'static',
+      lengthM: trace.lengthM || 0
     };
     emit('trace', { ...result });
     return result;
@@ -2019,21 +2647,23 @@
   }
 
   // ───────────────────────────────────────────────────────────────────────────
-  // Inspector cards
+  // Production-to-Home 7-stage pipeline & inspector cards
   // ───────────────────────────────────────────────────────────────────────────
   function chainRoleLabel(node) {
     if (!node) return 'Grid Asset';
     switch (node.kind) {
       case 'ward_dt':
-        return 'Ward Distribution Transformer';
+        return 'Ward Master Distribution Transformer';
+      case 'street_dt':
+        return 'Local Street Distribution Transformer';
       case 'distribution_33':
-        return '33/11 kV Distribution Substation';
+        return '33/11 kV Primary Yard';
       case 'substation_110':
         return '110 kV Sub-Transmission Hub';
       case 'substation_230':
         return '230 kV Bulk Metro Hub';
       case 'substation_400':
-        return '400 kV EHT Super-Grid Hub';
+        return '400 kV EHT Backbone Substation';
       case 'power_plant':
         return 'Power Plant Generation';
       case 'eht_gate':
@@ -2047,49 +2677,264 @@
     }
   }
 
-  function appendTraceSection(card, trace, options) {
-    if (!trace) return;
-    const opts = options || {};
+  function stageForAsset(node) {
+    if (!node) return 0;
+    if (node.kind === 'power_plant' || node.kind === 'eht_gate') {
+      if (node.id === 'GM-PL-03') return 4;
+      if (node.id === 'GM-PL-04') return 3;
+      return 1;
+    }
+    if (node.kind === 'substation_400') return 2;
+    if (node.kind === 'substation_230') return 3;
+    if (node.kind === 'substation_110') return 4;
+    if (node.kind === 'distribution_33') return 5;
+    if (node.kind === 'street_dt' || node.kind === 'ward_dt') return 6;
+    return 0;
+  }
+
+  function buildJourneyModel(subject, trace) {
+    const isBuilding = Boolean(
+      subject && (subject.kind === 'building' || subject.classification || subject.buildingKey)
+    );
+    const chainNodes = trace && Array.isArray(trace.chainNodes) ? trace.chainNodes : [];
+    function fromChain(predicate) {
+      for (let i = 0; i < chainNodes.length; i += 1) {
+        if (predicate(chainNodes[i])) return chainNodes[i];
+      }
+      return null;
+    }
+    function nodeById(id) {
+      if (!id) return null;
+      return topology.getNode(id);
+    }
+    const clickedNode = !isBuilding && subject ? topology.getNode(subject.id) || subject : null;
+    const rootId = trace && trace.rootId ? trace.rootId : null;
+    const plantNode =
+      (rootId && nodeById(rootId)) ||
+      fromChain((n) => n.kind === 'power_plant' || n.kind === 'eht_gate') ||
+      (clickedNode && ['power_plant', 'eht_gate'].includes(clickedNode.kind) && clickedNode.id !== 'GM-PL-03' && clickedNode.id !== 'GM-PL-04' ? clickedNode : null);
+    const node400 =
+      fromChain((n) => n.kind === 'substation_400') ||
+      (clickedNode && clickedNode.kind === 'substation_400' ? clickedNode : null);
+    const node230 =
+      fromChain((n) => n.kind === 'substation_230' || n.id === 'GM-PL-04') ||
+      (clickedNode && (clickedNode.kind === 'substation_230' || clickedNode.id === 'GM-PL-04') ? clickedNode : null);
+    const node110 =
+      fromChain((n) => n.kind === 'substation_110' || n.id === 'GM-PL-03') ||
+      (clickedNode && (clickedNode.kind === 'substation_110' || clickedNode.id === 'GM-PL-03') ? clickedNode : null);
+    const node33 =
+      fromChain((n) => n.kind === 'distribution_33') ||
+      (clickedNode && clickedNode.kind === 'distribution_33' ? clickedNode : null);
+    let streetDtNode = null;
+    let wardMasterNode = null;
+    if (isBuilding) {
+      streetDtNode = nodeById(subject.streetDtId);
+      wardMasterNode = nodeById(subject.wardMasterDtId);
+    } else if (clickedNode && clickedNode.kind === 'street_dt') {
+      streetDtNode = clickedNode;
+      wardMasterNode = nodeById(clickedNode.parentId);
+    } else if (clickedNode) {
+      const streetDts = connector.getStreetDts();
+      for (let i = 0; i < streetDts.length; i += 1) {
+        const rec = streetDts[i];
+        const recTrace = topology.traceUpstream(rec.id);
+        if (recTrace && recTrace.chain.includes(clickedNode.id)) {
+          streetDtNode = topology.getNode(rec.id);
+          wardMasterNode = nodeById(rec.parentId);
+          break;
+        }
+      }
+    }
+    const localTransformer = streetDtNode || wardMasterNode;
+    const stages = [];
+    const addStage = (index, label, stage) => {
+      stages.push({
+        index,
+        label,
+        name: stage.name || 'Downstream of this asset',
+        meta: stage.meta || '',
+        coordinates: stage.coordinates || null,
+        zoom: stage.zoom || 15,
+        clickable: Boolean(stage.coordinates),
+        current: Boolean(stage.current),
+        node: stage.node || null
+      });
+    };
+    const plantZoom = 14.2;
+    addStage(1, 'PRODUCED AT', {
+      name: plantNode ? plantNode.name : 'Power Plant',
+      meta: plantNode
+        ? `${plantNode.kindLabel || plantNode.role || 'Generation'} · ${plantNode.capacity || ''}${plantNode.operator ? ' · ' + plantNode.operator : ''}`
+        : '',
+      coordinates: plantNode ? plantNode.coordinates : null,
+      zoom: plantZoom,
+      current: !isBuilding && stageForAsset(clickedNode) === 1,
+      node: plantNode
+    });
+    const substationMeta = (node) =>
+      node
+        ? [node.voltage, node.capacity, node.zoneName].filter(Boolean).join(' · ')
+        : '';
+    addStage(2, '400 kV EHT BACKBONE', {
+      name: node400 ? node400.name : 'Downstream 400 kV EHT backbone',
+      meta: substationMeta(node400),
+      coordinates: node400 ? node400.coordinates : null,
+      zoom: 14.4,
+      current: !isBuilding && stageForAsset(clickedNode) === 2,
+      node: node400
+    });
+    addStage(3, '230 kV BULK RING', {
+      name: node230 ? node230.name : 'Downstream 230 kV bulk ring',
+      meta: substationMeta(node230),
+      coordinates: node230 ? node230.coordinates : null,
+      zoom: 14.4,
+      current: !isBuilding && stageForAsset(clickedNode) === 3,
+      node: node230
+    });
+    addStage(4, '110 kV SUB-TRANSMISSION', {
+      name: node110 ? node110.name : 'Downstream 110 kV sub-transmission',
+      meta: substationMeta(node110),
+      coordinates: node110 ? node110.coordinates : null,
+      zoom: 14.6,
+      current: !isBuilding && stageForAsset(clickedNode) === 4,
+      node: node110
+    });
+    addStage(5, '33/11 kV PRIMARY YARD', {
+      name: node33 ? node33.name : 'Downstream 33/11 kV primary yard',
+      meta: substationMeta(node33),
+      coordinates: node33 ? node33.coordinates : null,
+      zoom: 15.0,
+      current: !isBuilding && stageForAsset(clickedNode) === 5,
+      node: node33
+    });
+    let streetMeta = '';
+    if (isBuilding) {
+      if (streetDtNode) {
+        streetMeta = `${streetDtNode.id} · ${streetDtNode.kva} kVA · Load ${streetDtNode.loadPct}% · ${subject.streetDtDistanceM !== null && subject.streetDtDistanceM !== undefined ? subject.streetDtDistanceM + ' m to home' : streetDtNode.spurLengthM + ' m spur'}`;
+        if (subject.wardMasterDtId) {
+          streetMeta += ` · fed via ${subject.wardMasterDtId}`;
+        }
+      } else if (wardMasterNode) {
+        streetMeta = `${wardMasterNode.id} · Ward Master DT · ${wardMasterNode.capacity || ''}${subject.dtDistanceM ? ' · ' + subject.dtDistanceM + ' m to home' : ''}`;
+      }
+    } else if (localTransformer) {
+      streetMeta = `${localTransformer.id} · ${localTransformer.kva || localTransformer.kva === 0 ? localTransformer.kva + ' kVA' : localTransformer.capacity || ''}${localTransformer.loadPct ? ' · Load ' + localTransformer.loadPct + '%' : ''}${localTransformer.connectedHomes ? ' · ' + localTransformer.connectedHomes + ' homes' : ''}`;
+    }
+    addStage(6, 'LOCAL STREET TRANSFORMER (11 kV → 415 V)', {
+      name: localTransformer
+        ? localTransformer.kind === 'street_dt'
+          ? `${localTransformer.name} (${localTransformer.id})`
+          : localTransformer.name
+        : isBuilding
+          ? 'Local Street DT'
+          : 'Downstream street transformer',
+      meta: streetMeta,
+      coordinates: localTransformer ? localTransformer.coordinates : null,
+      zoom: 16.4,
+      current: !isBuilding && stageForAsset(clickedNode) === 6,
+      node: localTransformer
+    });
+    if (isBuilding) {
+      addStage(7, 'DESTINATION (415 V SERVICE)', {
+        name: `${subject.id} · ${subject.classification}`,
+        meta: `${subject.loadKw} kW · ${subject.meterStatus} · ${subject.connection || '415 V service'}`,
+        coordinates: subject.coordinates,
+        zoom: 16.4,
+        current: true
+      });
+    } else if (clickedNode && (clickedNode.kind === 'street_dt' || clickedNode.kind === 'ward_dt')) {
+      const homes = connector.getBuildingsForStreetDt(clickedNode.id);
+      const sample = homes.length ? homes[0] : null;
+      addStage(7, 'DESTINATION (415 V SERVICE)', {
+        name: sample
+          ? `${sample.id} · ${sample.classification}`
+          : `${clickedNode.connectedHomes || homes.length} downstream homes`,
+        meta: sample
+          ? `${sample.loadKw} kW · ${sample.meterStatus} · served by ${clickedNode.id}`
+          : `Load ${clickedNode.loadPct || '—'}% · ${homes.length} wired in view`,
+        coordinates: sample ? sample.coordinates : clickedNode.coordinates,
+        zoom: 16.4,
+        current: false
+      });
+    } else {
+      const streetDts = connector.getStreetDts();
+      let homesCount = 0;
+      let streetCount = 0;
+      let sample = null;
+      for (let i = 0; i < streetDts.length; i += 1) {
+        const rec = streetDts[i];
+        const t = topology.traceUpstream(rec.id);
+        if (!t || !clickedNode || !t.chain.includes(clickedNode.id)) continue;
+        streetCount += 1;
+        const homes = connector.getBuildingsForStreetDt(rec.id);
+        homesCount += homes.length;
+        if (!sample && homes.length) sample = homes[0];
+      }
+      addStage(7, 'DESTINATION (415 V SERVICE)', {
+        name: sample
+          ? `${sample.id} · ${sample.classification}`
+          : `${homesCount} downstream 415 V homes`,
+        meta: `${streetCount} Street DTs in view · ${homesCount} wired homes · 415 V service`,
+        coordinates: sample ? sample.coordinates : clickedNode ? clickedNode.coordinates : null,
+        zoom: 16.4,
+        current: !isBuilding && stageForAsset(clickedNode) === 7
+      });
+    }
+    const destination = stages[6] || null;
+    let homeTarget = null;
+    if (isBuilding) {
+      homeTarget = { coordinates: subject.coordinates, zoom: 16.4 };
+    } else if (destination && destination.clickable && destination.coordinates) {
+      homeTarget = { coordinates: destination.coordinates, zoom: 16.4 };
+    }
+    return { stages, trace: trace || null, homeTarget };
+  }
+
+  function appendJourneyPipeline(card, model) {
+    if (!model || !model.stages || !model.stages.length) return;
     const section = document.createElement('section');
-    section.className = 'trace-chain-block';
+    section.className = 'journey-block';
     const head = document.createElement('div');
-    head.className = 'trace-chain-head';
+    head.className = 'journey-head';
     const title = document.createElement('h3');
-    title.textContent = opts.title || '6-Tier Upstream Supply Chain';
+    title.textContent = 'Production → Home Journey';
     const meta = document.createElement('span');
-    meta.textContent = `${trace.hopsCount || 0} hops → ${trace.rootName || 'source'}`;
+    meta.textContent = '7-stage live pipeline';
     head.append(title, meta);
     const list = document.createElement('ol');
-    list.className = 'trace-chain';
-    const addItem = (tierLabel, role, name, detail, kindClass) => {
+    list.className = 'journey-pipeline';
+    model.stages.forEach((stage) => {
       const item = document.createElement('li');
-      item.className = `trace-chain__item ${kindClass || ''}`.trim();
-      const tier = document.createElement('span');
-      tier.className = 'trace-chain__tier';
-      tier.textContent = tierLabel;
+      item.className = `journey-stage${stage.current ? ' is-current' : ''}${stage.clickable ? ' is-clickable' : ''}`;
+      item.dataset.stage = String(stage.index);
+      if (stage.coordinates) {
+        item.dataset.lng = String(stage.coordinates[0]);
+        item.dataset.lat = String(stage.coordinates[1]);
+        item.dataset.zoom = String(stage.zoom || 15);
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'journey-stage__btn';
+      button.disabled = !stage.clickable;
+      button.title = stage.clickable ? `Fly to ${stage.name}` : stage.label;
+      const num = document.createElement('span');
+      num.className = 'journey-stage__num';
+      num.textContent = String(stage.index);
       const body = document.createElement('span');
-      body.className = 'trace-chain__body';
-      const strong = document.createElement('strong');
-      strong.textContent = name;
-      const em = document.createElement('em');
-      em.textContent = detail ? `${role} · ${detail}` : role;
-      body.append(strong, em);
-      item.append(tier, body);
+      body.className = 'journey-stage__body';
+      const label = document.createElement('span');
+      label.className = 'journey-stage__label';
+      label.textContent = stage.label;
+      const name = document.createElement('strong');
+      name.className = 'journey-stage__name';
+      name.textContent = stage.name;
+      const detail = document.createElement('em');
+      detail.className = 'journey-stage__meta';
+      detail.textContent = stage.meta || '';
+      body.append(label, name, detail);
+      button.append(num, body);
+      item.appendChild(button);
       list.appendChild(item);
-    };
-    if (opts.dropLabel) {
-      addItem('T6', opts.dropLabel.role, opts.dropLabel.name, opts.dropLabel.detail, 'is-drop');
-    }
-    const nodes = (trace.chainNodes || []).slice();
-    if (opts.leafFirst === false) nodes.reverse();
-    nodes.forEach((node) => {
-      addItem(
-        `T${Math.max(1, Number(node.tier || 1))}`,
-        chainRoleLabel(node),
-        node.name,
-        node.voltage || '',
-        Number(node.tier) === 1 ? 'is-root' : ''
-      );
     });
     section.append(head, list);
     card.appendChild(section);
@@ -2099,6 +2944,7 @@
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'trace-clear-btn';
+    button.dataset.clearTrace = 'true';
     button.textContent = 'Clear Path Trace';
     button.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -2124,27 +2970,136 @@
     return ry > 0.5 ? 'bottom' : 'top';
   }
 
+  function ensurePopupInView() {
+    if (!map || !activePopup || state.journeyFitting) return;
+    const element = activePopup.getElement();
+    if (!element) return;
+    const rect = element.getBoundingClientRect();
+    const canvas = map.getCanvas();
+    const width = canvas.clientWidth || window.innerWidth;
+    const height = canvas.clientHeight || window.innerHeight;
+    const margin = 10;
+    let dx = 0;
+    let dy = 0;
+    if (rect.bottom > height - margin) dy = rect.bottom - (height - margin);
+    else if (rect.top < margin) dy = -(margin - rect.top);
+    if (rect.right > width - margin) dx = rect.right - (width - margin);
+    else if (rect.left < margin) dx = -(margin - rect.left);
+    if (dx !== 0 || dy !== 0) {
+      try {
+        map.panBy([dx, dy], { duration: 0 });
+      } catch (error) {
+        // Auto-pan is best-effort.
+      }
+    }
+  }
+
+  function schedulePopupFit() {
+    window.requestAnimationFrame(() => {
+      ensurePopupInView();
+      window.setTimeout(ensurePopupInView, 40);
+    });
+  }
+
+  function flyToJourneyPoint(lng, lat, zoom) {
+    if (!map || !Number.isFinite(lng) || !Number.isFinite(lat)) return false;
+    setActivePreset(null);
+    const camera = {
+      center: [lng, lat],
+      zoom: Math.max(10.8, Math.min(17.5, Number(zoom) || 15.5)),
+      pitch: Math.max(46, map.getPitch()),
+      bearing: map.getBearing() || -12,
+      essential: true
+    };
+    if (reduceMotion.matches) map.jumpTo(camera);
+    else map.flyTo({ ...camera, duration: 1300 });
+    emit('journeystage', { center: [lng, lat], zoom: camera.zoom });
+    return true;
+  }
+
+  function flyBackToHome(coordinates, info) {
+    if (!map || !coordinates) return false;
+    setActivePreset(null);
+    const camera = {
+      center: coordinates,
+      zoom: info ? 16.4 : Math.max(map.getZoom(), 15.8),
+      pitch: 56,
+      bearing: info ? -18 : map.getBearing(),
+      essential: true
+    };
+    if (reduceMotion.matches) map.jumpTo(camera);
+    else map.flyTo({ ...camera, duration: 1300 });
+    return true;
+  }
+
+  function bindCardActions(card, context) {
+    card.querySelectorAll('.journey-stage.is-clickable').forEach((item) => {
+      const button = item.querySelector('.journey-stage__btn');
+      if (!button) return;
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        flyToJourneyPoint(
+          Number(item.dataset.lng),
+          Number(item.dataset.lat),
+          Number(item.dataset.zoom)
+        );
+      });
+    });
+    const journeyBtn = card.querySelector('[data-fly-journey]');
+    if (journeyBtn) {
+      journeyBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const id = context && context.buildingInfo
+          ? context.buildingInfo.id
+          : context && context.asset
+            ? context.asset.id
+            : null;
+        if (id) flyToPowerJourney(id);
+      });
+    }
+    const homeBtn = card.querySelector('[data-zoom-home]');
+    if (homeBtn) {
+      homeBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const info = context && context.buildingInfo ? context.buildingInfo : null;
+        if (info) flyBackToHome(info.coordinates, info);
+        else if (card.dataset.homeLng && card.dataset.homeLat) {
+          const zoom = Number(card.dataset.homeZoom) || 16.4;
+          if (map) {
+            setActivePreset(null);
+            const camera = {
+              center: [Number(card.dataset.homeLng), Number(card.dataset.homeLat)],
+              zoom,
+              pitch: 56,
+              bearing: -18,
+              essential: true
+            };
+            if (reduceMotion.matches) map.jumpTo(camera);
+            else map.flyTo({ ...camera, duration: 1300 });
+          }
+        } else if (context && context.asset && context.asset.coordinates) {
+          flyBackToHome(context.asset.coordinates, null);
+        }
+      });
+    }
+  }
+
   function createAssetCard(asset, trace) {
     const card = document.createElement('article');
     card.className = 'asset-card';
     card.style.setProperty('--tone', TONE_BY_CATEGORY[asset.category] || 'var(--accent)');
-
     const head = document.createElement('header');
     head.className = 'asset-card__head';
-
     const kicker = document.createElement('p');
     kicker.className = 'asset-card__kicker';
     kicker.textContent = asset.kindLabel || asset.category || 'Grid Asset';
-
     const title = document.createElement('h2');
     title.className = 'asset-card__title';
     title.textContent = asset.name || asset.id;
-
     head.append(kicker, title);
 
     const rows = document.createElement('dl');
     rows.className = 'asset-card__rows';
-
     function addRow(label, value, options) {
       const row = document.createElement('div');
       row.className = 'asset-row';
@@ -2157,14 +3112,10 @@
       row.append(term, detail);
       rows.appendChild(row);
     }
-
     addRow('Asset ID', asset.id, { mono: true });
     addRow('Type', asset.kindLabel || asset.category || 'Grid asset');
-    addRow('Voltage Class', asset.voltage || '—');
-    addRow('Rated Capacity', asset.capacity || '—');
+    addRow('Rating', [asset.voltage, asset.capacity].filter(Boolean).join(' · ') || '—');
     if (asset.zoneName) addRow('GCC Zone', `${asset.zoneId || ''} · ${asset.zoneName}`.trim());
-    if (asset.operator) addRow('Operator', asset.operator);
-
     const sensor = document.createElement('span');
     const metered = String(asset.sensorStatus || '').startsWith('Metered');
     sensor.className = `sensor-pill ${metered ? 'is-metered' : 'is-unmetered'}`;
@@ -2173,31 +3124,41 @@
     dot.setAttribute('aria-hidden', 'true');
     sensor.append(dot, document.createTextNode(asset.sensorStatus || 'Unmetered — M4 WLS'));
     addRow('Sensor Status', sensor);
-
-    addRow(
-      'Coordinates',
-      `${Number(asset.lat).toFixed(4)}° N, ${Number(asset.lng).toFixed(4)}° E`,
-      { mono: true }
-    );
-    if (asset.osmName || asset.osm) {
-      addRow('OSM Record', `${asset.osmId || 'OpenStreetMap'} · ${asset.osmName || asset.name}`);
-    }
-
     card.append(head, rows);
-    if (trace && (trace.chainNodes || []).length) {
-      appendTraceSection(card, trace, {
-        title: 'Upstream Supply Chain',
-        leafFirst: false
-      });
+
+    const model = trace ? buildJourneyModel(asset, trace) : null;
+    if (model) appendJourneyPipeline(card, model);
+    if (model) {
+      if (model.homeTarget) {
+        card.dataset.homeLng = String(model.homeTarget.coordinates[0]);
+        card.dataset.homeLat = String(model.homeTarget.coordinates[1]);
+        card.dataset.homeZoom = String(model.homeTarget.zoom || 16.4);
+      }
+      const actions = document.createElement('div');
+      actions.className = 'journey-actions';
+      const flyBtn = document.createElement('button');
+      flyBtn.type = 'button';
+      flyBtn.className = 'journey-btn journey-btn--primary';
+      flyBtn.dataset.flyJourney = 'true';
+      flyBtn.textContent = 'Fly Full Journey (Plant → Asset)';
+      actions.appendChild(flyBtn);
+      if (model.homeTarget) {
+        const homeBtn = document.createElement('button');
+        homeBtn.type = 'button';
+        homeBtn.className = 'journey-btn';
+        homeBtn.dataset.zoomHome = 'true';
+        homeBtn.textContent = 'Zoom Back to Home';
+        actions.appendChild(homeBtn);
+      }
+      card.appendChild(actions);
     }
 
     const foot = document.createElement('footer');
     foot.className = 'asset-card__foot';
     const status = document.createElement('span');
     status.textContent = asset.status || 'Mapped asset';
-    if (trace) {
-      foot.append(status, makeClearButton());
-    } else {
+    if (trace) foot.append(status, makeClearButton());
+    else {
       const datum = document.createElement('span');
       datum.textContent = 'WGS 84';
       foot.append(status, datum);
@@ -2210,7 +3171,6 @@
     const card = document.createElement('article');
     card.className = 'asset-card asset-card--building';
     card.style.setProperty('--tone', info.metered ? 'var(--cobalt)' : 'var(--green)');
-
     const head = document.createElement('header');
     head.className = 'asset-card__head';
     const kicker = document.createElement('p');
@@ -2235,14 +3195,11 @@
       row.append(term, detail);
       rows.appendChild(row);
     }
-
     addRow('Building ID', info.id, { mono: true });
     addRow(
-      'Footprint Area',
-      `${Number(info.areaM2).toLocaleString()} m² · ${info.heightM} m (${info.floors} fl)`
+      'Size / Load',
+      `${Number(info.areaM2).toLocaleString()} m² · ${info.heightM} m · ${info.loadKw} kW`
     );
-    addRow('Estimated Load', `${info.loadKw} kW`);
-
     const sensor = document.createElement('span');
     sensor.className = `sensor-pill ${info.metered ? 'is-metered' : 'is-unmetered'}`;
     const dot = document.createElement('span');
@@ -2250,23 +3207,29 @@
     dot.setAttribute('aria-hidden', 'true');
     sensor.append(dot, document.createTextNode(info.meterStatus));
     addRow('Meter Tier', sensor);
-
-    addRow(
-      'Serving Ward DT',
-      `${info.dtId || '—'} · ${info.dtZone || ''} (${info.dtDistanceM} m)`
-    );
+    const servingLabel = info.streetDtId
+      ? `${info.streetDtId} · ${info.streetDtKva} kVA${info.streetDtDistanceM !== null && info.streetDtDistanceM !== undefined ? ' · ' + info.streetDtDistanceM + ' m' : ''}`
+      : `${info.dtId || '—'} · ${info.kva || 250} kVA${info.dtDistanceM ? ' · ' + info.dtDistanceM + ' m' : ''}`;
+    addRow('Transformer', servingLabel);
     addRow('415 V Connection', info.connection || '415 V street main');
-
     card.append(head, rows);
-    appendTraceSection(card, info.trace, {
-      title: '6-Tier Upstream Supply Chain',
-      dropLabel: {
-        role: 'Service Drop',
-        name: '415 V Building Drop',
-        detail: `${info.connection || '415 V street main'} · ${info.loadKw} kW`
-      },
-      leafFirst: true
-    });
+
+    const model = buildJourneyModel(info, info.trace);
+    appendJourneyPipeline(card, model);
+    const actions = document.createElement('div');
+    actions.className = 'journey-actions';
+    const flyBtn = document.createElement('button');
+    flyBtn.type = 'button';
+    flyBtn.className = 'journey-btn journey-btn--primary';
+    flyBtn.dataset.flyJourney = 'true';
+    flyBtn.textContent = 'Fly Full Journey (Plant → Home)';
+    const homeBtn = document.createElement('button');
+    homeBtn.type = 'button';
+    homeBtn.className = 'journey-btn';
+    homeBtn.dataset.zoomHome = 'true';
+    homeBtn.textContent = 'Zoom Back to Home';
+    actions.append(flyBtn, homeBtn);
+    card.appendChild(actions);
 
     const foot = document.createElement('footer');
     foot.className = 'asset-card__foot';
@@ -2274,6 +3237,7 @@
     status.textContent = `Path traced · ${info.trace ? info.trace.hopsCount : 0} hops`;
     foot.append(status, makeClearButton());
     card.appendChild(foot);
+    bindCardActions(card, { buildingInfo: info });
     return card;
   }
 
@@ -2301,14 +3265,69 @@
     if (hadPopup) emit('popupclose', {});
   }
 
-  function openAssetPopup(asset) {
-    if (!asset || !map) return;
+  function normaliseAsset(asset) {
+    if (!asset) return null;
+    const coords =
+      asset.coordinates && asset.coordinates.length === 2
+        ? asset.coordinates
+        : [asset.lng, asset.lat];
+    return {
+      ...asset,
+      id: String(asset.id || asset.assetId),
+      coordinates: coords,
+      lng: coords[0],
+      lat: coords[1]
+    };
+  }
+
+  function openAssetPopup(rawAsset) {
+    if (!rawAsset || !map) return;
+    const asset = normaliseAsset(rawAsset);
     dismissPopup();
     closePopup();
     state.selectedAssetId = asset.id;
     applySelectionVisuals(asset.id);
     let traceResult = null;
-    if (topology.nodes.has(asset.id) || topology.ties.has(asset.id)) {
+    const node = topology.getNode(asset.id);
+    if (node && node.kind === 'street_dt') {
+      const trace = topology.traceUpstream(asset.id);
+      if (trace) {
+        const feed = connector.getStreetDtFeed(asset.id);
+        const lineFeatures = trace.segments.features.slice();
+        const feedFeatures =
+          feed && feed.features && Array.isArray(feed.features.features)
+            ? feed.features.features
+            : [];
+        feedFeatures.forEach((feature) => {
+          if (feature.geometry && feature.geometry.type === 'LineString') {
+            lineFeatures.push(feature);
+          }
+        });
+        setTraceSource(
+          { type: 'FeatureCollection', features: lineFeatures },
+          trace.segments.features
+        );
+        state.tracedNodeId = trace.nodeId;
+        state.tracedBuildingId = null;
+        state.lastTrace = trace;
+        traceResult = {
+          nodeId: trace.nodeId,
+          requestedId: asset.id,
+          hops: trace.hopsCount,
+          segments: trace.segments.features.length,
+          chain: trace.chain.slice(),
+          chainNodes: trace.chainNodes,
+          rootId: trace.rootId,
+          rootName: trace.rootName,
+          reachesBulk400kV: trace.reachesBulk400kV,
+          hopsDetail: trace.hops,
+          traceType: trace.traceType || 'street-dt',
+          lengthM: trace.lengthM || 0,
+          servedHomes: feed && Array.isArray(feed.homes) ? feed.homes.length : 0
+        };
+        emit('trace', { ...traceResult });
+      }
+    } else if (topology.nodes.has(asset.id) || topology.ties.has(asset.id)) {
       traceResult = traceUpstream(asset.id);
     }
 
@@ -2316,12 +3335,15 @@
       offset: 12,
       anchor: choosePopupAnchor(asset.coordinates),
       closeButton: true,
-      className: 'gm-popup',
-      maxWidth: '342px',
+      className: 'gm-popup gm-popup--journey',
+      maxWidth: '356px',
       focusAfterOpen: false
     });
-    popup.setLngLat(asset.coordinates).setDOMContent(createAssetCard(asset, traceResult)).addTo(map);
+    const card = createAssetCard(asset, traceResult);
+    bindCardActions(card, { asset });
+    popup.setLngLat(asset.coordinates).setDOMContent(card).addTo(map);
     activePopup = popup;
+    schedulePopupFit();
     popup.on('close', () => {
       if (activePopup === popup) {
         activePopup = null;
@@ -2348,12 +3370,13 @@
       offset: 12,
       anchor: choosePopupAnchor(info.coordinates),
       closeButton: true,
-      className: 'gm-popup gm-popup--building',
-      maxWidth: '352px',
+      className: 'gm-popup gm-popup--building gm-popup--journey',
+      maxWidth: '360px',
       focusAfterOpen: false
     });
     popup.setLngLat(info.coordinates).setDOMContent(createBuildingCard(info)).addTo(map);
     activePopup = popup;
+    schedulePopupFit();
     popup.on('close', () => {
       if (activePopup === popup) {
         activePopup = null;
@@ -2370,6 +3393,9 @@
     if (!map) return null;
     const layers = [
       'grid-tie-labels',
+      'grid-street-dt-markers',
+      'grid-street-dt-labels',
+      'grid-street-dt-3d',
       'grid-asset-markers',
       'grid-dt-nodes',
       'grid-asset-labels'
@@ -2384,10 +3410,127 @@
     for (let i = 0; i < hits.length; i += 1) {
       const properties = hits[i].properties || {};
       const id = String(properties.assetId || properties.id || '');
-      const asset = assetById.get(id);
-      if (asset) return asset;
+      const asset = assetById.get(id) || topology.getNode(id);
+      if (asset) return normaliseAsset(asset);
     }
     return null;
+  }
+
+  function flyToPowerJourney(assetOrBuildingId) {
+    if (!map) return null;
+    const rawId = assetOrBuildingId || state.selectedBuildingId || state.selectedAssetId;
+    if (!rawId) return null;
+    const id = String(rawId);
+    let buildingInfo = connector.getBuildingInfoById(id);
+    if (!buildingInfo) {
+      const listed = connector
+        .getBuildings()
+        .find((item) => item.id === id || item.buildingId === id);
+      if (listed) buildingInfo = connector.getBuildingInfoById(listed.id) || listed;
+    }
+    let asset = null;
+    let traceFeatures = [];
+    state.journeyFitting = true;
+    window.setTimeout(() => {
+      state.journeyFitting = false;
+      ensurePopupInView();
+    }, 2100);
+    if (buildingInfo) {
+      if (state.selectedBuildingId !== buildingInfo.id || !activePopup) {
+        openBuildingPopup(buildingInfo);
+      } else {
+        setTraceSource(connector.getBuildingTrace(buildingInfo));
+      }
+      traceFeatures = connector.getBuildingTrace(buildingInfo).features.slice();
+    } else {
+      asset = assetById.get(id) || topology.getNode(id);
+      if (!asset) {
+        state.journeyFitting = false;
+        return null;
+      }
+      if (state.selectedAssetId !== id || !activePopup) {
+        openAssetPopup(asset);
+      }
+      const trace = topology.traceUpstream(id);
+      if (trace) traceFeatures = trace.segments.features.slice();
+    }
+    let minLng = Infinity;
+    let minLat = Infinity;
+    let maxLng = -Infinity;
+    let maxLat = -Infinity;
+    traceFeatures.forEach((feature) => {
+      const coords =
+        feature.geometry && feature.geometry.type === 'LineString'
+          ? feature.geometry.coordinates
+          : [];
+      coords.forEach((pt) => {
+        if (pt[0] < minLng) minLng = pt[0];
+        if (pt[0] > maxLng) maxLng = pt[0];
+        if (pt[1] < minLat) minLat = pt[1];
+        if (pt[1] > maxLat) maxLat = pt[1];
+      });
+    });
+    const fallbackCoord = buildingInfo
+      ? buildingInfo.coordinates
+      : asset && asset.coordinates
+        ? asset.coordinates
+        : null;
+    if (!Number.isFinite(minLng) && fallbackCoord) {
+      minLng = fallbackCoord[0];
+      maxLng = fallbackCoord[0];
+      minLat = fallbackCoord[1];
+      maxLat = fallbackCoord[1];
+    }
+    if (!Number.isFinite(minLng)) return null;
+    const narrow = window.innerWidth <= 760;
+    const pad = {
+      top: narrow ? 94 : 116,
+      bottom: narrow ? 110 : 110,
+      left: narrow ? 22 : state.sidebarCollapsed ? 70 : 370,
+      right: narrow ? 22 : 74
+    };
+    const span = Math.max(maxLng - minLng, maxLat - minLat);
+    if (span < 0.00012) {
+      const camera = {
+        center: [(minLng + maxLng) / 2, (minLat + maxLat) / 2],
+        zoom: 14.4,
+        pitch: 48,
+        bearing: -12,
+        essential: true
+      };
+      if (reduceMotion.matches) map.jumpTo(camera);
+      else map.flyTo({ ...camera, duration: 1500 });
+    } else {
+      const bounds = [
+        [minLng, minLat],
+        [maxLng, maxLat]
+      ];
+      try {
+        map.fitBounds(bounds, {
+          padding: pad,
+          maxZoom: 14.6,
+          duration: 1800,
+          pitch: 46,
+          bearing: -12,
+          essential: true
+        });
+      } catch (error) {
+        map.fitBounds(bounds, { padding: pad, maxZoom: 14.6, duration: 1600 });
+      }
+    }
+    const result = {
+      ok: true,
+      id,
+      buildingId: buildingInfo ? buildingInfo.id : null,
+      assetId: asset ? asset.id : null,
+      segments: traceFeatures.length,
+      bounds: [
+        [minLng, minLat],
+        [maxLng, maxLat]
+      ]
+    };
+    emit('journeyfly', result);
+    return result;
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -2461,12 +3604,32 @@
     return true;
   }
 
+  function flyToFlowStage(stageKey) {
+    const cameraSpec = FLOW_STAGE_CAMERAS[stageKey];
+    if (!cameraSpec || !map) return false;
+    setActivePreset(null);
+    closePopup();
+    flowStageButtons.forEach((button) => {
+      button.classList.toggle('is-active', button.dataset.flowStage === stageKey);
+    });
+    const camera = { ...cameraSpec, essential: true };
+    if (reduceMotion.matches) map.jumpTo(camera);
+    else map.flyTo({ ...camera, duration: 1550 });
+    emit('flowstage', { stage: stageKey });
+    return true;
+  }
+
   function selectAsset(assetId, options) {
-    const asset = assetById.get(assetId);
+    const asset = assetById.get(assetId) || normaliseAsset(topology.getNode(assetId));
     if (!asset || !map || !state.mapReady) return false;
     const opts = options || {};
     if (opts.fly) {
-      const detailZoom = ['ward_dt', 'distribution_xfm'].includes(asset.category) ? 15.6 : 14.4;
+      const detailZoom =
+        asset.category === 'street_dt' || asset.kind === 'street_dt'
+          ? 16.4
+          : ['ward_dt', 'distribution_xfm'].includes(asset.category)
+            ? 15.6
+            : 14.4;
       const camera = {
         center: asset.coordinates,
         zoom: Math.min(16.2, Math.max(map.getZoom(), detailZoom)),
@@ -2481,7 +3644,7 @@
       openAssetPopup(asset);
     } else {
       applySelectionVisuals(asset.id);
-      if (topology.nodes.has(asset.id)) traceUpstream(asset.id);
+      if (topology.getNode(asset.id)) traceUpstream(asset.id);
     }
     return true;
   }
@@ -2602,21 +3765,53 @@
     const live = connector.getStats();
     state.liveBuildingStats = live;
     if (inventoryWiredEl) {
-      inventoryWiredEl.textContent = `Live Viewport Buildings Wired: ${live.viewportBuildingsWired || 0}`;
+      const wired = Number(live.viewportBuildingsWired || 0).toLocaleString();
+      const dtCount = Number(live.streetDtsActive || 0);
+      inventoryWiredEl.textContent = `Live Viewport: ${wired} Homes Wired · ${dtCount} Street DTs Active`;
     }
     const card = document.getElementById('inventoryCard');
     if (card) {
       card.dataset.buildingsWired = String(live.viewportBuildingsWired || 0);
+      card.dataset.streetDts = String(live.streetDtsActive || 0);
       card.dataset.metered = String(live.meteredCount || 0);
       card.dataset.unmetered = String(live.unmeteredCount || 0);
+      const quadrants = live.quadrantCounts || [0, 0, 0, 0];
+      card.dataset.quadrants = quadrants.join(',');
     }
     if (data) data.liveBuildingDrops = live.viewportBuildingsWired || 0;
+  }
+
+  function updateFlow11kvSource() {
+    const source = map && map.getSource('grid-flow-11kv');
+    if (!source) return;
+    const static11 = (dist.edges.features || []).filter(
+      (feature) => String((feature.properties || {}).voltage) === '11'
+    );
+    const spurs =
+      state.lastSpurs && Array.isArray(state.lastSpurs.features) ? state.lastSpurs.features : [];
+    source.setData({ type: 'FeatureCollection', features: [...static11, ...spurs] });
+  }
+
+  function handleSpursUpdate(spurCollection) {
+    state.lastSpurs = spurCollection || EMPTY_FC;
+    updateFlow11kvSource();
   }
 
   function handleBuildingsUpdate(stats) {
     state.liveBuildingStats = stats;
     updateInventoryCard();
     emit('buildingswired', stats);
+  }
+
+  function setFlowAnimation(enabled) {
+    const next = Boolean(enabled);
+    if (state.layers.flow === next) return state.layers.flow;
+    state.layers.flow = next;
+    applyLayerVisibility();
+    syncLayerUI();
+    syncFlowAnimations();
+    emit('layerchange', { layer: 'flow', visible: next, layers: { ...state.layers } });
+    return state.layers.flow;
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -2634,20 +3829,25 @@
   function setAssetState(id, status) {
     if (!id) return false;
     const assetId = String(id);
-    if (!topology.nodes.has(assetId) && !topology.ties.has(assetId)) return false;
+    const streetNode = topology.getNode(assetId);
+    if (!topology.nodes.has(assetId) && !topology.ties.has(assetId) && !streetNode) return false;
     const normalised = normaliseStatus(status);
     if (normalised === 'normal') state.assetStates.delete(assetId);
     else state.assetStates.set(assetId, normalised);
-    if (map && map.getSource('grid-network-nodes')) {
+    const sources = [];
+    if (topology.nodes.has(assetId) || topology.ties.has(assetId)) sources.push('grid-network-nodes');
+    if (streetNode && streetNode.kind === 'street_dt') sources.push('grid-street-dt-nodes');
+    sources.forEach((sourceId) => {
+      if (!map || !map.getSource(sourceId)) return;
       try {
         map.setFeatureState(
-          { source: 'grid-network-nodes', id: assetId },
+          { source: sourceId, id: assetId },
           { status: normalised === 'normal' ? null : normalised }
         );
       } catch (error) {
-        console.warn('[GRIDMIND] setAssetState feature-state failed', error);
+        // Feature state is a best-effort Step-3 hook.
       }
-    }
+    });
     emit('assetstate', { id: assetId, status: normalised });
     return true;
   }
@@ -2691,6 +3891,10 @@
       viewportBuildingsWired: live.viewportBuildingsWired,
       meteredBuildingMeters: live.meteredCount,
       unmeteredBuildingMeters: live.unmeteredCount,
+      streetDtsActive: live.streetDtsActive || 0,
+      streetMains: live.streetMains || 0,
+      quadrantCounts: live.quadrantCounts || [0, 0, 0, 0],
+      flowAnimation: state.layers.flow,
       meterSplitPercent: {
         metered: live.meteredPercent,
         unmetered: Math.round((100 - live.meteredPercent) * 10) / 10
@@ -2710,14 +3914,15 @@
   // Public API
   // ───────────────────────────────────────────────────────────────────────────
   const api = {
-    version: '6.2-step02',
+    version: '6.2-step02.5',
     map: null,
     data,
     distribution: dist,
     topology,
     connector,
     assets: ASSET_LIST,
-    getAsset: (id) => assetById.get(id) || null,
+    getAsset: (id) =>
+      assetById.get(id) || normaliseAsset(topology.getNode(String(id || ''))) || null,
     selectAsset,
     closePopup,
     openBuildingPopup,
@@ -2739,6 +3944,10 @@
     setEdgeState,
     traceUpstream,
     clearTrace,
+    setFlowAnimation,
+    getFlowAnimation: () => state.layers.flow,
+    flyToPowerJourney,
+    flyToFlowStage,
     getNetworkStats,
     getState: () => ({
       theme: state.theme,
@@ -2749,6 +3958,7 @@
       selectedBuildingId: state.selectedBuildingId,
       tracedNodeId: state.tracedNodeId,
       tracedBuildingId: state.tracedBuildingId,
+      flowAnimation: state.layers.flow,
       liveBuildingStats: connector.getStats(),
       mapReady: state.mapReady,
       styleReady: state.styleReady
@@ -2786,6 +3996,17 @@
     presetButtons.forEach((button) => {
       button.addEventListener('click', () => goToPreset(button.dataset.preset));
     });
+    flowStageButtons.forEach((button) => {
+      button.addEventListener('click', () => flyToFlowStage(button.dataset.flowStage));
+    });
+    if (flowStripToggle && flowStripEl) {
+      flowStripToggle.addEventListener('click', () => {
+        const open = !flowStripEl.classList.contains('is-open');
+        flowStripEl.classList.toggle('is-open', open);
+        flowStripToggle.setAttribute('aria-expanded', String(open));
+        if (flowStripTrack) flowStripTrack.setAttribute('aria-hidden', String(!open));
+      });
+    }
     if (sidebarToggle) {
       sidebarToggle.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
     }
@@ -2846,6 +4067,11 @@
     syncLayerUI();
     syncThemeButtons();
     setSidebarCollapsed(window.innerWidth <= 760, { manageFocus: false });
+    if (flowStripEl && window.innerWidth <= 760) {
+      flowStripEl.classList.remove('is-open');
+      if (flowStripToggle) flowStripToggle.setAttribute('aria-expanded', 'false');
+      if (flowStripTrack) flowStripTrack.setAttribute('aria-hidden', 'true');
+    }
     updateInventoryCard();
   }
 
@@ -2952,10 +4178,32 @@
     });
 
     if (typeof reduceMotion.addEventListener === 'function') {
-      reduceMotion.addEventListener('change', syncPulseAnimation);
+      reduceMotion.addEventListener('change', syncFlowAnimations);
     }
 
-    connector.attach(map, { onUpdate: handleBuildingsUpdate });
+    map.on('movestart', () => {
+      flowAnim.interacting = true;
+      if (flowAnim.raf) {
+        window.cancelAnimationFrame(flowAnim.raf);
+        flowAnim.raf = 0;
+      }
+    });
+    map.on('moveend', () => {
+      flowAnim.interacting = false;
+      syncFlowAnimations();
+    });
+    map.on('idle', () => {
+      flowAnim.interacting = false;
+      syncFlowAnimations();
+    });
+    document.addEventListener('visibilitychange', () => {
+      syncFlowAnimations();
+    });
+
+    connector.attach(map, {
+      onUpdate: handleBuildingsUpdate,
+      onSpurs: handleSpursUpdate
+    });
 
     loadTimeout = window.setTimeout(() => {
       if (!state.mapReady) {

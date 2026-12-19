@@ -103,6 +103,8 @@
   const nodes = new Map();
   const edges = new Map();
   const ties = new Map();
+  const streetDts = new Map();
+  const streetSpurs = new Map();
   const dtList = [];
   const dtGrid = new Map();
 
@@ -213,7 +215,90 @@
     return candidates[0];
   }
 
+  function makeChainNode(n) {
+    return {
+      id: n.id,
+      name: n.name,
+      label: n.label,
+      kind: n.kind,
+      kindLabel: n.kindLabel || '',
+      voltage: n.voltage,
+      tier: n.graphTier || n.tier || 0,
+      zoneId: n.zoneId || '',
+      zoneName: n.zoneName || '',
+      coordinates: n.coordinates,
+      lng: n.lng,
+      lat: n.lat,
+      capacity: n.capacity || '',
+      kva: n.kva || null,
+      loadPct: n.loadPct || null,
+      connectedHomes: n.connectedHomes || null,
+      parentId: n.parentId || null,
+      role: n.role || '',
+      operator: n.operator || ''
+    };
+  }
+
+  function traceStreetDt(id) {
+    const sd = streetDts.get(id);
+    if (!sd) return null;
+    const parentTrace = traceUpstream(sd.parentId);
+    const spur = streetSpurs.get(id);
+    const features = [];
+    const hops = [];
+    if (spur) {
+      features.push({
+        type: 'Feature',
+        id: `trace-${spur.id}`,
+        properties: {
+          ...spur.properties,
+          edgeId: spur.properties.id,
+          step: 0
+        },
+        geometry: spur.geometry
+      });
+      const parentNode = nodes.get(sd.parentId);
+      hops.push({
+        edgeId: spur.properties.id,
+        childId: sd.id,
+        parentId: sd.parentId,
+        childName: sd.name,
+        parentName: parentNode ? parentNode.name : sd.parentId,
+        voltage: '11',
+        tier: 5,
+        kind: 'street_dt_spur',
+        lengthM: spur.properties.lengthM || 0
+      });
+    }
+    if (parentTrace) {
+      parentTrace.segments.features.forEach((feature, idx) => {
+        features.push({
+          ...feature,
+          properties: { ...feature.properties, step: features.length, substep: idx }
+        });
+      });
+      parentTrace.hops.forEach((hop) => hops.push(hop));
+    }
+    const chain = [sd.id, ...(parentTrace ? parentTrace.chain : [sd.parentId])];
+    const chainNodes = [makeChainNode(sd), ...(parentTrace ? parentTrace.chainNodes : [])];
+    return {
+      nodeId: sd.id,
+      node: sd,
+      chain,
+      chainNodes,
+      hops,
+      segments: { type: 'FeatureCollection', features },
+      hopsCount: features.length,
+      rootId: parentTrace ? parentTrace.rootId : sd.parentId,
+      rootName: parentTrace ? parentTrace.rootName : '',
+      reachesBulk400kV: Boolean(parentTrace && parentTrace.reachesBulk400kV),
+      traceType: 'street-dt',
+      lengthM: hops.reduce((sum, hop) => sum + Number(hop.lengthM || 0), 0)
+    };
+  }
+
   function traceUpstream(nodeId) {
+    if (streetDts.has(nodeId)) return traceStreetDt(nodeId);
     let node = nodes.get(nodeId);
     if (!node && ties.has(nodeId)) {
       const tie = ties.get(nodeId);
@@ -246,6 +331,7 @@
           to: edge.to,
           childId,
           parentId,
+          oriented: edge.oriented || 'upstream-downstream',
           step: i
         },
         geometry: {
@@ -268,16 +354,7 @@
     const chainNodes = chain
       .map((id) => nodes.get(id))
       .filter(Boolean)
-      .map((n) => ({
-        id: n.id,
-        name: n.name,
-        label: n.label,
-        kind: n.kind,
-        voltage: n.voltage,
-        tier: n.graphTier || 0,
-        zoneName: n.zoneName || '',
-        coordinates: n.coordinates
-      }));
+      .map((n) => makeChainNode(n));
     const rootId = chain[chain.length - 1];
     const root = nodes.get(rootId);
     return {
@@ -290,8 +367,69 @@
       hopsCount: features.length,
       rootId,
       rootName: root ? root.name : rootId,
-      reachesBulk400kV: Boolean(root && (root.graphTier === 1 || root.voltage === '400 kV'))
+      reachesBulk400kV: Boolean(root && (root.graphTier === 1 || root.voltage === '400 kV')),
+      traceType: 'static',
+      lengthM: hops.reduce((sum, hop) => sum + Number(hop.lengthM || 0), 0)
     };
+  }
+
+  function setStreetDts(records) {
+    streetDts.clear();
+    streetSpurs.clear();
+    const list = Array.isArray(records) ? records : [];
+    for (let i = 0; i < list.length; i += 1) {
+      const rec = list[i];
+      if (!rec || !rec.id || !nodes.has(rec.parentId)) continue;
+      const parent = nodes.get(rec.parentId);
+      const node = {
+        ...rec,
+        assetId: rec.id,
+        kind: 'street_dt',
+        category: 'street_dt',
+        kindLabel: 'Street-Level Distribution Transformer (11 kV / 415 V)',
+        group: 'street_dt',
+        icon: 'gm-street-dt',
+        voltage: '11/0.415 kV',
+        capacity: `${rec.kva} kVA`,
+        sensorStatus: rec.metered ? 'Metered — Ecrio iota-e' : 'Unmetered — M4 WLS',
+        status: `Load ${rec.loadPct}% · ${rec.connectedHomes} homes`,
+        operator: 'TANGEDCO',
+        role: `11 kV / 415 V street transformer · fed from ${parent.name}`,
+        coordinates: [rec.lng, rec.lat],
+        graphTier: 5,
+        parentId: rec.parentId,
+        parentName: parent.name,
+        parentEdgeId: `SPUR-${rec.id}`,
+        upstreamChain: [rec.id, ...(parent.upstreamChain || [rec.parentId])],
+        osm: false,
+        source: 'derived-street-dt'
+      };
+      streetDts.set(rec.id, node);
+      if (Array.isArray(rec.spurCoordinates) && rec.spurCoordinates.length >= 2) {
+        streetSpurs.set(rec.id, {
+          type: 'Feature',
+          id: `SPUR-${rec.id}`,
+          properties: {
+            id: `SPUR-${rec.id}`,
+            assetId: rec.id,
+            name: `11 kV spur ${parent.label || parent.id} → ${rec.label || rec.id}`,
+            voltage: '11',
+            tier: 5,
+            kind: 'street_dt_spur',
+            from: rec.parentId,
+            to: rec.id,
+            lengthM: rec.spurLengthM || 0,
+            oriented: 'upstream-downstream'
+          },
+          geometry: { type: 'LineString', coordinates: rec.spurCoordinates }
+        });
+      }
+    }
+  }
+
+  function clearStreetDts() {
+    streetDts.clear();
+    streetSpurs.clear();
   }
 
   function countBy(list, key) {
@@ -340,6 +478,7 @@
       edgesByVoltage: countBy(edgeList, 'voltage'),
       edgesByKind: countBy(edgeList, 'kind'),
       osmByTier: stats.osmByTier || {},
+      liveStreetDts: streetDts.size,
       osm: (dist.meta && dist.meta.overpass && dist.meta.overpass.osm) || {},
       overpass: {
         status: dist.meta && dist.meta.overpass ? dist.meta.overpass.status : 'fallback',
@@ -351,7 +490,7 @@
   }
 
   function getNode(id) {
-    return nodes.get(id) || null;
+    return nodes.get(id) || streetDts.get(id) || null;
   }
 
   function getEdge(id) {
@@ -385,6 +524,8 @@
     edges,
     ties,
     dtList,
+    streetDts,
+    streetSpurs,
     zones: dist.zones || [],
     pointInBoundary,
     isInside: pointInBoundary,
@@ -393,6 +534,11 @@
     localDistanceMeters,
     nearestDT,
     traceUpstream,
+    setStreetDts,
+    clearStreetDts,
+    getStreetDts: () => Array.from(streetDts.values()),
+    getStreetDt: (id) => streetDts.get(id) || null,
+    getStreetSpur: (id) => streetSpurs.get(id) || null,
     getNetworkStats,
     getNode,
     getEdge,
