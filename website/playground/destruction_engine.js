@@ -602,6 +602,162 @@
         hotSpotC: 74,
         oilC: 58
       }
+    },
+    {
+      id: 'single_phasing',
+      label: 'Single-Phasing (Blown HV Fuse)',
+      filter: 'short',
+      mode: 'brownout',
+      physics: 'single_phase',
+      base: {
+        vR: 0,
+        vY: 0.95,
+        vB: 0.93,
+        voltagePu: 0.6266667,
+        powerScale: 1.1,
+        currentScale: 1.72,
+        phaseCurrentScale: { r: 0, y: 1, b: 0.98, n: 0.65 },
+        imbalancePct: 45,
+        hotSpotC: 112,
+        oilC: 84,
+        thdI: 6.8,
+        thdV: 3.4,
+        pf: 0.9
+      }
+    },
+    {
+      id: 'ferroresonance',
+      label: 'Ferroresonance Surge',
+      filter: 'short',
+      mode: 'brownout',
+      physics: 'ferro',
+      base: {
+        vR: 1.86,
+        vY: 1.52,
+        vB: 0.68,
+        voltagePu: 1.3533333,
+        powerScale: 1.04,
+        currentScale: 1.28,
+        imbalancePct: 46,
+        thdI: 21.5,
+        thdV: 25.5,
+        hotSpotC: 106,
+        oilC: 78,
+        pf: 0.86
+      }
+    },
+    {
+      id: 'sympathetic_trip',
+      label: 'Sympathetic Relay Trip',
+      filter: 'short',
+      mode: 'blackout',
+      physics: 'sympathetic',
+      initialPhase: 'trip',
+      initialTripped: true,
+      base: {
+        outage: true,
+        breakerOpen: true,
+        blackout: true,
+        powerScale: 0,
+        voltagePu: 0,
+        vR: 0,
+        vY: 0,
+        vB: 0,
+        currentScale: 0,
+        thdI: 0,
+        thdV: 0,
+        imbalancePct: 0,
+        hotSpotC: 54,
+        oilC: 42
+      }
+    },
+    {
+      id: 'ev_stampede',
+      label: 'EV Charger Stampede',
+      filter: 'thermal',
+      mode: 'brownout',
+      physics: 'ev_stampede',
+      base: {
+        powerScale: 1.75,
+        currentScale: 1.8,
+        vR: 0.875,
+        vY: 0.87,
+        vB: 0.865,
+        voltagePu: 0.87,
+        hotSpotC: 122,
+        oilC: 99,
+        thdI: 19.5,
+        thdV: 7.2,
+        imbalancePct: 7.5,
+        pf: 0.9
+      },
+      timeline: [
+        {
+          at: 5000,
+          mode: 'blackout',
+          phase: 'trip',
+          tripped: true,
+          patch: {
+            outage: true,
+            breakerOpen: true,
+            blackout: true,
+            powerScale: 0,
+            voltagePu: 0,
+            vR: 0,
+            vY: 0,
+            vB: 0,
+            currentScale: 0,
+            thdI: 0,
+            thdV: 0
+          }
+        }
+      ]
+    },
+    {
+      id: 'der_backfeed',
+      label: 'DER Backfeed / Islanding',
+      filter: 'powercyber',
+      mode: 'brownout',
+      physics: 'backfeed',
+      base: {
+        reversePower: true,
+        powerScale: 0.55,
+        vR: 1.16,
+        vY: 1.15,
+        vB: 1.17,
+        voltagePu: 1.16,
+        frequencyHz: 50.85,
+        thdI: 11.5,
+        thdV: 9.5,
+        imbalancePct: 5.5,
+        pf: 0.9,
+        hotSpotC: 58,
+        oilC: 46,
+        currentScale: 1.15
+      }
+    },
+    {
+      id: 'pv_overvoltage',
+      label: 'Reverse Power / PV Overvoltage',
+      filter: 'powercyber',
+      mode: 'brownout',
+      physics: 'pv_overvoltage',
+      base: {
+        reversePower: true,
+        powerScale: 0.62,
+        vR: 1.165,
+        vY: 1.155,
+        vB: 1.16,
+        voltagePu: 1.16,
+        frequencyHz: 50.12,
+        thdI: 12.5,
+        thdV: 8.6,
+        imbalancePct: 4.2,
+        pf: 0.92,
+        hotSpotC: 56,
+        oilC: 44,
+        currentScale: 1.1
+      }
     }
   ];
 
@@ -1078,10 +1234,12 @@
   function runTimelineStep(record, step) {
     if (state.activeFaults.get(record.targetId) !== record) return;
     const telem = TELEM();
+    const nextMode = step.mode || record.mode || record.tool.mode;
+    const modeChanged = nextMode !== record.mode;
     const faultPatch = {
       id: record.toolId,
       label: record.label,
-      mode: record.tool.mode,
+      mode: nextMode,
       physics: record.tool.physics,
       phase: step.phase || record.phase,
       tripped: step.tripped !== undefined ? Boolean(step.tripped) : record.tripped,
@@ -1089,10 +1247,18 @@
     };
     record.phase = faultPatch.phase;
     record.tripped = faultPatch.tripped;
+    if (modeChanged) record.mode = nextMode;
     const patch = { ...(step.patch || {}), fault: faultPatch };
     record.overrides = { ...record.overrides, ...patch, fault: { ...(record.overrides.fault || {}), ...faultPatch } };
     if (telem && typeof telem.setOverride === 'function') {
       telem.setOverride(record.targetId, patch);
+    }
+    if (modeChanged) {
+      try {
+        pushToMap({});
+      } catch (error) {
+        console.warn('[GRIDMIND] cascade map transition failed', error);
+      }
     }
   }
 
@@ -1344,9 +1510,11 @@
     const activeCount = state.activeFaults.size;
     const homes = Number(summary.blackedOutHomeCount || 0);
     const hasDamage = activeCount > 0 || homes > 0 || Number(summary.affectedNodeCount || 0) > 0 || Number(summary.affectedEdgeCount || 0) > 0 || Number(summary.affectedHomeCount || 0) > 0;
+    const faultWord = activeCount === 1 ? 'Fault' : 'Faults';
+    const homeWord = homes === 1 ? 'Home' : 'Homes';
     if (hasDamage) {
       damageEl.hidden = false;
-      damageEl.textContent = `${activeCount} Fault${activeCount === 1 ? '' : 's'} · ${homes} Homes Dark`;
+      damageEl.textContent = `${activeCount} ${faultWord} · ${homes} ${homeWord} Dark`;
     } else {
       damageEl.hidden = true;
       damageEl.textContent = '';
@@ -1356,6 +1524,8 @@
     if (pillsEl) {
       pillsEl.querySelectorAll('.dd-pill').forEach((button) => {
         const isActive = Boolean(selectedFault && selectedFault.toolId === button.dataset.tool);
+        const tool = TOOL_BY_ID.get(button.dataset.tool);
+        button.dataset.mode = isActive && selectedFault ? selectedFault.mode : tool ? tool.mode : button.dataset.mode;
         button.classList.toggle('is-active', isActive);
         button.setAttribute('aria-pressed', String(isActive));
       });

@@ -654,6 +654,7 @@
     homeStates: new Map(),
     beacons: [],
     shockwaves: [],
+    shockSig: '',
     animRaf: 0,
     beaconT: 0,
     restamping: false
@@ -2679,13 +2680,16 @@
   function buildFaultShockwaveLayer() {
     return {
       id: 'grid-fault-shockwaves',
-      type: 'line',
+      type: 'circle',
       source: 'grid-fault-shockwaves',
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
-        'line-color': '#ef4444',
-        'line-width': 2.8,
-        'line-opacity': ['coalesce', ['get', 'opacity'], 0.8]
+        'circle-color': 'rgba(239, 68, 68, 0)',
+        'circle-opacity': 0,
+        'circle-radius': 16,
+        'circle-stroke-color': '#ef4444',
+        'circle-stroke-width': 2.8,
+        'circle-stroke-opacity': 0.85,
+        'circle-pitch-alignment': 'viewport'
       }
     };
   }
@@ -2936,67 +2940,76 @@
     } catch (error) {
       // Ignore transient source update failures.
     }
-  }
-
-  function shockwaveRingCoordinates(center, radiusM, segments) {
-    const count = segments || 56;
-    const lat = center[1];
-    const cosLat = Math.max(0.1, Math.cos((lat * Math.PI) / 180));
-    const dLat = radiusM / 110700;
-    const dLng = radiusM / (111320 * cosLat);
-    const ring = [];
-    for (let i = 0; i <= count; i += 1) {
-      const angle = (i / count) * Math.PI * 2;
-      ring.push([
-        Math.round((center[0] + Math.cos(angle) * dLng) * 1e6) / 1e6,
-        Math.round((center[1] + Math.sin(angle) * dLat) * 1e6) / 1e6
-      ]);
+    if (map && typeof map.triggerRepaint === 'function') {
+      try {
+        map.triggerRepaint();
+      } catch (error) {
+        // Ignore repaint failures during style transitions.
+      }
     }
-    return ring;
   }
 
   function updateChaosShockwaves(now) {
     if (!map) return;
     const source = map.getSource('grid-fault-shockwaves');
     if (!source) return;
-    if (!chaos.shockwaves.length) {
-      if (source._data && Array.isArray(source._data.features) && source._data.features.length) {
+    const alive = [];
+    let maxProgress = 0;
+    let centerLat = 13.07;
+    chaos.shockwaves = chaos.shockwaves.filter((sw) => {
+      const age = now - sw.start;
+      if (age >= sw.duration) return false;
+      alive.push(sw);
+      const progress = Math.max(0, Math.min(1, age / sw.duration));
+      if (progress > maxProgress) {
+        maxProgress = progress;
+        centerLat = sw.coordinates[1];
+      }
+      return true;
+    });
+    const sig = alive
+      .map((sw) => `${sw.id}@${sw.coordinates[0]},${sw.coordinates[1]}`)
+      .join('|');
+    if (sig !== chaos.shockSig) {
+      chaos.shockSig = sig;
+      const features = alive.map((sw) => ({
+        type: 'Feature',
+        id: sw.id,
+        properties: { id: sw.id, mode: sw.mode || 'blackout' },
+        geometry: { type: 'Point', coordinates: [sw.coordinates[0], sw.coordinates[1]] }
+      }));
+      try {
+        source.setData({ type: 'FeatureCollection', features });
+      } catch (error) {
+        // Ignore transient source update failures.
+      }
+    }
+    const layer = map.getLayer('grid-fault-shockwaves');
+    if (!alive.length) {
+      if (layer) {
         try {
-          source.setData(EMPTY_FC);
+          map.setPaintProperty('grid-fault-shockwaves', 'circle-stroke-opacity', 0);
+          map.setPaintProperty('grid-fault-shockwaves', 'circle-radius', 12);
         } catch (error) {
-          // Ignore transient source update failures.
+          // Ignore transient style errors.
         }
       }
       return;
     }
-    const features = [];
-    chaos.shockwaves = chaos.shockwaves.filter((sw) => {
-      const age = now - sw.start;
-      if (age >= sw.duration) return false;
-      const progress = Math.max(0, Math.min(1, age / sw.duration));
-      const ease = 1 - Math.pow(1 - progress, 2.2);
-      const radius = 14 + 235 * ease;
-      const opacity = 0.9 * Math.pow(1 - progress, 1.35);
-      features.push({
-        type: 'Feature',
-        id: sw.id,
-        properties: {
-          id: sw.id,
-          mode: sw.mode || 'blackout',
-          progress: Math.round(progress * 1000) / 1000,
-          opacity: Math.round(opacity * 1000) / 1000
-        },
-        geometry: {
-          type: 'Polygon',
-          coordinates: [shockwaveRingCoordinates(sw.coordinates, radius, 56)]
-        }
-      });
-      return true;
-    });
-    try {
-      source.setData({ type: 'FeatureCollection', features });
-    } catch (error) {
-      // Ignore transient source update failures.
+    const ease = 1 - Math.pow(1 - maxProgress, 2.2);
+    const radiusM = 14 + 235 * ease;
+    const zoom = map.getZoom();
+    const metersPerPx =
+      (156543.03392 * Math.max(0.2, Math.cos((centerLat * Math.PI) / 180))) / Math.pow(2, zoom);
+    const px = Math.max(8, Math.min(240, radiusM / Math.max(0.01, metersPerPx)));
+    const opacity = 0.9 * Math.pow(1 - maxProgress, 1.35);
+    if (layer) {
+      try {
+        map.setPaintProperty('grid-fault-shockwaves', 'circle-radius', +px.toFixed(2));
+        map.setPaintProperty('grid-fault-shockwaves', 'circle-stroke-opacity', +opacity.toFixed(3));
+      } catch (error) {
+        // Ignore transient style errors.
+      }
     }
   }
 
@@ -3087,13 +3100,14 @@
     if (!chaos.active) chaos.shockwaves = [];
 
     if (opts.restyleOnly) chaos.staticSig = '';
+    updateChaosBeaconsSource();
+    updateChaosShockwaves(performance.now());
     const sig = chaosStaticSignature();
     if (sig !== chaos.staticSig) {
       restampChaosStaticSources();
       chaos.staticSig = sig;
     }
     restampDynamicChaosSources();
-    updateChaosBeaconsSource();
     flowAnim.sparkSampleDirty = true;
     if (map && state.mapReady) {
       try {
@@ -3106,6 +3120,13 @@
       }
     }
     startChaosAnim();
+    if (map && typeof map.triggerRepaint === 'function') {
+      try {
+        map.triggerRepaint();
+      } catch (error) {
+        // Ignore repaint failures during style transitions.
+      }
+    }
     return {
       active: chaos.active,
       nodeCount: chaos.nodeStates.size,
