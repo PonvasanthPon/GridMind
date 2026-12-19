@@ -76,7 +76,7 @@
   const THEME_META_COLORS = {
     day: '#e9eff5',
     cad: '#e8eef5',
-    night: '#050608'
+    night: '#0E0E10'
   };
 
   const CAMERA = {
@@ -219,9 +219,9 @@
       selection: '#d88c00'
     },
     night: {
-      maskFill: '#050608',
+      maskFill: '#0E0E10',
       maskLine: '#38bdf8',
-      casing: '#050608',
+      casing: '#0E0E10',
       line400: '#f97316',
       line230: '#3b82f6',
       line110: '#14b8a6',
@@ -292,7 +292,7 @@
       structContainer: '#0f766e',
       structSolar: '#1d4ed8',
       damageBlackout: '#262626',
-      damageMeterBlackout: '#141416',
+      damageMeterBlackout: '#0E0E10',
       damageFault: '#ef4444',
       damageBrownout: '#f59e0b',
       damageStructure: '#1c1c1c'
@@ -319,7 +319,7 @@
       structContainer: '#0e7490',
       structSolar: '#1565c0',
       damageBlackout: '#262626',
-      damageMeterBlackout: '#141416',
+      damageMeterBlackout: '#0E0E10',
       damageFault: '#ef4444',
       damageBrownout: '#f59e0b',
       damageStructure: '#1c1c1c'
@@ -337,19 +337,19 @@
       dtMetered: '#22c55e',
       dtUnmetered: '#38bdf8',
       streetDt: '#f59e0b',
-      structPad: '#0a0b0e',
-      structBuilding: '#141416',
+      structPad: '#0E0E10',
+      structBuilding: '#0E0E10',
       structTransformer: '#f59e0b',
       structGantry: '#1a1a1a',
       structStack: '#ef4444',
-      structBoiler: '#141416',
+      structBoiler: '#0E0E10',
       structContainer: '#10b981',
       structSolar: '#3b82f6',
-      damageBlackout: '#0a0b0e',
-      damageMeterBlackout: '#050608',
+      damageBlackout: '#0E0E10',
+      damageMeterBlackout: '#0E0E10',
       damageFault: '#ef4444',
       damageBrownout: '#f59e0b',
-      damageStructure: '#0a0b0e'
+      damageStructure: '#0E0E10'
     }
   };
   Object.keys(PALETTE_EXTRAS).forEach((mode) => {
@@ -1104,7 +1104,7 @@
     { name: 'gm-sub230', shape: 'square', fill: '#f9fbfa', stroke: '#1565c0', glyph: 'bulk' },
     { name: 'gm-sub110', shape: 'diamond', fill: '#f9fbfa', stroke: '#0d9488', glyph: 'bulk' },
     { name: 'gm-dist33', shape: 'square', fill: '#f9fbfa', stroke: '#c26919', glyph: 'xfm' },
-    { name: 'gm-street-dt', shape: 'square', fill: '#f59e0b', stroke: '#050608', glyph: 'bolt' }
+    { name: 'gm-street-dt', shape: 'square', fill: '#f59e0b', stroke: '#0E0E10', glyph: 'bolt' }
   ];
 
   function roundRectPath(ctx, x, y, width, height, radius) {
@@ -1133,7 +1133,7 @@
 
   function drawMarkerBase(ctx, shape, fill, stroke) {
     ctx.save();
-    ctx.shadowColor = 'rgba(5, 6, 8, 0.34)';
+    ctx.shadowColor = 'rgba(14, 14, 16, 0.34)';
     ctx.shadowBlur = 4.2;
     ctx.shadowOffsetY = 1.3;
     ctx.fillStyle = fill;
@@ -1345,7 +1345,7 @@
       ctx.closePath();
       ctx.fill();
     } else if (glyph === 'bolt') {
-      ctx.fillStyle = '#050608';
+      ctx.fillStyle = '#0E0E10';
       ctx.beginPath();
       ctx.moveTo(22.2, 9.4);
       ctx.lineTo(14.8, 20.2);
@@ -1368,7 +1368,7 @@
     const size = 24;
     const { canvas, ctx } = createCanvas2D(size, size);
     ctx.save();
-    ctx.shadowColor = 'rgba(5, 6, 8, 0.34)';
+    ctx.shadowColor = 'rgba(14, 14, 16, 0.34)';
     ctx.shadowBlur = 1.8;
     ctx.shadowOffsetY = 0.6;
     roundRectPath(ctx, 2.5, 2.5, 19, 19, 3.2);
@@ -1377,11 +1377,11 @@
     ctx.restore();
     ctx.save();
     roundRectPath(ctx, 2.5, 2.5, 19, 19, 3.2);
-    ctx.strokeStyle = '#050608';
+    ctx.strokeStyle = '#0E0E10';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = '#050608';
+    ctx.fillStyle = '#0E0E10';
     ctx.beginPath();
     ctx.moveTo(14.2, 4.9);
     ctx.lineTo(9.4, 12.4);
@@ -1717,22 +1717,22 @@
   // Night skin (OpenFreeMap Dark + neutral jet-black / obsidian recolor).
   function createNightBaseOverrides() {
     const o = {
-      background: { 'background-color': '#0A0B0E' },
+      background: { 'background-color': '#0E0E10' },
       water: { 'fill-color': '#06080C' },
       waterway: { 'line-color': '#0C1118' },
-      water_name: { 'text-color': '#8B919C', 'text-halo-color': '#0A0B0E', 'text-halo-width': 1.2 },
-      landcover_ice_shelf: { 'fill-color': '#0A0B0E', 'fill-opacity': 0.7 },
-      landcover_glacier: { 'fill-color': '#0A0B0E' },
+      water_name: { 'text-color': '#8B919C', 'text-halo-color': '#0E0E10', 'text-halo-width': 1.2 },
+      landcover_ice_shelf: { 'fill-color': '#0E0E10', 'fill-opacity': 0.7 },
+      landcover_glacier: { 'fill-color': '#0E0E10' },
       landuse_residential: { 'fill-color': '#0D0E12' },
       landcover_wood: { 'fill-color': '#0F1311' },
       landuse_park: { 'fill-color': '#0F1311' },
       building: { 'fill-color': '#12151A', 'fill-outline-color': '#1B1E24' },
-      road_area_pier: { 'fill-color': '#0A0B0E' },
-      road_pier: { 'line-color': '#0A0B0E' },
+      road_area_pier: { 'fill-color': '#0E0E10' },
+      road_pier: { 'line-color': '#0E0E10' },
       'aeroway-area': { 'fill-color': '#0E1014' },
       'highway_name_other': {
         'text-color': '#8B919C',
-        'text-halo-color': '#0A0B0E',
+        'text-halo-color': '#0E0E10',
         'text-halo-width': 1
       },
       'highway_name_motorway': { 'text-color': '#A0A5AF' }
@@ -1784,7 +1784,7 @@
         'place_country_major'
       ],
       '#8B919C',
-      'rgba(10, 11, 14, 0.84)'
+      'rgba(14, 14, 16, 0.84)'
     );
 
     return o;
@@ -2618,7 +2618,7 @@
           '#f59e0b'
         ],
         'circle-radius': widthExpression([14.2, 2.5, 16.0, 4.2]),
-        'circle-stroke-color': '#050608',
+        'circle-stroke-color': '#0E0E10',
         'circle-stroke-width': 1,
         'circle-opacity': ['case', ['==', ['get', 'damage_state'], 'blackout'], 0.55, 0.96],
         'circle-stroke-opacity': 0.9

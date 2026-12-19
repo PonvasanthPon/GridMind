@@ -17,34 +17,34 @@
   /* Surfaces & ink */
   --paper: rgba(255, 255, 255, 0.36);
   --paper-solid: #ffffff;
-  --ink: #050608;
-  --ink-soft: rgba(5, 6, 8, 0.65);
-  --muted: rgba(5, 6, 8, 0.55);
-  --hairline: rgba(5, 6, 8, 0.14);
-  --hairline-strong: rgba(5, 6, 8, 0.26);
-  --row-hover: rgba(5, 6, 8, 0.055);
-  --row-active: rgba(5, 6, 8, 0.085);
-  --chip-bg: rgba(5, 6, 8, 0.05);
-  --shadow-panel: 0 18px 48px rgba(5, 6, 8, 0.18), 0 2px 6px rgba(5, 6, 8, 0.08);
+  --ink: #0E0E10;
+  --ink-soft: rgba(14, 14, 16, 0.65);
+  --muted: rgba(14, 14, 16, 0.55);
+  --hairline: rgba(14, 14, 16, 0.14);
+  --hairline-strong: rgba(14, 14, 16, 0.26);
+  --row-hover: rgba(14, 14, 16, 0.055);
+  --row-active: rgba(14, 14, 16, 0.085);
+  --chip-bg: rgba(14, 14, 16, 0.05);
+  --shadow-panel: 0 18px 48px rgba(14, 14, 16, 0.18), 0 2px 6px rgba(14, 14, 16, 0.08);
 
   /* Cartographic accents */
-  --accent: #050608;
-  --accent-soft: rgba(5, 6, 8, 0.12);
+  --accent: #0E0E10;
+  --accent-soft: rgba(14, 14, 16, 0.12);
   --cobalt: #1d4ed8;
   --teal: #0b7c86;
   --amber: #c26919;
-  --slate: rgba(5, 6, 8, 0.65);
+  --slate: rgba(14, 14, 16, 0.65);
   --danger: #b23a2e;
   --green: #2f7a58;
   --gold: #d99a1c;
 
   /* Controls */
   --canvas-bg: #dce8f2;
-  --switch-on: #050608;
-  --switch-off: rgba(5, 6, 8, 0.22);
+  --switch-on: #0E0E10;
+  --switch-off: rgba(14, 14, 16, 0.22);
   --switch-thumb: #ffffff;
-  --switch-thumb-off: rgba(5, 6, 8, 0.55);
-  --seg-active-bg: #050608;
+  --switch-thumb-off: rgba(14, 14, 16, 0.55);
+  --seg-active-bg: #0E0E10;
   --seg-active-fg: #ffffff;
 
 
@@ -59,32 +59,32 @@ body[data-theme="cad"] {
 
   --paper: rgba(255, 255, 255, 0.36);
   --paper-solid: #ffffff;
-  --ink: #050608;
-  --ink-soft: rgba(5, 6, 8, 0.65);
-  --muted: rgba(5, 6, 8, 0.55);
-  --hairline: rgba(5, 6, 8, 0.14);
-  --hairline-strong: rgba(5, 6, 8, 0.26);
-  --row-hover: rgba(5, 6, 8, 0.055);
-  --row-active: rgba(5, 6, 8, 0.085);
-  --chip-bg: rgba(5, 6, 8, 0.05);
-  --shadow-panel: 0 16px 44px rgba(5, 6, 8, 0.16), 0 2px 6px rgba(5, 6, 8, 0.08);
+  --ink: #0E0E10;
+  --ink-soft: rgba(14, 14, 16, 0.65);
+  --muted: rgba(14, 14, 16, 0.55);
+  --hairline: rgba(14, 14, 16, 0.14);
+  --hairline-strong: rgba(14, 14, 16, 0.26);
+  --row-hover: rgba(14, 14, 16, 0.055);
+  --row-active: rgba(14, 14, 16, 0.085);
+  --chip-bg: rgba(14, 14, 16, 0.05);
+  --shadow-panel: 0 16px 44px rgba(14, 14, 16, 0.16), 0 2px 6px rgba(14, 14, 16, 0.08);
 
-  --accent: #050608;
-  --accent-soft: rgba(5, 6, 8, 0.12);
+  --accent: #0E0E10;
+  --accent-soft: rgba(14, 14, 16, 0.12);
   --cobalt: #1148d8;
   --teal: #007e8a;
   --amber: #bf5a0e;
-  --slate: rgba(5, 6, 8, 0.65);
+  --slate: rgba(14, 14, 16, 0.65);
   --danger: #b3332a;
   --green: #1d7a55;
   --gold: #b87a0a;
 
   --canvas-bg: #e8eef5;
-  --switch-on: #050608;
-  --switch-off: rgba(5, 6, 8, 0.22);
+  --switch-on: #0E0E10;
+  --switch-off: rgba(14, 14, 16, 0.22);
   --switch-thumb: #ffffff;
-  --switch-thumb-off: rgba(5, 6, 8, 0.55);
-  --seg-active-bg: #050608;
+  --switch-thumb-off: rgba(14, 14, 16, 0.55);
+  --seg-active-bg: #0E0E10;
   --seg-active-fg: #ffffff;
 
 }
@@ -92,12 +92,12 @@ body[data-theme="cad"] {
 body[data-theme="night"] {
   color-scheme: dark;
   --mark-bg: #eef0f3;
-  --mark-line: rgba(5, 6, 8, 0.46);
+  --mark-line: rgba(14, 14, 16, 0.46);
   --mark-node: #3f424a;
-  --mark-node-hot: #050608;
+  --mark-node-hot: #0E0E10;
 
-  --paper: rgba(5, 6, 8, 0.48);
-  --paper-solid: #0a0b0e;
+  --paper: rgba(14, 14, 16, 0.48);
+  --paper-solid: #0E0E10;
   --ink: #f8fafc;
   --ink-soft: rgba(248, 250, 252, 0.72);
   --muted: rgba(248, 250, 252, 0.52);
@@ -106,7 +106,7 @@ body[data-theme="night"] {
   --row-hover: rgba(255, 255, 255, 0.055);
   --row-active: rgba(255, 255, 255, 0.09);
   --chip-bg: rgba(255, 255, 255, 0.07);
-  --shadow-panel: 0 24px 56px rgba(5, 6, 8, 0.62), 0 2px 6px rgba(5, 6, 8, 0.4);
+  --shadow-panel: 0 24px 56px rgba(14, 14, 16, 0.62), 0 2px 6px rgba(14, 14, 16, 0.4);
 
   --accent: #ffffff;
   --accent-soft: rgba(255, 255, 255, 0.16);
@@ -118,13 +118,13 @@ body[data-theme="night"] {
   --green: #7bc9aa;
   --gold: #ffd166;
 
-  --canvas-bg: #050608;
+  --canvas-bg: #0E0E10;
   --switch-on: #f8fafc;
   --switch-off: rgba(255, 255, 255, 0.18);
-  --switch-thumb: #050608;
+  --switch-thumb: #0E0E10;
   --switch-thumb-off: rgba(248, 250, 252, 0.5);
   --seg-active-bg: #ffffff;
-  --seg-active-fg: #050608;
+  --seg-active-fg: #0E0E10;
 
 }
 
@@ -650,7 +650,7 @@ a {
   height: 11px;
   border-radius: 50%;
   background: var(--switch-thumb-off);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 2px rgba(14, 14, 16, 0.18);
   transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease;
 }
 
@@ -1485,12 +1485,12 @@ body[data-theme="cad"] .flow-strip__toggle {
 
 body[data-theme="night"] .flow-strip__track,
 body[data-theme="night"] .flow-strip__toggle {
-  background: rgba(5, 6, 8, 0.94);
+  background: rgba(14, 14, 16, 0.94);
   border-color: rgba(255, 255, 255, 0.12);
 }
 
 body[data-theme="night"] .flow-strip__track {
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 18px 44px rgba(14, 14, 16, 0.6);
 }
 
 .glyph--flow {
@@ -1855,36 +1855,36 @@ body[data-theme="night"] .flow-strip__track {
 
 body[data-theme="day"] {
   --tp-viz-bg: rgba(255, 255, 255, 0.36);
-  --tp-viz-border: rgba(5, 6, 8, 0.12);
-  --tp-text: #050608;
-  --tp-text-soft: rgba(5, 6, 8, 0.65);
-  --tp-muted: rgba(5, 6, 8, 0.55);
+  --tp-viz-border: rgba(14, 14, 16, 0.12);
+  --tp-text: #0E0E10;
+  --tp-text-soft: rgba(14, 14, 16, 0.65);
+  --tp-muted: rgba(14, 14, 16, 0.55);
   --tp-primary: #0284c7;
   --tp-emerald: #059669;
   --tp-amber: #d97706;
   --tp-crimson: #dc2626;
   --tp-close-bg: rgba(255, 255, 255, 0.65);
-  --tp-close-fg: #050608;
-  --tp-close-border: rgba(5, 6, 8, 0.12);
+  --tp-close-fg: #0E0E10;
+  --tp-close-border: rgba(14, 14, 16, 0.12);
 }
 
 body[data-theme="cad"] {
   --tp-viz-bg: rgba(255, 255, 255, 0.36);
-  --tp-viz-border: rgba(5, 6, 8, 0.12);
-  --tp-text: #050608;
-  --tp-text-soft: rgba(5, 6, 8, 0.65);
-  --tp-muted: rgba(5, 6, 8, 0.55);
+  --tp-viz-border: rgba(14, 14, 16, 0.12);
+  --tp-text: #0E0E10;
+  --tp-text-soft: rgba(14, 14, 16, 0.65);
+  --tp-muted: rgba(14, 14, 16, 0.55);
   --tp-primary: #0369a1;
   --tp-emerald: #0f766e;
   --tp-amber: #b45309;
   --tp-crimson: #b91c1c;
   --tp-close-bg: rgba(255, 255, 255, 0.65);
-  --tp-close-fg: #050608;
-  --tp-close-border: rgba(5, 6, 8, 0.14);
+  --tp-close-fg: #0E0E10;
+  --tp-close-border: rgba(14, 14, 16, 0.14);
 }
 
 body[data-theme="night"] {
-  --tp-viz-bg: rgba(5, 6, 8, 0.44);
+  --tp-viz-bg: rgba(14, 14, 16, 0.44);
   --tp-viz-border: rgba(255, 255, 255, 0.12);
   --tp-text: #f8fafc;
   --tp-text-soft: rgba(248, 250, 252, 0.72);
@@ -1893,7 +1893,7 @@ body[data-theme="night"] {
   --tp-emerald: #22c55e;
   --tp-amber: #f59e0b;
   --tp-crimson: #f87171;
-  --tp-close-bg: rgba(10, 11, 14, 0.72);
+  --tp-close-bg: rgba(14, 14, 16, 0.72);
   --tp-close-fg: #f8fafc;
   --tp-close-border: rgba(255, 255, 255, 0.12);
 }
@@ -2063,31 +2063,31 @@ body.sidebar-collapsed {
 body[data-theme="day"],
 body[data-theme="cad"] {
   --dd-bg: rgba(255, 255, 255, 0.36);
-  --dd-border: rgba(5, 6, 8, 0.14);
-  --dd-text: #050608;
-  --dd-text-soft: rgba(5, 6, 8, 0.65);
+  --dd-border: rgba(14, 14, 16, 0.14);
+  --dd-text: #0E0E10;
+  --dd-text-soft: rgba(14, 14, 16, 0.65);
   --dd-chip-bg: rgba(255, 255, 255, 0.52);
-  --dd-chip-border: rgba(5, 6, 8, 0.12);
-  --dd-chip-active-bg: #050608;
+  --dd-chip-border: rgba(14, 14, 16, 0.12);
+  --dd-chip-active-bg: #0E0E10;
   --dd-chip-active-fg: #ffffff;
   --dd-pill-bg: rgba(255, 255, 255, 0.52);
-  --dd-pill-border: rgba(5, 6, 8, 0.13);
+  --dd-pill-border: rgba(14, 14, 16, 0.13);
   --dd-action-bg: rgba(255, 255, 255, 0.58);
-  --dd-action-border: rgba(5, 6, 8, 0.14);
-  --dd-action-fg: #050608;
+  --dd-action-border: rgba(14, 14, 16, 0.14);
+  --dd-action-fg: #0E0E10;
   --dd-fault: #dc2626;
   --dd-amber: #b45309;
 }
 
 body[data-theme="night"] {
-  --dd-bg: rgba(5, 6, 8, 0.48);
+  --dd-bg: rgba(14, 14, 16, 0.48);
   --dd-border: rgba(255, 255, 255, 0.12);
   --dd-text: #f8fafc;
   --dd-text-soft: rgba(248, 250, 252, 0.72);
   --dd-chip-bg: rgba(255, 255, 255, 0.07);
   --dd-chip-border: rgba(255, 255, 255, 0.12);
   --dd-chip-active-bg: #ffffff;
-  --dd-chip-active-fg: #050608;
+  --dd-chip-active-fg: #0E0E10;
   --dd-pill-bg: rgba(255, 255, 255, 0.07);
   --dd-pill-border: rgba(255, 255, 255, 0.13);
   --dd-action-bg: rgba(255, 255, 255, 0.09);
@@ -2113,7 +2113,7 @@ body[data-theme="night"] {
   border: 1px solid var(--dd-border);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
-  box-shadow: 0 12px 32px rgba(5, 6, 8, 0.14);
+  box-shadow: 0 12px 32px rgba(14, 14, 16, 0.14);
   color: var(--dd-text);
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
@@ -2185,15 +2185,15 @@ body[data-theme="night"] {
 }
 
 .dd-chip.is-active:hover {
-  background: #141416;
-  border-color: #141416;
+  background: #18181B;
+  border-color: #18181B;
   color: #ffffff;
 }
 
 body[data-theme="night"] .dd-chip.is-active:hover {
   background: #f8fafc;
   border-color: #f8fafc;
-  color: #050608;
+  color: #0E0E10;
 }
 
 .dd-damage {
@@ -2375,20 +2375,20 @@ body[data-theme="night"] .dd-chip.is-active:hover {
   --left-panel-width: 248px;
   --dock-left: 270px;
   --lp-bg: rgba(255, 255, 255, 0.36);
-  --lp-border: rgba(5, 6, 8, 0.14);
-  --lp-text: #050608;
-  --lp-text-soft: rgba(5, 6, 8, 0.65);
-  --lp-heading: rgba(5, 6, 8, 0.65);
+  --lp-border: rgba(14, 14, 16, 0.14);
+  --lp-text: #0E0E10;
+  --lp-text-soft: rgba(14, 14, 16, 0.65);
+  --lp-heading: rgba(14, 14, 16, 0.65);
   --lp-pill-bg: rgba(255, 255, 255, 0.52);
   --lp-pill-hover: rgba(255, 255, 255, 0.72);
   --lp-pill-active: rgba(255, 255, 255, 0.84);
-  --lp-pill-border: rgba(5, 6, 8, 0.13);
+  --lp-pill-border: rgba(14, 14, 16, 0.13);
   --lp-toggle-bg: rgba(255, 255, 255, 0.65);
-  --lp-toggle-fg: #050608;
-  --lp-toggle-border: rgba(5, 6, 8, 0.14);
-  --lp-section-line: rgba(5, 6, 8, 0.12);
-  --lp-active-bg: #050608;
-  --lp-active-hover: #141416;
+  --lp-toggle-fg: #0E0E10;
+  --lp-toggle-border: rgba(14, 14, 16, 0.14);
+  --lp-section-line: rgba(14, 14, 16, 0.12);
+  --lp-active-bg: #0E0E10;
+  --lp-active-hover: #18181B;
   --lp-active-fg: #ffffff;
 }
 
@@ -2397,7 +2397,7 @@ body.sidebar-collapsed {
 }
 
 body[data-theme="night"] {
-  --lp-bg: rgba(5, 6, 8, 0.48);
+  --lp-bg: rgba(14, 14, 16, 0.48);
   --lp-border: rgba(255, 255, 255, 0.12);
   --lp-text: #f8fafc;
   --lp-text-soft: rgba(248, 250, 252, 0.72);
@@ -2406,13 +2406,13 @@ body[data-theme="night"] {
   --lp-pill-hover: rgba(255, 255, 255, 0.13);
   --lp-pill-active: #ffffff;
   --lp-pill-border: rgba(255, 255, 255, 0.13);
-  --lp-toggle-bg: rgba(10, 11, 14, 0.72);
+  --lp-toggle-bg: rgba(14, 14, 16, 0.72);
   --lp-toggle-fg: #f8fafc;
   --lp-toggle-border: rgba(255, 255, 255, 0.12);
   --lp-section-line: rgba(255, 255, 255, 0.12);
   --lp-active-bg: #ffffff;
   --lp-active-hover: #ffffff;
-  --lp-active-fg: #050608;
+  --lp-active-fg: #0E0E10;
 }
 
 .left-dock {
@@ -2512,12 +2512,12 @@ body:not(.sidebar-collapsed) .sidebar-reopen {
 body[data-theme="day"] .sidebar,
 body[data-theme="cad"] .sidebar {
   background: rgba(255, 255, 255, 0.36);
-  border-color: rgba(5, 6, 8, 0.14);
-  color: #050608;
+  border-color: rgba(14, 14, 16, 0.14);
+  color: #0E0E10;
 }
 
 body[data-theme="night"] .sidebar {
-  background: rgba(5, 6, 8, 0.48);
+  background: rgba(14, 14, 16, 0.48);
   border-color: rgba(255, 255, 255, 0.12);
   color: #f8fafc;
 }
