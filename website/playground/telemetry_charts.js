@@ -29,6 +29,9 @@
       tooltipBg: '#0f172a',
       tooltipText: '#f8fafc',
       tooltipBorder: '#334155',
+      textHalo: 'rgba(255, 255, 255, 0.86)',
+      svgBox: 'rgba(255, 255, 255, 0.46)',
+      svgBoxBorder: 'rgba(15, 23, 42, 0.16)',
       heatCool: '#059669',
       heatMid: '#d97706',
       heatHot: '#dc2626'
@@ -55,6 +58,9 @@
       tooltipBg: '#0f172a',
       tooltipText: '#f8fafc',
       tooltipBorder: '#334155',
+      textHalo: 'rgba(255, 255, 255, 0.86)',
+      svgBox: 'rgba(255, 255, 255, 0.46)',
+      svgBoxBorder: 'rgba(15, 23, 42, 0.16)',
       heatCool: '#0f766e',
       heatMid: '#b45309',
       heatHot: '#b91c1c'
@@ -81,6 +87,9 @@
       tooltipBg: 'rgba(248, 250, 252, 0.97)',
       tooltipText: '#0b0c0f',
       tooltipBorder: '#cbd5e1',
+      textHalo: 'rgba(0, 0, 0, 0.84)',
+      svgBox: 'rgba(5, 6, 8, 0.48)',
+      svgBoxBorder: 'rgba(255, 255, 255, 0.14)',
       heatCool: '#22c55e',
       heatMid: '#f59e0b',
       heatHot: '#f87171'
@@ -183,8 +192,31 @@
     ctx.closePath();
   }
 
+  function installHalo(ctx) {
+    if (ctx.__gmHaloInstalled) return;
+    const nativeFill = ctx.fillText;
+    ctx.__gmHaloInstalled = true;
+    ctx.fillText = function (text, x, y, maxWidth) {
+      const halo = ctx.__gmHaloColor;
+      if (halo) {
+        ctx.save();
+        ctx.strokeStyle = halo;
+        ctx.lineWidth = 2.5;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.setLineDash([]);
+        if (arguments.length >= 4) ctx.strokeText(text, x, y, maxWidth);
+        else ctx.strokeText(text, x, y);
+        ctx.restore();
+      }
+      if (arguments.length >= 4) nativeFill.call(ctx, text, x, y, maxWidth);
+      else nativeFill.call(ctx, text, x, y);
+    };
+  }
+
   function prepareCanvas(canvas, cfg) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const theme = (cfg && cfg.theme) || 'day';
     const rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 0, height: 0 };
     const parent = canvas.parentElement;
     const parentRect = parent && parent.getBoundingClientRect ? parent.getBoundingClientRect() : null;
@@ -201,6 +233,8 @@
     if (canvas.width !== targetW) canvas.width = targetW;
     if (canvas.height !== targetH) canvas.height = targetH;
     const ctx = canvas.getContext('2d');
+    installHalo(ctx);
+    ctx.__gmHaloColor = palette(theme).textHalo;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
     return { ctx, w: cssW, h: cssH, dpr };
@@ -265,6 +299,8 @@
     if (by < 4) by = y + 10;
     if (by + boxH > bounds.h - 4) by = bounds.h - 4 - boxH;
     ctx.save();
+    const prevHalo = ctx.__gmHaloColor;
+    ctx.__gmHaloColor = pal.tooltipBg;
     ctx.fillStyle = pal.tooltipBg;
     roundRectPath(ctx, bx, by, boxW, boxH, 5);
     ctx.fill();
@@ -278,6 +314,7 @@
       ctx.fillStyle = line.color || pal.tooltipText;
       ctx.fillText(truncateText(ctx, line.text, boxW - padX * 2), bx + padX, by + padY + idx * lineH + lineH / 2 - 1);
     });
+    ctx.__gmHaloColor = prevHalo;
     ctx.restore();
   }
 
@@ -298,8 +335,6 @@
     const c = cfg || {};
     const pal = palette(c.theme);
     const { ctx, w, h } = prepareCanvas(canvas, c);
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(0, 0, w, h);
     const series = Array.isArray(c.series) ? c.series.filter((s) => s && Array.isArray(s.data) && s.data.length) : [];
     if (!series.length) return { width: w, height: h };
     const count = series[0].data.length;
@@ -345,8 +380,7 @@
       if (dataMin >= 0 && yMin < 0 && dataMin >= 0) yMin = 0;
     }
     if (yMax <= yMin) yMax = yMin + 1;
-    const hasLegend = series.length > 1 || series.some((s) => s.splitSign);
-    const m = { left: 44, right: 10, top: hasLegend ? 20 : 12, bottom: 18 };
+    const m = { left: 44, right: 10, top: 24, bottom: 18 };
     const px = m.left;
     const py = m.top;
     const pw = Math.max(20, w - m.left - m.right);
@@ -355,6 +389,15 @@
     const yAt = (v) => py + (1 - (v - yMin) / (yMax - yMin)) * ph;
     const baseValue = yMin < 0 && yMax > 0 ? 0 : yMin;
     const baseY = clamp(yAt(baseValue), py, py + ph);
+
+    // Minimal metric readout (label · live value)
+    if (c.readout) {
+      setFont(ctx, 9.6, 700, true);
+      ctx.fillStyle = pal.text;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateText(ctx, String(c.readout), w - 16), 8, 11);
+    }
 
     // Grid + Y ticks
     ctx.textBaseline = 'middle';
@@ -445,26 +488,13 @@
       if (y < py - 1 || y > py + ph + 1) return;
       ctx.save();
       ctx.strokeStyle = line.color || pal.crimson;
-      ctx.lineWidth = line.width || 1.1;
+      ctx.lineWidth = line.width || 1.5;
       ctx.setLineDash(line.dash || [4, 3]);
       ctx.beginPath();
       ctx.moveTo(px, y);
       ctx.lineTo(px + pw, y);
       ctx.stroke();
       ctx.restore();
-      if (line.label) {
-        setFont(ctx, 7.4, 600, true);
-        const label = String(line.label);
-        const tw = ctx.measureText(label).width;
-        ctx.fillStyle = pal.card;
-        ctx.globalAlpha = 0.86;
-        ctx.fillRect(px + pw - tw - 4, y - 9, tw + 4, 9);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = line.color || pal.crimson;
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, px + pw - 1, y - 5);
-      }
     });
 
     // Series rendering
@@ -485,7 +515,7 @@
       }
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.lineWidth = lineWidth || 1.8;
+      ctx.lineWidth = clamp(lineWidth || 2.2, 2.0, 2.4);
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       if (dash) ctx.setLineDash(dash);
@@ -520,12 +550,12 @@
           const sign = signOf(data[runStart] || 0);
           while (runEnd + 1 < data.length && signOf(data[runEnd + 1] || 0) === sign) runEnd += 1;
           const seg = data.slice(runStart, runEnd + 1);
-          drawSeriesPath(seg, sign >= 0 ? posColor : negColor, s.width || 1.8, s.dash, true, baseZeroY);
+          drawSeriesPath(seg, sign >= 0 ? posColor : negColor, s.width || 2.2, s.dash, true, baseZeroY);
           if (runStart > 0 || runEnd < data.length - 1) {
             // Draw segments in absolute x positions
             ctx.save();
             ctx.strokeStyle = sign >= 0 ? posColor : negColor;
-            ctx.lineWidth = s.width || 1.8;
+            ctx.lineWidth = clamp(s.width || 2.2, 2.0, 2.4);
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
             if (s.dash) ctx.setLineDash(s.dash);
@@ -560,8 +590,8 @@
         return;
       }
       const data = s.data;
-      if (s.area !== false) drawSeriesPath(data, color, s.width || 1.8, s.dash, true, baseY);
-      else drawSeriesPath(data, color, s.width || 1.8, s.dash, false, baseY);
+      if (s.area !== false) drawSeriesPath(data, color, s.width || 2.2, s.dash, true, baseY);
+      else drawSeriesPath(data, color, s.width || 2.2, s.dash, false, baseY);
       // Tip pulse
       const lastV = data[data.length - 1];
       if (Number.isFinite(lastV)) {
@@ -582,42 +612,6 @@
       }
     });
     ctx.restore();
-
-    // Legend row
-    if (hasLegend) {
-      let lx = px;
-      const ly = 9.5;
-      series.forEach((s, idx) => {
-        if (lx > px + pw - 30) return;
-        const color = s.color || pal[SERIES_FALLBACK[idx % SERIES_FALLBACK.length]] || pal.primary;
-        setFont(ctx, 8, 600, true);
-        const name = truncateText(ctx, s.name || `S${idx + 1}`, 106);
-        const tw = ctx.measureText(name).width;
-        ctx.strokeStyle = s.splitSign ? pal.emerald : color;
-        ctx.lineWidth = s.dash ? 1.4 : 2;
-        ctx.setLineDash(s.dash || []);
-        ctx.beginPath();
-        ctx.moveTo(lx, ly);
-        ctx.lineTo(lx + 11, ly);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        if (s.splitSign) {
-          ctx.strokeStyle = pal.primary;
-          ctx.beginPath();
-          ctx.moveTo(lx + 11, ly);
-          ctx.lineTo(lx + 17, ly);
-          ctx.stroke();
-          lx += 20;
-        } else {
-          lx += 15;
-        }
-        ctx.fillStyle = pal.textSoft;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(name, lx, ly);
-        lx += tw + 12;
-      });
-    }
 
     // Hover crosshair + tooltip
     const hover = canvas.__gmHover;
@@ -677,8 +671,6 @@
     const c = cfg || {};
     const pal = palette(c.theme);
     const { ctx, w, h } = prepareCanvas(canvas, c);
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(0, 0, w, h);
     const min = Number.isFinite(c.min) ? c.min : 0;
     const max = Number.isFinite(c.max) ? c.max : 100;
     const value = clamp(Number.isFinite(c.value) ? c.value : min, min, max);
@@ -697,8 +689,8 @@
 
     // Gauge label
     if (c.label) {
-      setFont(ctx, 8.6, 600, false);
-      ctx.fillStyle = pal.textSoft;
+      setFont(ctx, 8.8, 700, false);
+      ctx.fillStyle = pal.text;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(truncateText(ctx, c.label, w - 8), cx, labelY);
@@ -766,14 +758,9 @@
     ctx.textBaseline = 'middle';
     ctx.fillText(fmt(value, digits), cx, cy - 3);
     if (c.unit) {
-      setFont(ctx, 7.8, 600, true);
+      setFont(ctx, 8, 700, true);
       ctx.fillStyle = pal.textSoft;
       ctx.fillText(c.unit, cx, cy + valueSize * 0.56);
-    }
-    if (c.sublabel) {
-      setFont(ctx, 7.4, 500, true);
-      ctx.fillStyle = pal.muted;
-      ctx.fillText(truncateText(ctx, c.sublabel, w - 8), cx, h - 6);
     }
     return { width: w, height: h, statusColor };
   }
@@ -783,13 +770,18 @@
     const c = cfg || {};
     const pal = palette(c.theme);
     const { ctx, w, h } = prepareCanvas(canvas, c);
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(0, 0, w, h);
     const single = c.mode === '1phase';
-    const cx = w * (single ? 0.31 : 0.33);
-    const cy = h * 0.54;
-    const R = Math.max(34, Math.min(h * 0.36, w * 0.2));
+    const cx = w * 0.5;
+    const cy = Math.round(h * 0.54);
+    const R = Math.max(34, Math.min(h * 0.4, w * 0.26));
     const unitLen = R / 1.12;
+    if (c.readout) {
+      setFont(ctx, 9.6, 700, true);
+      ctx.fillStyle = pal.text;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateText(ctx, String(c.readout), w - 16), 8, 11);
+    }
 
     const phaseColor = (phase, fallback) => {
       if (phase === 'R' || phase === 'A') return pal.phaseR;
@@ -810,18 +802,11 @@
     rings.forEach((pu) => {
       ctx.beginPath();
       ctx.arc(cx, cy, pu * unitLen, 0, Math.PI * 2);
-      ctx.strokeStyle = pu === 1.0 ? pal.border : pal.grid;
-      ctx.lineWidth = pu === 1.0 ? 1.1 : 0.9;
-      ctx.setLineDash(pu === 1.0 ? [] : [3, 3]);
+      ctx.strokeStyle = pu === 1.0 ? pal.muted : pal.grid;
+      ctx.lineWidth = pu === 1.0 ? 1.5 : 1.1;
+      ctx.setLineDash(pu === 1.0 ? [] : [4, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
-      if (pu !== 0.5) {
-        setFont(ctx, 6.8, 500, true);
-        ctx.fillStyle = pal.muted;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(`${pu} p.u.`, cx + 2, cy - pu * unitLen - 4);
-      }
     });
     // Axes crosshair
     ctx.strokeStyle = pal.grid;
@@ -876,15 +861,9 @@
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       const delta = canvasEnd - canvasStart;
+      ctx.lineWidth = 1.6;
       ctx.arc(cx, cy, arcR, canvasStart, canvasEnd, delta < 0);
       ctx.stroke();
-      const midA = (vAng + iAng) / 2;
-      const lab = toVec((arcR / unitLen) * 1.42, midA);
-      setFont(ctx, 7.6, 600, true);
-      ctx.fillStyle = pal.amber;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`φ ${Math.abs(c.phiDeg).toFixed(1)}°`, lab.x, lab.y);
       ctx.restore();
     }
 
@@ -895,14 +874,7 @@
       const angle = Number.isFinite(cur.angle) ? cur.angle : 0;
       const v = toVec(mag, angle);
       const color = explicitColor(cur) || pal.primary;
-      drawArrow(cx, cy, v.x, v.y, color, 1.5, [4, 3], 6.2);
-      const lx = cx + Math.cos(v.rad) * (mag * unitLen + 10);
-      const ly = cy - Math.sin(v.rad) * (mag * unitLen + 10);
-      setFont(ctx, 7.6, 600, true);
-      ctx.fillStyle = color;
-      ctx.textAlign = Math.cos(v.rad) >= 0 ? 'left' : 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(cur.label || 'I', lx, ly);
+      drawArrow(cx, cy, v.x, v.y, color, 2.0, [5, 4], 7.4);
     });
 
     // Voltage vectors (solid primary)
@@ -912,95 +884,16 @@
       const angle = Number.isFinite(vol.angle) ? vol.angle : 0;
       const v = toVec(mag, angle);
       const color = explicitColor(vol) || pal.primary;
-      drawArrow(cx, cy, v.x, v.y, color, 2.3, null, 8.2);
-      const lx = cx + Math.cos(v.rad) * (mag * unitLen + 13);
-      const ly = cy - Math.sin(v.rad) * (mag * unitLen + 11);
-      ctx.textAlign = Math.cos(v.rad) >= 0 ? 'left' : 'right';
-      ctx.textBaseline = 'middle';
-      setFont(ctx, 8.4, 700, true);
-      ctx.fillStyle = color;
-      ctx.fillText(vol.label || 'V', lx, ly);
-      if (vol.text) {
-        setFont(ctx, 6.9, 500, true);
-        ctx.fillStyle = pal.muted;
-        ctx.fillText(vol.text, lx, ly + 9);
-      }
+      drawArrow(cx, cy, v.x, v.y, color, 2.4, null, 8.8);
     });
     // Center hub
     ctx.fillStyle = pal.card;
     ctx.strokeStyle = pal.textSoft;
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-
-    // Legend top-left
-    setFont(ctx, 7.4, 500, true);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.strokeStyle = pal.primary;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(8, 9);
-    ctx.lineTo(19, 9);
-    ctx.stroke();
-    ctx.fillStyle = pal.muted;
-    ctx.fillText('V (p.u.)', 22, 9);
-    if (currents.length) {
-      ctx.strokeStyle = pal.emerald;
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([3, 2]);
-      ctx.beginPath();
-      ctx.moveTo(66, 9);
-      ctx.lineTo(77, 9);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = pal.muted;
-      ctx.fillText('I (scaled)', 80, 9);
-    }
-
-    // Right-hand engineering readout panel
-    const rx = cx + R + 16;
-    const rw = Math.max(70, w - rx - 8);
-    let ry = 22;
-    (Array.isArray(c.stats) ? c.stats : []).slice(0, 4).forEach((stat) => {
-      if (!stat) return;
-      setFont(ctx, 7.2, 600, false);
-      ctx.fillStyle = pal.muted;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(stat.label || '').toUpperCase(), rx, ry);
-      setFont(ctx, 11, 700, true);
-      ctx.fillStyle = pal.text;
-      ctx.fillText(truncateText(ctx, stat.value, rw), rx, ry + 11);
-      ry += 27;
-    });
-    if (c.badge) {
-      const bColor =
-        c.badge.status === 'alarm'
-          ? pal.crimson
-          : c.badge.status === 'elevated'
-            ? pal.amber
-            : c.badge.status === 'muted'
-              ? pal.muted
-              : pal.emerald;
-      const by = Math.min(h - 34, Math.max(ry + 2, 40));
-      ctx.fillStyle = withAlpha(bColor, 0.12);
-      ctx.strokeStyle = withAlpha(bColor, 0.42);
-      ctx.lineWidth = 1;
-      roundRectPath(ctx, rx, by, rw, 30, 6);
-      ctx.fill();
-      ctx.stroke();
-      setFont(ctx, 7.1, 600, false);
-      ctx.fillStyle = pal.textSoft;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(truncateText(ctx, c.badge.label || '', rw - 10), rx + 6, by + 8.5);
-      setFont(ctx, 10, 700, true);
-      ctx.fillStyle = bColor;
-      ctx.fillText(truncateText(ctx, c.badge.value || '', rw - 10), rx + 6, by + 20.5);
-    }
     return { width: w, height: h };
   }
 
@@ -1009,8 +902,6 @@
     const c = cfg || {};
     const pal = palette(c.theme);
     const { ctx, w, h } = prepareCanvas(canvas, c);
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(0, 0, w, h);
     const list = Array.isArray(c.harmonics) ? c.harmonics : [];
     if (!list.length) return { width: w, height: h };
     const limit = Number.isFinite(c.limit) ? c.limit : 5;
@@ -1043,27 +934,13 @@
       ctx.textAlign = 'right';
       ctx.fillText(t === 3 ? `${fmtAxis(val, yMax)}%` : fmtAxis(val, yMax), px - 5, y);
     }
-    // Readout chips top-right
-    const readouts = Array.isArray(c.readouts) ? c.readouts : [];
-    let rx = px + pw;
-    ctx.textBaseline = 'middle';
-    for (let i = readouts.length - 1; i >= 0; i -= 1) {
-      const ro = readouts[i];
-      if (!ro) continue;
-      setFont(ctx, 8.3, 600, true);
-      const txt = `${ro.label} ${ro.value}`;
-      const tw = ctx.measureText(txt).width;
-      rx -= tw;
-      ctx.fillStyle = ro.color || pal.textSoft;
+    // Minimal metric readout (label · live value)
+    if (c.readout) {
+      setFont(ctx, 9.6, 700, true);
+      ctx.fillStyle = pal.text;
       ctx.textAlign = 'left';
-      ctx.fillText(txt, rx, 10);
-      rx -= 11;
-    }
-    if (c.limitLabel) {
-      setFont(ctx, 7.3, 500, true);
-      ctx.fillStyle = pal.muted;
-      ctx.textAlign = 'left';
-      ctx.fillText(c.limitLabel, 8, 10);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateText(ctx, String(c.readout), w - 16), 8, 11);
     }
 
     const n = list.length;
@@ -1114,7 +991,7 @@
         roundRectPath(ctx, bx, by, barW, barH, 2.4);
         ctx.clip();
         ctx.strokeStyle = withAlpha(pal.primary, 0.5);
-        ctx.lineWidth = 1;
+      ctx.lineWidth = 1;
         for (let yy = by + 6; yy < by + barH; yy += 7) {
           ctx.beginPath();
           ctx.moveTo(bx, yy);
@@ -1123,17 +1000,10 @@
         }
         ctx.restore();
       }
-      // Value label above bar
-      const valText = isH1 ? `${fmt(value, 0)}` : `${fmt(value, value < 10 ? 2 : 1)}`;
-      setFont(ctx, 7.1, 600, true);
-      ctx.fillStyle = isH1 ? pal.textSoft : value > limit ? pal.crimson : pal.textSoft;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      if (isH1) ctx.fillText('100%', cx, by - 2);
-      else ctx.fillText(valText, cx, Math.max(py + 8, by - 2));
       // X label
-      setFont(ctx, 8, 600, true);
+      setFont(ctx, 8, 700, true);
       ctx.fillStyle = pal.textSoft;
+      ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillText(item.label || `H${i}`, cx, py + ph + 4);
       bars.push({ idx: i, x: bx, y: by, w: barW, h: barH, value, label: item.label || `H${i}` });
@@ -1155,11 +1025,7 @@
     if (hover && hover.idx >= 0 && hover.idx < list.length) {
       const item = list[hover.idx];
       const lines = [
-        { text: `${item.label || 'H' + hover.idx} · ${fmt(item.value, 2)}%`, color: pal.tooltipText, weight: 600 },
-        {
-          text: hover.idx === 0 ? 'Fundamental reference (100%)' : `IEEE 519 limit ${fmt(limit, 1)}% · ${item.value > limit ? 'EXCEEDS' : 'within limit'}`,
-          color: pal.tooltipText
-        }
+        { text: `${item.label || 'H' + hover.idx} · ${fmt(item.value, 2)}%`, color: pal.tooltipText, weight: 600 }
       ];
       drawTooltip(ctx, pal, hover.mx, hover.my, lines, { w, h });
     }
@@ -1189,8 +1055,6 @@
     const c = cfg || {};
     const pal = palette(c.theme);
     const { ctx, w, h } = prepareCanvas(canvas, c);
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(0, 0, w, h);
     const categories = Array.isArray(c.categories) ? c.categories : [];
     const series = Array.isArray(c.series) ? c.series.filter((s) => s && Array.isArray(s.data)) : [];
     if (!categories.length || !series.length) return { width: w, height: h };
@@ -1225,32 +1089,22 @@
     else vMax = niceCeil(Math.max(vMax * 1.1, 0.0001));
     if (Number.isFinite(c.yMin)) vMin = c.yMin;
     if (vMax <= vMin) vMax = vMin + 1;
-    const hasLegend = series.length > 1;
     const maxCatLen = categories.reduce((acc, cat) => Math.max(acc, String(cat).length), 0);
     const m = horizontal
-      ? { left: Math.min(96, Math.max(46, maxCatLen * 5.2 + 10)), right: 16, top: hasLegend ? 24 : 12, bottom: 16 }
-      : { left: 40, right: 10, top: hasLegend ? 24 : 12, bottom: 22 };
+      ? { left: Math.min(96, Math.max(46, maxCatLen * 5.2 + 10)), right: 16, top: 24, bottom: 16 }
+      : { left: 40, right: 10, top: 24, bottom: 22 };
     const px = m.left;
     const py = m.top;
     const pw = Math.max(30, w - m.left - m.right);
     const ph = Math.max(30, h - m.top - m.bottom);
 
-    // Legend
-    if (hasLegend) {
-      let lx = px;
-      series.forEach((s, i) => {
-        const color = s.color || pal[SERIES_FALLBACK[i % SERIES_FALLBACK.length]];
-        ctx.fillStyle = color;
-        roundRectPath(ctx, lx, 8, 7.5, 7.5, 1.5);
-        ctx.fill();
-        setFont(ctx, 7.7, 600, true);
-        const name = truncateText(ctx, s.name || `S${i + 1}`, 112);
-        ctx.fillStyle = pal.textSoft;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(name, lx + 11, 12);
-        lx += 11 + ctx.measureText(name).width + 11;
-      });
+    // Minimal metric readout (label · live value)
+    if (c.readout) {
+      setFont(ctx, 9.6, 700, true);
+      ctx.fillStyle = pal.text;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateText(ctx, String(c.readout), w - 16), 8, 11);
     }
 
     // Value axis
@@ -1307,19 +1161,6 @@
         ctx.moveTo(px, y);
         ctx.lineTo(px + pw, y);
         ctx.stroke();
-        ctx.setLineDash([]);
-        if (line.label) {
-          setFont(ctx, 7, 600, true);
-          const tw = ctx.measureText(line.label).width;
-          ctx.fillStyle = pal.card;
-          ctx.globalAlpha = 0.84;
-          ctx.fillRect(px + pw - tw - 3, y - 8.5, tw + 3, 8.5);
-          ctx.globalAlpha = 1;
-          ctx.fillStyle = line.color || pal.crimson;
-          ctx.textAlign = 'right';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(line.label, px + pw, y - 4.5);
-        }
       } else {
         const x = px + ((line.value - vMin) / (vMax - vMin)) * pw;
         if (x < px - 1 || x > px + pw + 1) return;
@@ -1327,17 +1168,8 @@
         ctx.moveTo(x, py);
         ctx.lineTo(x, py + ph);
         ctx.stroke();
-        ctx.setLineDash([]);
-        if (line.label) {
-          setFont(ctx, 7, 600, true);
-          ctx.fillStyle = line.color || pal.crimson;
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'top';
-          ctx.fillText(line.label, Math.min(x + 3, px + pw - ctx.measureText(line.label).width), 4);
-        }
       }
       ctx.restore();
-      ctx.save();
     });
 
     if (!horizontal) {
@@ -1384,23 +1216,7 @@
             ctx.stroke();
           }
           bars.push({ x: bx, y: yTop, w: bw, h: bh, ci, si, value, cat: String(cat), series: s.name || '' });
-          if ((c.showValues || (series.length === 1 && c.showValues)) && !stacked) {
-            setFont(ctx, 6.9, 600, true);
-            ctx.fillStyle = pal.textSoft;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'bottom';
-            if (bw > 15 || n <= 6) ctx.fillText(fmt(value, digits), bx + bw / 2, yTop - 2);
-          }
         });
-        if (stacked && c.showValues) {
-          const total = series.reduce((acc, s) => acc + (Number(s.data[ci]) || 0), 0);
-          const yTop = py + ph - ((total - vMin) / (vMax - vMin)) * ph;
-          setFont(ctx, 6.9, 600, true);
-          ctx.fillStyle = pal.textSoft;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'bottom';
-          ctx.fillText(fmt(total, digits), bandX + bandW / 2, yTop - 2);
-        }
         // Category label (thin if crowded)
         setFont(ctx, n > 8 ? 7.3 : 7.8, 600, true);
         ctx.fillStyle = ci === highlight ? pal.text : pal.muted;
@@ -1459,20 +1275,6 @@
             ctx.stroke();
           }
           bars.push({ x: xStart, y: by, w: bw, h: bh, ci, si, value, cat: String(cat), series: s.name || '' });
-          if (c.showValues) {
-            setFont(ctx, 7, 600, true);
-            ctx.fillStyle = pal.textSoft;
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'middle';
-            const txt = fmt(value, digits);
-            if (xEnd + ctx.measureText(txt).width + 6 <= px + pw + 14) {
-              ctx.fillText(txt, xEnd + 3, by + bh / 2);
-            } else {
-              ctx.fillStyle = pal.card;
-              ctx.textAlign = 'right';
-              ctx.fillText(txt, xStart + bw - 3, by + bh / 2);
-            }
-          }
         });
       });
     }
@@ -1491,10 +1293,7 @@
         pal,
         hover.mx,
         hover.my,
-        [
-          { text: `${bar.cat}${bar.series ? ' · ' + bar.series : ''}`, color: pal.tooltipText, weight: 600 },
-          { text: `${fmt(bar.value, digits + 1)}${unit ? ' ' + unit : ''}`, color: pal.tooltipText }
-        ],
+        [{ text: `${bar.cat} · ${fmt(bar.value, digits + 1)}${unit ? ' ' + unit : ''}`, color: pal.tooltipText, weight: 600 }],
         { w, h }
       );
     }
@@ -1534,15 +1333,14 @@
     const c = cfg || {};
     const pal = palette(c.theme);
     const { ctx, w, h } = prepareCanvas(canvas, c);
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(0, 0, w, h);
     const rawItems = Array.isArray(c.items) ? c.items.filter((it) => it && Number.isFinite(it.value) && it.value >= 0) : [];
     if (!rawItems.length) return { width: w, height: h };
     const total = rawItems.reduce((acc, it) => acc + it.value, 0) || 1;
-    const outer = Math.max(28, Math.min(h * 0.42, w * 0.17));
-    const inner = outer * 0.62;
-    const cx = Math.max(outer + 10, Math.min(w * 0.23, outer + 18));
+    const outer = Math.max(24, Math.min(h * 0.44, w * 0.22));
+    const inner = outer * 0.64;
+    const cx = w / 2;
     const cy = h / 2;
+    const unit = c.unit || '';
     const colors = [pal.primary, pal.emerald, pal.amber, pal.violet, pal.crimson, pal.muted];
     const slices = [];
     let angle = -Math.PI / 2;
@@ -1573,56 +1371,21 @@
       ctx.fillStyle = slice.color;
       ctx.fill();
       ctx.strokeStyle = pal.card;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
     });
-    // Center labels
+    // Minimal center readout (value + tiny label)
     const centerValue = c.centerValue || `${fmt(rawItems[0].value, 1)}`;
-    setFont(ctx, Math.max(11, Math.min(16, outer * 0.29)), 700, true);
+    setFont(ctx, Math.max(11, Math.min(15.5, outer * 0.25)), 700, true);
     ctx.fillStyle = pal.text;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(truncateText(ctx, centerValue, inner * 1.72), cx, cy - (c.centerLabel ? 3 : 0));
+    ctx.fillText(truncateText(ctx, centerValue, inner * 1.95), cx, cy - (c.centerLabel ? 4 : 0));
     if (c.centerLabel) {
-      setFont(ctx, 6.8, 600, false);
-      ctx.fillStyle = pal.muted;
+      setFont(ctx, 7.4, 700, false);
+      ctx.fillStyle = pal.textSoft;
       ctx.fillText(truncateText(ctx, String(c.centerLabel).toUpperCase(), inner * 1.85), cx, cy + 10);
     }
-    if (c.centerSub) {
-      setFont(ctx, 6.5, 500, true);
-      ctx.fillStyle = pal.textSoft;
-      ctx.fillText(truncateText(ctx, c.centerSub, inner * 1.9), cx, cy + 19);
-    }
-
-    // Legend
-    const lx = cx + outer + 16;
-    const lw = Math.max(30, w - lx - 8);
-    const rowH = Math.min(26, Math.max(18, (h - 12) / Math.max(1, slices.length)));
-    const totalRowsH = rowH * slices.length;
-    let ly = Math.max(8, (h - totalRowsH) / 2 + rowH / 2);
-    const unit = c.unit || '';
-    slices.forEach((slice) => {
-      const isHover = slice.index === hoverIdx;
-      ctx.fillStyle = slice.color;
-      roundRectPath(ctx, lx, ly - 4, 7.5, 7.5, 1.6);
-      ctx.fill();
-      const pctText = `${fmt(slice.frac * 100, 1)}%`;
-      setFont(ctx, 9.2, 700, true);
-      const pctW = ctx.measureText(pctText).width;
-      ctx.fillStyle = isHover ? pal.text : pal.textSoft;
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(pctText, w - 7, ly - 1);
-      const labelW = lw - pctW - 12;
-      setFont(ctx, 8.4, isHover ? 700 : 600, false);
-      ctx.fillStyle = pal.text;
-      ctx.textAlign = 'left';
-      ctx.fillText(truncateText(ctx, slice.label || `Item ${slice.index + 1}`, labelW), lx + 11, ly - 1);
-      setFont(ctx, 7, 500, true);
-      ctx.fillStyle = pal.muted;
-      ctx.fillText(truncateText(ctx, `${fmt(slice.value, slice.value < 10 ? 2 : 1)}${unit ? ' ' + unit : ''}`, labelW), lx + 11, ly + 9);
-      ly += rowH;
-    });
 
     if (hover && hoverIdx >= 0 && slices[hoverIdx]) {
       const slice = slices[hoverIdx];
@@ -1692,9 +1455,9 @@
     const x = cx;
     const y = cy;
     const parts = [];
-    // Symbol container box
+    // Symbol container box (translucent frosted glass, never opaque)
     parts.push(
-      `<rect x="${(x - 22).toFixed(1)}" y="${(y - 18).toFixed(1)}" width="44" height="36" rx="6" fill="${pal.card}" stroke="${color}" stroke-width="1.25"/>`
+      `<rect x="${(x - 22).toFixed(1)}" y="${(y - 18).toFixed(1)}" width="44" height="36" rx="6" fill="${pal.svgBox}" stroke="${color}" stroke-width="1.45"/>`
     );
     switch (kind) {
       case 'plant':
@@ -1786,14 +1549,15 @@
     if (!nodes.length) return null;
     const width = 420;
     const hasBranch = Boolean(c.branch && c.branch.node);
-    const height = hasBranch ? (c.note ? 186 : 174) : c.note ? 136 : 122;
-    const chainY = 42;
+    const height = hasBranch ? 138 : 94;
+    const chainY = 38;
     const n = nodes.length;
     const marginX = 16;
     const usableW = width - marginX * 2;
     const slotW = usableW / Math.max(1, n);
     const centers = nodes.map((_, i) => marginX + slotW * (i + 0.5));
     const boxHalf = Math.min(22, slotW * 0.32);
+    const haloAttr = `stroke="${pal.textHalo}" stroke-width="2.4" paint-order="stroke" stroke-linejoin="round"`;
     let parts = [];
     const statusColor = (status) =>
       status === 'alarm' ? pal.crimson : status === 'warn' ? pal.amber : status === 'muted' ? pal.muted : pal.emerald;
@@ -1811,11 +1575,6 @@
         </marker>
       </defs>`
     );
-    if (c.title) {
-      parts.push(
-        `<text x="8" y="11" font-family="${FONT_MONO}" font-size="6.8" font-weight="600" fill="${pal.muted}" letter-spacing="0.4">${escXml(c.title)}</text>`
-      );
-    }
     // Links
     const linkColor = pal.emerald;
     for (let i = 0; i < n - 1; i += 1) {
@@ -1828,18 +1587,18 @@
       const marker = off ? 'tpSldArrowMuted' : color === pal.amber ? 'tpSldArrowAmber' : 'tpSldArrow';
       parts.push(
         `<g data-sld-link="${i}">` +
-          `<line x1="${x1.toFixed(1)}" y1="${chainY}" x2="${x2.toFixed(1)}" y2="${chainY}" stroke="${color}" stroke-width="1.6" stroke-opacity="0.35"/>` +
-          `<line x1="${x1.toFixed(1)}" y1="${chainY}" x2="${(x2 - 2).toFixed(1)}" y2="${chainY}" stroke="${color}" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#${marker})">` +
+          `<line x1="${x1.toFixed(1)}" y1="${chainY}" x2="${x2.toFixed(1)}" y2="${chainY}" stroke="${color}" stroke-width="2" stroke-opacity="0.35"/>` +
+          `<line x1="${x1.toFixed(1)}" y1="${chainY}" x2="${(x2 - 2).toFixed(1)}" y2="${chainY}" stroke="${color}" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#${marker})">` +
           (off
             ? ''
-            : `<animate attributeName="stroke-dashoffset" from="0" to="-14" dur="1.1s" repeatCount="indefinite"/>`) +
+            : `<animate attributeName="stroke-dashoffset" from="0" to="-16" dur="1.1s" repeatCount="indefinite"/>`) +
           `</line>` +
           (link.bidirectional
-            ? `<line x1="${(x1 + 2).toFixed(1)}" y1="${chainY}" x2="${x1.toFixed(1)}" y2="${chainY}" stroke="${color}" stroke-width="1.6" marker-start="url(#${marker})"/>`
+            ? `<line x1="${(x1 + 2).toFixed(1)}" y1="${chainY}" x2="${x1.toFixed(1)}" y2="${chainY}" stroke="${color}" stroke-width="2" marker-start="url(#${marker})"/>`
             : '') +
           (link.label
-            ? `<rect x="${(mid - Math.min(26, link.label.length * 2.1 + 4)).toFixed(1)}" y="${chainY - 20}" width="${Math.min(52, link.label.length * 4.2 + 8).toFixed(1)}" height="10" rx="3" fill="${pal.card}" stroke="${pal.cardBorder}" stroke-width="0.6"/>` +
-              `<text x="${mid.toFixed(1)}" y="${chainY - 13}" text-anchor="middle" font-family="${FONT_MONO}" font-size="6.5" font-weight="600" fill="${link.state === 'off' ? pal.muted : pal.textSoft}">${escXml(truncSvg(link.label, 13))}</text>`
+            ? `<rect x="${(mid - Math.min(24, link.label.length * 2 + 4)).toFixed(1)}" y="${chainY - 25}" width="${Math.min(48, link.label.length * 4 + 8).toFixed(1)}" height="10" rx="3" fill="${pal.svgBox}" stroke="${pal.svgBoxBorder}" stroke-width="0.7"/>` +
+              `<text x="${mid.toFixed(1)}" y="${chainY - 18}" text-anchor="middle" font-family="${FONT_MONO}" font-size="6.4" font-weight="600" fill="${link.state === 'off' ? pal.muted : pal.textSoft}" ${haloAttr}>${escXml(truncSvg(link.label, 11))}</text>`
             : '') +
           `</g>`
       );
@@ -1851,15 +1610,12 @@
       parts.push(`<g data-sld-node="${escXml(node.id || i)}" data-sld-kind="${escXml(node.kind || 'generic')}">`);
       parts.push(sym.markup);
       parts.push(
-        `<text x="${cx.toFixed(1)}" y="${chainY + 29}" text-anchor="middle" font-family="${FONT_SANS}" font-size="8.4" font-weight="700" fill="${pal.text}">${escXml(truncSvg(node.label, 19))}</text>`
-      );
-      parts.push(
-        `<text x="${cx.toFixed(1)}" y="${chainY + 40}" text-anchor="middle" font-family="${FONT_MONO}" font-size="6.6" font-weight="500" fill="${pal.muted}">${escXml(truncSvg(node.sub, 23))}</text>`
+        `<text x="${cx.toFixed(1)}" y="${chainY + 28}" text-anchor="middle" font-family="${FONT_SANS}" font-size="8.1" font-weight="700" fill="${pal.text}" ${haloAttr}>${escXml(truncSvg(node.label, 17))}</text>`
       );
       if (node.value) {
-        const valColor = node.valueColor || (node.status ? statusColor(node.status) : pal.textSoft);
+        const valColor = node.valueColor || (node.status ? statusColor(node.status) : pal.text);
         parts.push(
-          `<text x="${cx.toFixed(1)}" y="${chainY + 52}" text-anchor="middle" font-family="${FONT_MONO}" font-size="8" font-weight="700" fill="${valColor}">${escXml(truncSvg(node.value, 21))}</text>`
+          `<text x="${cx.toFixed(1)}" y="${chainY + 40}" text-anchor="middle" font-family="${FONT_MONO}" font-size="8.1" font-weight="700" fill="${valColor}" ${haloAttr}>${escXml(truncSvg(node.value, 19))}</text>`
         );
       }
       parts.push(`</g>`);
@@ -1869,39 +1625,29 @@
       const br = c.branch;
       const attachIdx = clamp(Number.isFinite(br.attachIndex) ? br.attachIndex : n - 2, 0, n - 1);
       const ax = centers[attachIdx];
-      const by = 132;
+      const by = 112;
       const node = br.node || {};
       const state = node.state || 'open';
       const color = state === 'open' ? pal.amber : pal.emerald;
       const branchRight = ax + boxHalf + 8;
       parts.push(`<g data-sld-link="branch">`);
       parts.push(
-        `<path d="M ${ax.toFixed(1)} ${(chainY + 18).toFixed(1)} V ${by - 14}" fill="none" stroke="${color}" stroke-width="1.4" stroke-dasharray="4 3">` +
+        `<path d="M ${ax.toFixed(1)} ${(chainY + 18).toFixed(1)} V ${by - 14}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3">` +
           `<animate attributeName="stroke-dashoffset" from="0" to="-12" dur="1.6s" repeatCount="indefinite"/></path>`
       );
       parts.push(`<g data-sld-node="${escXml(node.id || 'branch')}" data-sld-kind="${escXml(node.kind || 'breaker')}">`);
       parts.push(sldSymbol(node.kind || 'breaker', ax, by, node, pal).markup);
       parts.push(
-        `<text x="${branchRight.toFixed(1)}" y="${(by - 5).toFixed(1)}" font-family="${FONT_SANS}" font-size="8.2" font-weight="700" fill="${pal.text}">${escXml(truncSvg(node.label, 25))}</text>` +
-          `<text x="${branchRight.toFixed(1)}" y="${(by + 6).toFixed(1)}" font-family="${FONT_MONO}" font-size="6.5" fill="${pal.muted}">${escXml(truncSvg(node.sub, 34))}</text>` +
-          `<text x="${branchRight.toFixed(1)}" y="${(by + 17).toFixed(1)}" font-family="${FONT_MONO}" font-size="7.6" font-weight="700" fill="${color}">${escXml(truncSvg(node.value, 30))}</text>`
+        `<text x="${branchRight.toFixed(1)}" y="${(by - 4).toFixed(1)}" font-family="${FONT_SANS}" font-size="8" font-weight="700" fill="${pal.text}" ${haloAttr}>${escXml(truncSvg(node.label, 22))}</text>` +
+          `<text x="${branchRight.toFixed(1)}" y="${(by + 9).toFixed(1)}" font-family="${FONT_MONO}" font-size="7.8" font-weight="700" fill="${color}" ${haloAttr}>${escXml(truncSvg(node.value, 26))}</text>`
       );
       parts.push(`</g></g>`);
     }
-    if (c.note) {
-      parts.push(
-        `<text x="8" y="${height - 6}" font-family="${FONT_MONO}" font-size="6.4" fill="${pal.muted}">${escXml(c.note)}</text>`
-      );
-    }
-    // subtle baseline
-    parts.push(
-      `<line x1="8" y1="${height - 1.5}" x2="${width - 8}" y2="${height - 1.5}" stroke="${pal.cardBorder}" stroke-width="0.6"/>`
-    );
     svgEl.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svgEl.setAttribute('role', 'img');
     svgEl.setAttribute('aria-label', c.ariaLabel || 'Live asset single-line diagram');
-    svgEl.innerHTML = `<title>${escXml(c.ariaLabel || 'Live asset single-line diagram')}</title>` + parts.join('');
+    svgEl.innerHTML = parts.join('');
     return { width, height, nodes: n + (hasBranch ? 1 : 0), links: Math.max(0, n - 1) + (hasBranch ? 1 : 0) };
   }
 
@@ -1910,11 +1656,9 @@
     const c = cfg || {};
     const pal = palette(c.theme);
     const { ctx, w, h } = prepareCanvas(canvas, c);
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(0, 0, w, h);
     const points = Array.isArray(c.points) ? c.points.filter((p) => p && Number.isFinite(p.y)) : [];
     const sigmaMax = 3.6;
-    const m = { left: 34, right: 8, top: 24, bottom: 22 };
+    const m = { left: 34, right: 8, top: 24, bottom: 14 };
     const px = m.left;
     const py = m.top;
     const plotW = Math.max(60, w - m.left - m.right);
@@ -1923,6 +1667,13 @@
     const histX = px + scatterW + 26;
     const histW = Math.max(24, plotW - scatterW - 26);
     const yAt = (v) => py + (1 - (clamp(v, -sigmaMax, sigmaMax) + sigmaMax) / (sigmaMax * 2)) * plotH;
+    if (c.readout) {
+      setFont(ctx, 9.6, 700, true);
+      ctx.fillStyle = pal.text;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateText(ctx, String(c.readout), w - 16), 8, 11);
+    }
 
     // ±3σ validation band
     ctx.fillStyle = withAlpha(pal.emerald, 0.1);
@@ -1940,12 +1691,14 @@
       ctx.lineTo(histX + histW, y + 0.5);
       ctx.stroke();
       ctx.setLineDash([]);
-      setFont(ctx, 7.1, 500, true);
-      ctx.fillStyle = Math.abs(s) === 3 ? pal.emerald : pal.muted;
-      ctx.textAlign = 'right';
-      ctx.fillText(`${s > 0 ? '+' : ''}${s}σ`, px - 4, y);
+      if (s === 0 || Math.abs(s) === 3) {
+        setFont(ctx, 7.4, 700, true);
+        ctx.fillStyle = Math.abs(s) === 3 ? pal.emerald : pal.muted;
+        ctx.textAlign = 'right';
+        ctx.fillText(`${s > 0 ? '+' : ''}${s}σ`, px - 4, y);
+      }
     }
-    // Scatter X axis
+    // Scatter baseline
     ctx.strokeStyle = pal.border;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -1954,46 +1707,6 @@
     ctx.lineTo(px + scatterW, py + plotH);
     ctx.stroke();
     const count = points.length;
-    if (count) {
-      setFont(ctx, 7, 500, true);
-      ctx.fillStyle = pal.muted;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      const mid = Math.floor(count / 2);
-      ctx.fillText('1', px + 4, py + plotH + 4);
-      ctx.fillText(String(mid + 1), px + (scatterW * (mid + 0.5)) / count, py + plotH + 4);
-      ctx.fillText(String(count), px + scatterW - 4, py + plotH + 4);
-    }
-    // Legend top-left
-    let lx = px;
-    const ly = 10;
-    const meteredCount = points.filter((p) => p.metered).length;
-    const unmeteredCount = count - meteredCount;
-    ctx.fillStyle = pal.emerald;
-    ctx.beginPath();
-    ctx.arc(lx + 3, ly, 2.8, 0, Math.PI * 2);
-    ctx.fill();
-    setFont(ctx, 7.2, 600, true);
-    ctx.fillStyle = pal.textSoft;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`iota-e (${meteredCount})`, lx + 9, ly);
-    lx += 9 + ctx.measureText(`iota-e (${meteredCount})`).width + 12;
-    ctx.strokeStyle = pal.primary;
-    ctx.fillStyle = pal.card;
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.arc(lx + 3, ly, 2.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = pal.textSoft;
-    ctx.fillText(`WLS est (${unmeteredCount})`, lx + 9, ly);
-    if (c.stats) {
-      setFont(ctx, 7.2, 600, true);
-      ctx.fillStyle = pal.textSoft;
-      ctx.textAlign = 'right';
-      ctx.fillText(`RMSE ${c.stats.rmse} p.u. · ${c.stats.inBandPct}% in ±3σ`, px + plotW, ly);
-    }
     // Points
     const hoverIdx = canvas.__gmHover && Number.isFinite(canvas.__gmHover.idx) ? canvas.__gmHover.idx : -1;
     const plotted = [];
@@ -2003,18 +1716,18 @@
       plotted.push({ x, y, pt });
       const hovered = i === hoverIdx;
       ctx.beginPath();
-      ctx.arc(x, y, hovered ? 4.1 : 2.65, 0, Math.PI * 2);
+      ctx.arc(x, y, hovered ? 4.3 : 3.0, 0, Math.PI * 2);
       if (pt.metered) {
         ctx.fillStyle = pal.emerald;
         ctx.fill();
-        ctx.strokeStyle = pal.card;
-        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = pal.textHalo;
+        ctx.lineWidth = 2.0;
         ctx.stroke();
       } else {
-        ctx.fillStyle = withAlpha(pal.primary, 0.18);
+        ctx.fillStyle = withAlpha(pal.primary, 0.22);
         ctx.fill();
         ctx.strokeStyle = pal.primary;
-        ctx.lineWidth = 1.25;
+        ctx.lineWidth = 2.0;
         ctx.stroke();
       }
       if (hovered) {
@@ -2035,11 +1748,6 @@
       else bins[bi].unmetered += 1;
     });
     const maxBin = Math.max(1, ...bins.map((b) => b.metered + b.unmetered));
-    setFont(ctx, 6.8, 600, false);
-    ctx.fillStyle = pal.muted;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('RESIDUAL HISTOGRAM', histX, 10);
     for (let bi = 0; bi < binCount; bi += 1) {
       const total = bins[bi].metered + bins[bi].unmetered;
       const yTop = py + plotH - (bi + 1) * binH;
@@ -2066,11 +1774,7 @@
         item.x,
         item.y,
         [
-          { text: `Node #${pt.index || hoverIdx + 1} · ${pt.metered ? 'Ecrio iota-e' : 'M4 WLS reconstructed'}`, color: pal.tooltipText, weight: 600 },
-          {
-            text: `Residual ${pt.y >= 0 ? '+' : ''}${pt.y.toFixed(2)}σ${c.sigmaPu ? ` · ${(pt.y * c.sigmaPu).toFixed(4)} p.u.` : ''}`,
-            color: pal.tooltipText
-          }
+          { text: `#${pt.index || hoverIdx + 1} · ${pt.metered ? 'iota-e' : 'WLS'} · ${pt.y >= 0 ? '+' : ''}${pt.y.toFixed(2)}σ`, color: pal.tooltipText, weight: 600 }
         ],
         { w, h }
       );
@@ -2105,46 +1809,27 @@
     const c = cfg || {};
     const pal = palette(c.theme);
     const { ctx, w, h } = prepareCanvas(canvas, c);
-    ctx.fillStyle = pal.card;
-    ctx.fillRect(0, 0, w, h);
     const slots = Array.isArray(c.slots) ? c.slots : [];
     if (!slots.length) return { width: w, height: h };
     const n = slots.length;
-    const m = { left: 8, right: 8, top: 22, bottom: 17 };
+    const m = { left: 8, right: 8, top: 24, bottom: 16 };
     const px = m.left;
     const py = m.top;
     const pw = Math.max(40, w - m.left - m.right);
     const ph = Math.max(18, h - m.top - m.bottom);
     const gap = 2;
     const cellW = (pw - gap * (n - 1)) / n;
-    const warn = Number.isFinite(c.warn) ? c.warn : 70;
-    const high = Number.isFinite(c.high) ? c.high : 85;
     const current = Number.isFinite(c.currentIndex) ? c.currentIndex : -1;
     const hoverIdx = canvas.__gmHover && Number.isFinite(canvas.__gmHover.idx) ? canvas.__gmHover.idx : -1;
 
-    // Top annotations + gradient legend
-    setFont(ctx, 7.2, 600, true);
-    ctx.fillStyle = pal.textSoft;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(c.metricLabel || '24-HOUR STRESS INTENSITY', px, 9);
-    const gradW = 64;
-    const gradH = 5;
-    const gx = px + pw - gradW - 46;
-    const gy = 6.5;
-    const grad = ctx.createLinearGradient(gx, 0, gx + gradW, 0);
-    grad.addColorStop(0, pal.heatCool);
-    grad.addColorStop(0.55, pal.heatMid);
-    grad.addColorStop(1, pal.heatHot);
-    ctx.fillStyle = grad;
-    roundRectPath(ctx, gx, gy, gradW, gradH, 2.5);
-    ctx.fill();
-    setFont(ctx, 6.6, 500, true);
-    ctx.fillStyle = pal.muted;
-    ctx.textAlign = 'right';
-    ctx.fillText('Cool', gx - 3, 9);
-    ctx.textAlign = 'left';
-    ctx.fillText('Peak', gx + gradW + 3, 9);
+    // Minimal metric readout (label · live value)
+    if (c.readout) {
+      setFont(ctx, 9.6, 700, true);
+      ctx.fillStyle = pal.text;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateText(ctx, String(c.readout), w - 16), 8, 11);
+    }
 
     const cells = [];
     slots.forEach((raw, i) => {
@@ -2171,27 +1856,22 @@
         ctx.fill();
       }
       cells.push({ x, w: cellW, value, i });
-      if (i % 3 === 0) {
-        setFont(ctx, 7, 500, true);
+      if (i % 6 === 0) {
+        setFont(ctx, 7.4, 700, true);
         ctx.fillStyle = isCur ? pal.text : pal.muted;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        const hourLabel = i < 24 ? `${String(i).padStart(2, '0')}` : String(i);
-        ctx.fillText(i === 0 || i === 3 || i === 6 || i === 9 || i === 12 || i === 15 || i === 18 || i === 21 ? `${hourLabel}:00` : hourLabel, x + cellW / 2, py + ph + 4);
+        ctx.fillText(String(i).padStart(2, '0'), x + cellW / 2, py + ph + 4);
       }
     });
     if (hoverIdx >= 0 && cells[hoverIdx]) {
       const cell = cells[hoverIdx];
-      const status = cell.value >= high ? 'HIGH STRESS' : cell.value >= warn ? 'ELEVATED' : 'NORMAL';
       drawTooltip(
         ctx,
         pal,
         cell.x + cell.w / 2,
         py + ph / 2,
-        [
-          { text: `${String(hoverIdx).padStart(2, '0')}:00 · ${fmt(cell.value, 1)}${c.unit || '%'}`, color: pal.tooltipText, weight: 600 },
-          { text: `${status}${c.currentIndex === hoverIdx ? ' · NOW' : ''}`, color: pal.tooltipText }
-        ],
+        [{ text: `${String(hoverIdx).padStart(2, '0')}:00 · ${fmt(cell.value, 1)}${c.unit || '%'}`, color: pal.tooltipText, weight: 600 }],
         { w, h }
       );
     }

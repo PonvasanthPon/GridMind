@@ -14,13 +14,6 @@
   const { palette: getPalette, TELEMETRY_PALETTES } = CHARTS;
   const TOPO = () => window.GRIDMIND_TOPOLOGY || null;
   const CONNECTOR = () => window.GRIDMIND_BUILDING_CONNECTOR || null;
-  const TABS = [
-    { id: 'all', label: 'All' },
-    { id: 'waveforms', label: 'Waveforms' },
-    { id: 'diagrams', label: 'Diagrams' },
-    { id: 'bars', label: 'Bars & Mix' },
-    { id: 'ai', label: 'AI M1–M5' }
-  ];
   const T_AMB = 34;
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -176,81 +169,17 @@
     if (!panelEl) return;
     state.theme = document.body.dataset.theme || 'day';
     panelEl.innerHTML = `
-      <div class="telemetry-panel__shell">
-        <header class="telemetry-header">
-          <div class="telemetry-header__top">
-            <span class="telemetry-tier" id="tpTier">LIVE TELEMETRY</span>
-            <span class="telemetry-live" id="tpLive"><span class="telemetry-live__dot" aria-hidden="true"></span><span id="tpLiveText">LIVE 1 Hz</span></span>
-            <button class="telemetry-btn" id="tpPause" type="button" title="Pause live stream" aria-label="Pause live stream">⏸ Pause</button>
-            <button class="telemetry-close" id="tpClose" type="button" title="Close telemetry studio" aria-label="Close telemetry studio">×</button>
-          </div>
-          <div class="telemetry-header__title">
-            <h2 class="telemetry-name" id="tpName">Select an asset</h2>
-            <p class="telemetry-meta">
-              <span class="telemetry-id" id="tpId">—</span>
-              <span class="telemetry-zone" id="tpZone"></span>
-              <span class="telemetry-sensor" id="tpSensor">● Awaiting selection</span>
-            </p>
-          </div>
-        </header>
-        <div class="telemetry-kpis" id="tpKpis" aria-label="Live key performance indicators"></div>
-        <nav class="telemetry-tabs" id="tpTabs" role="tablist" aria-label="Telemetry visualization sections">
-          ${TABS.map(
-            (t, i) =>
-              `<button class="telemetry-tab${i === 0 ? ' is-active' : ''}" type="button" role="tab" data-tab="${t.id}" aria-selected="${i === 0 ? 'true' : 'false'}">${escHtml(t.label)}</button>`
-          ).join('')}
-        </nav>
-        <div class="telemetry-body" id="tpBody" tabindex="0" aria-label="Scrollable telemetry visualizations">
-          <div class="telemetry-grid" id="tpGrid"></div>
-        </div>
-        <footer class="telemetry-footer" id="tpFooter">
-          <button class="telemetry-journey-toggle" id="tpJourneyToggle" type="button" aria-expanded="false" aria-controls="tpJourney">
-            <span class="telemetry-journey-toggle__title" id="tpJourneyTitle">⚡ Power Journey · 7 stages</span>
-            <span class="telemetry-journey-toggle__chev" id="tpJourneyChev" aria-hidden="true">▾</span>
-          </button>
-          <div class="telemetry-journey" id="tpJourney" hidden>
-            <ol class="telemetry-journey__list" id="tpJourneyList"></ol>
-          </div>
-          <div class="telemetry-actions">
-            <button class="telemetry-action-btn telemetry-action-btn--primary" id="tpFlyJourney" type="button">Fly Full Journey</button>
-            <button class="telemetry-action-btn" id="tpZoomAsset" type="button">Zoom to Asset</button>
-          </div>
-        </footer>
-      </div>`;
+      <div class="telemetry-scroll" id="tpBody" tabindex="0" aria-label="Live asset visualizations">
+        <div class="telemetry-viz-grid" id="tpGrid"></div>
+      </div>
+      <button class="telemetry-close" id="tpClose" type="button" title="Close telemetry" aria-label="Close telemetry">×</button>`;
     refs = {
-      tier: document.getElementById('tpTier'),
-      live: document.getElementById('tpLive'),
-      liveText: document.getElementById('tpLiveText'),
-      pause: document.getElementById('tpPause'),
       close: document.getElementById('tpClose'),
-      name: document.getElementById('tpName'),
-      id: document.getElementById('tpId'),
-      zone: document.getElementById('tpZone'),
-      sensor: document.getElementById('tpSensor'),
-      kpis: document.getElementById('tpKpis'),
-      tabs: document.getElementById('tpTabs'),
       body: document.getElementById('tpBody'),
-      grid: document.getElementById('tpGrid'),
-      footer: document.getElementById('tpFooter'),
-      journeyToggle: document.getElementById('tpJourneyToggle'),
-      journeyTitle: document.getElementById('tpJourneyTitle'),
-      journeyChev: document.getElementById('tpJourneyChev'),
-      journey: document.getElementById('tpJourney'),
-      journeyList: document.getElementById('tpJourneyList'),
-      flyJourney: document.getElementById('tpFlyJourney'),
-      zoomAsset: document.getElementById('tpZoomAsset')
+      grid: document.getElementById('tpGrid')
     };
-    refs.kpis.innerHTML = [0, 1, 2, 3]
-      .map(
-        (i) => `<div class="telemetry-kpi" data-kpi="${i}">
-          <div class="telemetry-kpi__top"><span class="telemetry-kpi__label">—</span><span class="telemetry-kpi__state">—</span></div>
-          <div class="telemetry-kpi__value">—<small></small></div>
-          <div class="telemetry-kpi__sub"><span class="telemetry-kpi__trend">•</span><span class="telemetry-kpi__detail">—</span></div>
-        </div>`
-      )
-      .join('');
     bindPanelEvents();
-    if (typeof ResizeObserver === 'function' && refs.body) {
+    if (typeof ResizeObserver === 'function') {
       const ro = new ResizeObserver(() => scheduleRedraw());
       ro.observe(panelEl);
     }
@@ -264,57 +193,6 @@
       const api = window.GRIDMIND_MAP;
       if (api && typeof api.clearTrace === 'function') api.clearTrace();
       else close();
-    });
-    refs.pause.addEventListener('click', () => setPaused(!state.paused));
-    refs.tabs.addEventListener('click', (ev) => {
-      const btn = ev.target.closest ? ev.target.closest('[data-tab]') : null;
-      if (btn) setTab(btn.dataset.tab);
-    });
-    refs.journeyToggle.addEventListener('click', toggleJourney);
-    refs.journeyList.addEventListener('click', (ev) => {
-      const btn = ev.target.closest ? ev.target.closest('[data-journey-index]') : null;
-      if (!btn || !state.active) return;
-      const idx = Number(btn.dataset.journeyIndex);
-      const stages = journeyStages();
-      const stage = stages[idx];
-      if (!stage || !Array.isArray(stage.coordinates)) return;
-      const map = window.GRIDMIND_MAP && window.GRIDMIND_MAP.map;
-      if (map) {
-        map.easeTo({
-          center: stage.coordinates,
-          zoom: stage.zoom || 16.2,
-          pitch: Math.max(map.getPitch(), 44),
-          bearing: map.getBearing(),
-          duration: 1150,
-          essential: true
-        });
-      }
-    });
-    refs.flyJourney.addEventListener('click', () => {
-      if (!state.active) return;
-      const api = window.GRIDMIND_MAP;
-      if (api && typeof api.flyToPowerJourney === 'function') api.flyToPowerJourney(state.active.id);
-    });
-    refs.zoomAsset.addEventListener('click', () => {
-      if (!state.active || !state.sim) return;
-      const map = window.GRIDMIND_MAP && window.GRIDMIND_MAP.map;
-      if (!map) return;
-      const coords = state.sim.coordinates;
-      if (!Array.isArray(coords)) return;
-      const z =
-        state.sim.suite === 'building' || state.sim.suite === 'dt'
-          ? 16.4
-          : state.sim.suite === 'substation'
-            ? 14.6
-            : 14.4;
-      map.easeTo({
-        center: coords,
-        zoom: Math.max(map.getZoom(), z),
-        pitch: Math.max(map.getPitch(), 46),
-        bearing: map.getBearing(),
-        duration: 1200,
-        essential: true
-      });
     });
   }
 
@@ -1756,157 +1634,12 @@
   }
 
   // ───────────────────────────────────────────────────────────────────────────
-  // Panel rendering helpers
+  // Minimal visualization rendering helpers
   // ───────────────────────────────────────────────────────────────────────────
-  function tierLabel(sim) {
-    const s = sim.subject;
-    if (sim.suite === 'plant') {
-      return sim.isGate
-        ? `EHT GATE · ${String(s.voltage || '400 kV').toUpperCase()} INFEED`
-        : `POWER PLANT · ${String(s.voltage || '400/230 kV').toUpperCase()}`;
-    }
-    if (sim.suite === 'substation') {
-      return `SUBSTATION · ${String(s.voltage || 'HV').toUpperCase()}`;
-    }
-    if (sim.suite === 'dt') {
-      return `${sim.isStreet ? 'STREET DT' : 'WARD DT'} · 11 KV / 415 V`;
-    }
-    if (sim.suite === 'der') {
-      return `DER · ${sim.kind.toUpperCase()} · ${String(s.voltage || '33 kV').toUpperCase()}`;
-    }
-    return `BUILDING · 415 V SERVICE${sim.singlePhase ? ' · 1ø' : ' · 3ø'}`;
-  }
-
-  function renderHeader() {
-    if (!state.sim || !refs) return;
-    const sim = state.sim;
-    refs.tier.textContent = tierLabel(sim);
-    refs.name.textContent = sim.name;
-    refs.id.textContent = sim.id;
-    refs.zone.textContent = sim.zone ? `Zone · ${sim.zone}` : '';
-    refs.sensor.textContent = sim.metered ? '● Ecrio iota-e Smart Meter' : '● M4 WLS State-Estimated';
-    refs.sensor.className = 'telemetry-sensor ' + (sim.metered ? 'is-metered' : 'is-wls');
-    panelEl.dataset.suite = sim.suite;
-    panelEl.dataset.assetId = sim.id;
-    panelEl.dataset.metered = sim.metered ? 'true' : 'false';
-    panelEl.dataset.kind = String(sim.subject.kind || sim.suite);
-  }
-
-  function renderKpis() {
-    if (!state.sim || !refs) return;
-    const list = state.sim.getKpi();
-    const tiles = refs.kpis.querySelectorAll('.telemetry-kpi');
-    for (let i = 0; i < 4; i += 1) {
-      const k = list[i] || { label: '—', value: '—', unit: '', sub: '', status: 'optimal', trend: 'flat' };
-      const tile = tiles[i];
-      if (!tile) continue;
-      tile.className = `telemetry-kpi is-${k.status || 'optimal'}`;
-      const label = tile.querySelector('.telemetry-kpi__label');
-      const stateEl = tile.querySelector('.telemetry-kpi__state');
-      const valEl = tile.querySelector('.telemetry-kpi__value');
-      const sub = tile.querySelector('.telemetry-kpi__detail');
-      const trend = tile.querySelector('.telemetry-kpi__trend');
-      if (label) label.textContent = k.label;
-      if (stateEl) stateEl.textContent = (k.status || 'optimal').toUpperCase();
-      if (valEl) {
-        valEl.textContent = k.value;
-        const small = document.createElement('small');
-        small.textContent = k.unit ? ` ${k.unit}` : '';
-        valEl.appendChild(small);
-      }
-      if (sub) sub.textContent = k.sub || '';
-      if (trend) {
-        trend.textContent = k.trend === 'up' ? '▲' : k.trend === 'down' ? '▼' : '•';
-        trend.className = `telemetry-kpi__trend is-${k.trend || 'flat'}`;
-      }
-    }
-  }
-
-  function journeyStages() {
-    if (!state.active) return [];
-    const sel = state.active.selection || {};
-    const stages =
-      (sel.journey && Array.isArray(sel.journey.stages) && sel.journey.stages) ||
-      (Array.isArray(sel.stages) && sel.stages) ||
-      [];
-    if (stages.length) return stages;
-    return [
-      { index: 1, label: 'PRODUCED AT', name: 'Upstream Generation', meta: '400 kV / 230 kV supply chain', coordinates: null },
-      { index: 2, label: '400 kV EHT BACKBONE', name: 'EHT Backbone', meta: '', coordinates: null },
-      { index: 3, label: '230 kV BULK RING', name: 'Bulk Metro Ring', meta: '', coordinates: null },
-      { index: 4, label: '110 kV SUB-TRANSMISSION', name: '110 kV Ring', meta: '', coordinates: null },
-      { index: 5, label: '33/11 kV PRIMARY YARD', name: 'Primary Yard', meta: '', coordinates: null },
-      { index: 6, label: 'LOCAL STREET TRANSFORMER', name: 'Local Street DT', meta: '', coordinates: null },
-      { index: 7, label: 'DESTINATION (415 V SERVICE)', name: state.sim ? state.sim.name : 'Service Point', meta: '', coordinates: state.sim ? state.sim.coordinates : null }
-    ];
-  }
-
-  function renderJourney() {
-    if (!refs) return;
-    const stages = journeyStages();
-    const count = stages.length || 7;
-    refs.journeyTitle.textContent = `⚡ Power Journey · ${count} stages`;
-    refs.journeyList.innerHTML = stages
-      .map((stage, i) => {
-        const clickable = Array.isArray(stage.coordinates) && stage.coordinates.length === 2;
-        return `<li class="telemetry-journey__item">
-          <button class="telemetry-journey__hop${clickable ? ' is-clickable' : ''}${stage.current ? ' is-current' : ''}" type="button" data-journey-index="${i}" ${clickable ? '' : 'disabled'} title="${clickable ? 'Fly to this journey stage' : 'No coordinates for this stage'}">
-            <span class="telemetry-journey__num">${String(stage.index || i + 1).padStart(2, '0')}</span>
-            <span class="telemetry-journey__copy">
-              <span class="telemetry-journey__label">${escHtml(stage.label || `STAGE ${i + 1}`)}</span>
-              <span class="telemetry-journey__name">${escHtml(stage.name || '')}</span>
-              ${stage.meta ? `<span class="telemetry-journey__meta">${escHtml(stage.meta)}</span>` : ''}
-            </span>
-            <span class="telemetry-journey__go" aria-hidden="true">${clickable ? '↗' : '·'}</span>
-          </button>
-        </li>`;
-      })
-      .join('');
-    state.journeyExpanded = false;
-    refs.journey.hidden = true;
-    refs.journeyToggle.setAttribute('aria-expanded', 'false');
-    refs.journeyChev.textContent = '▾';
-  }
-
-  function toggleJourney() {
-    if (!refs) return;
-    state.journeyExpanded = !state.journeyExpanded;
-    refs.journey.hidden = !state.journeyExpanded;
-    refs.journeyToggle.setAttribute('aria-expanded', String(state.journeyExpanded));
-    refs.journeyChev.textContent = state.journeyExpanded ? '▴' : '▾';
-  }
-
-  function setTabButtons() {
-    if (!refs) return;
-    refs.tabs.querySelectorAll('[data-tab]').forEach((btn) => {
-      const active = btn.dataset.tab === state.tab;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-selected', String(active));
-    });
-  }
-
-  function applyTabFilter() {
-    state.charts.forEach((entry) => {
-      const show = state.tab === 'all' || (entry.groups || []).includes(state.tab);
-      entry.card.hidden = !show;
-    });
-    if (state.open) redrawCharts();
-  }
-
-  function setCardMeta(entry, badge, pill) {
-    if (!entry) return;
-    if (entry.badgeEl && badge !== undefined && badge !== null) entry.badgeEl.textContent = badge;
-    if (entry.pillEl && pill !== undefined && pill !== null) {
-      entry.pillEl.textContent = pill;
-      entry.pillEl.hidden = !pill;
-    }
-  }
-
   function redrawCharts() {
     if (!state.sim) return;
     const theme = state.theme || document.body.dataset.theme || 'day';
     state.charts.forEach((entry) => {
-      if (entry.card.hidden) return;
       try {
         entry.render(theme);
       } catch (error) {
@@ -1915,71 +1648,88 @@
     });
   }
 
-  function createCard(id, title, groups, pill, extraClass) {
-    const card = document.createElement('section');
-    card.className = `telemetry-card${extraClass ? ' ' + extraClass : ''}`;
-    card.dataset.cardId = id;
-    card.dataset.groups = (groups || []).join(' ');
-    card.dataset.title = title;
-    const head = document.createElement('div');
-    head.className = 'telemetry-card__head';
-    const h3 = document.createElement('h3');
-    h3.className = 'telemetry-card__title';
-    h3.textContent = title;
-    const metaWrap = document.createElement('div');
-    metaWrap.className = 'telemetry-card__meta';
-    const badge = document.createElement('span');
-    badge.className = 'telemetry-card__badge';
-    badge.textContent = '—';
-    const pillEl = document.createElement('span');
-    pillEl.className = 'telemetry-card__pill';
-    pillEl.textContent = pill || '';
-    if (!pill) pillEl.hidden = true;
-    metaWrap.appendChild(badge);
-    metaWrap.appendChild(pillEl);
-    head.appendChild(h3);
-    head.appendChild(metaWrap);
-    const body = document.createElement('div');
-    body.className = 'telemetry-card__body';
-    card.appendChild(head);
-    card.appendChild(body);
-    refs.grid.appendChild(card);
-    return { id, title, groups: groups || [], card, body, badgeEl: badge, pillEl };
+  function createVizSlot(id, title) {
+    const el = document.createElement('section');
+    el.className = 'telemetry-viz';
+    el.dataset.vizId = id;
+    refs.grid.appendChild(el);
+    return { id, title: title || id, el, render: null };
   }
 
-  function makeCanvas(body, id, height, extraClass) {
-    const wrap = document.createElement('div');
-    wrap.className = `telemetry-chart${extraClass ? ' ' + extraClass : ''}`;
-    wrap.style.height = `${height}px`;
+  function makeCanvas(slot, id, height) {
+    slot.el.style.height = `${height}px`;
     const canvas = document.createElement('canvas');
-    canvas.className = 'telemetry-canvas';
+    canvas.className = 'telemetry-viz__canvas';
     canvas.id = `tpCanvas-${id}`;
     canvas.dataset.chart = id;
-    wrap.appendChild(canvas);
-    body.appendChild(wrap);
+    slot.el.appendChild(canvas);
     return canvas;
   }
 
+  function waveReadout(sim, opts) {
+    const m = sim.metrics;
+    switch (opts.canvasId) {
+      case 'plt-pmvar': return `MW · ${fmt(m.mw, m.mw >= 100 ? 0 : 1)}`;
+      case 'plt-freq': return `Hz · ${m.freq.toFixed(3)}`;
+      case 'sub-sp': return `MVA · ${m.sMva.toFixed(1)}`;
+      case 'sub-voltage': return `p.u. · ${m.vpu.toFixed(3)}`;
+      case 'sub-thermal': return `°C · ${m.hotSpotC.toFixed(1)}`;
+      case 'dt-demand': return `kVA · ${m.sKva.toFixed(0)}`;
+      case 'dt-voltage': return `V · ${m.vll.toFixed(1)}`;
+      case 'dt-thermal': return `°C · ${m.hotSpotC.toFixed(1)}`;
+      case 'der-power': return `MW · ${Number(m.powerMw).toFixed(2)}`;
+      case 'der-soc': return `SoC · ${m.socPct.toFixed(1)}%`;
+      case 'der-fcst': return `MW · ${m.absPowerMw.toFixed(2)}`;
+      case 'bld-power': return `kW · ${m.liveKw.toFixed(2)}`;
+      case 'bld-voltage': return `V · ${m.vln.toFixed(1)}`;
+      default: return m.mw !== undefined ? `MW · ${fmt(m.mw, 0)}` : 'LIVE';
+    }
+  }
+
+  function phasorReadout(sim) {
+    const m = sim.metrics;
+    if (sim.suite === 'plant') return `kV · ${m.busKv.toFixed(1)}`;
+    if (sim.suite === 'substation') return `p.u. · ${m.vpu.toFixed(3)}`;
+    if (sim.suite === 'dt') return `V · ${m.vll.toFixed(1)}`;
+    if (sim.suite === 'der') return `kV · ${m.pccKv.toFixed(2)}`;
+    return `V · ${m.vln.toFixed(1)}`;
+  }
+
+  function barsReadout(sim, opts) {
+    const m = sim.metrics;
+    switch (opts.canvasId) {
+      case 'plt-24h': return `MW · ${fmt(m.mw, 0)}`;
+      case 'sub-bars': return `A · ${m.iMean.toFixed(0)}`;
+      case 'sub-24h': return `MVA · ${m.sMva.toFixed(1)}`;
+      case 'dt-phases': return `A · ${m.IR.toFixed(1)}`;
+      case 'der-24h': return `MW · ${m.absPowerMw.toFixed(2)}`;
+      case 'bld-24h': return `kW · ${m.liveKw.toFixed(2)}`;
+      default: return 'LIVE';
+    }
+  }
+
+  function heatmapReadout(built) {
+    const cfg = built.cfg || {};
+    const slots = cfg.slots || [];
+    const idx = Number.isFinite(cfg.currentIndex) ? cfg.currentIndex : -1;
+    const val = idx >= 0 && slots[idx] !== undefined ? Number(slots[idx]) : 0;
+    return `% · ${fmt(val, 0)}`;
+  }
+
   function addGaugeCard(sim, title, pill, buildConfigs) {
-    const groups = ['diagrams', 'ai'];
-    const entry = createCard('gauges', title, groups, pill);
+    const entry = createVizSlot('gauges', title);
+    entry.el.classList.add('telemetry-viz--gauges');
+    entry.el.style.height = '118px';
     const row = document.createElement('div');
     row.className = 'telemetry-gauges';
-    entry.body.appendChild(row);
+    entry.el.appendChild(row);
     const canvases = [];
     for (let i = 0; i < 3; i += 1) {
-      const cell = document.createElement('div');
-      cell.className = 'telemetry-gauge';
-      const wrap = document.createElement('div');
-      wrap.className = 'telemetry-chart';
-      wrap.style.height = '118px';
       const canvas = document.createElement('canvas');
-      canvas.className = 'telemetry-canvas';
+      canvas.className = 'telemetry-viz__canvas';
       canvas.id = `tpCanvas-gauge-${i + 1}`;
       canvas.dataset.chart = `gauge-${i + 1}`;
-      wrap.appendChild(canvas);
-      cell.appendChild(wrap);
-      row.appendChild(cell);
+      row.appendChild(canvas);
       canvases.push(canvas);
     }
     entry.render = (theme) => {
@@ -1988,71 +1738,76 @@
       const gauges = cfg.gauges || [];
       for (let i = 0; i < 3; i += 1) {
         const g = gauges[i] || {};
-        CHARTS.drawRadialArcGauge(canvases[i], { ...g, theme });
+        CHARTS.drawRadialArcGauge(canvases[i], { ...g, sublabel: undefined, theme, height: 118 });
       }
-      setCardMeta(entry, cfg.badge, cfg.pill || pill);
     };
     state.charts.push(entry);
     return entry;
   }
 
   function addSldCard(sim, title, pill, buildConfig) {
-    const entry = createCard('sld', title, ['diagrams'], pill);
-    const wrap = document.createElement('div');
-    wrap.className = 'telemetry-chart telemetry-chart--sld';
-    wrap.style.height = '174px';
+    const entry = createVizSlot('sld', title);
+    entry.el.classList.add('telemetry-viz--sld');
+    entry.el.style.height = '94px';
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('class', 'telemetry-sld');
     svg.setAttribute('data-sld', 'mini');
     svg.setAttribute('id', 'tpSld');
-    wrap.appendChild(svg);
-    entry.body.appendChild(wrap);
+    entry.el.appendChild(svg);
     entry.render = (theme) => {
       const pal = getPalette(theme);
       const cfg = buildConfig(theme, pal);
       cfg.theme = theme;
       const meta = CHARTS.drawMiniSLDDiagram(svg, cfg);
       if (meta) {
-        wrap.style.height = `${meta.height}px`;
+        entry.el.style.height = `${meta.height}px`;
         svg.style.height = `${meta.height}px`;
       }
-      setCardMeta(entry, cfg.badge, cfg.pill || pill);
     };
     state.charts.push(entry);
     return entry;
   }
 
   function addWaveCard(sim, opts) {
-    const entry = createCard(opts.id, opts.title, opts.groups, opts.pill);
-    const canvas = makeCanvas(entry.body, opts.canvasId, opts.height);
+    const entry = createVizSlot(opts.id, opts.title);
+    const canvas = makeCanvas(entry, opts.canvasId, opts.height);
     entry.render = (theme) => {
       const pal = getPalette(theme);
       const built = opts.build(sim, pal, theme);
-      const cfg = { ...built.cfg, theme, width: undefined, height: opts.height };
-      cfg.pulse = 0.5 + 0.5 * Math.sin((sim.elapsed / 2.2) * Math.PI * 2);
+      const cfg = {
+        ...built.cfg,
+        theme,
+        width: undefined,
+        height: opts.height,
+        readout: waveReadout(sim, opts),
+        pulse: 0.5 + 0.5 * Math.sin((sim.elapsed / 2.2) * Math.PI * 2)
+      };
       CHARTS.drawTimeSeriesWaveform(canvas, cfg);
-      setCardMeta(entry, built.badge, built.pill || opts.pill);
     };
     state.charts.push(entry);
     return entry;
   }
 
   function addPhasorCard(sim, opts) {
-    const entry = createCard(opts.id || 'phasor', opts.title, ['diagrams'], opts.pill);
-    const canvas = makeCanvas(entry.body, opts.canvasId || `${sim.suite}-phasor`, opts.height || 182);
+    const entry = createVizSlot(opts.id || 'phasor', opts.title);
+    const canvas = makeCanvas(entry, opts.canvasId || `${sim.suite}-phasor`, opts.height || 182);
     entry.render = (theme) => {
       const pal = getPalette(theme);
       const built = opts.build(sim, pal);
-      CHARTS.drawPhasorDiagram(canvas, { ...built.cfg, theme, height: opts.height || 182 });
-      setCardMeta(entry, built.badge, built.pill || opts.pill);
+      CHARTS.drawPhasorDiagram(canvas, {
+        ...built.cfg,
+        theme,
+        readout: phasorReadout(sim),
+        height: opts.height || 182
+      });
     };
     state.charts.push(entry);
     return entry;
   }
 
   function addHarmonicCard(sim, opts) {
-    const entry = createCard('harmonics', opts.title, ['bars', 'ai'], opts.pill);
-    const canvas = makeCanvas(entry.body, opts.canvasId || `${sim.suite}-harm`, opts.height || 172);
+    const entry = createVizSlot('harmonics', opts.title);
+    const canvas = makeCanvas(entry, opts.canvasId || `${sim.suite}-harm`, opts.height || 172);
     entry.render = (theme) => {
       const pal = getPalette(theme);
       const built = opts.build(sim, pal);
@@ -2060,62 +1815,75 @@
         theme,
         harmonics: built.harmonics,
         limit: built.limit,
-        limitLabel: built.limitLabel,
-        readouts: built.readouts,
+        readout: `THD · ${sim.metrics.thdI.toFixed(2)}%`,
         height: opts.height || 172
       });
-      setCardMeta(entry, built.badge, built.pill || opts.pill);
     };
     state.charts.push(entry);
     return entry;
   }
 
   function addBarsCard(sim, opts) {
-    const entry = createCard(opts.id, opts.title, opts.groups, opts.pill);
-    const canvas = makeCanvas(entry.body, opts.canvasId, opts.height);
+    const entry = createVizSlot(opts.id, opts.title);
+    const canvas = makeCanvas(entry, opts.canvasId, opts.height);
     entry.render = (theme) => {
       const pal = getPalette(theme);
       const built = opts.build(sim, pal);
-      CHARTS.drawGroupedStackedBars(canvas, { ...built.cfg, theme, height: opts.height });
-      setCardMeta(entry, built.badge, built.pill || opts.pill);
+      CHARTS.drawGroupedStackedBars(canvas, {
+        ...built.cfg,
+        theme,
+        readout: barsReadout(sim, opts),
+        height: opts.height
+      });
     };
     state.charts.push(entry);
     return entry;
   }
 
   function addDonutCard(sim, opts) {
-    const entry = createCard(opts.id, opts.title, opts.groups, opts.pill);
-    const canvas = makeCanvas(entry.body, opts.canvasId, opts.height);
+    const entry = createVizSlot(opts.id, opts.title);
+    const canvas = makeCanvas(entry, opts.canvasId, opts.height);
     entry.render = (theme) => {
       const built = opts.build(sim, getPalette(theme));
-      CHARTS.drawDonutBreakdown(canvas, { ...built.cfg, theme, height: opts.height });
-      setCardMeta(entry, built.badge, built.pill || opts.pill);
+      CHARTS.drawDonutBreakdown(canvas, {
+        ...built.cfg,
+        theme,
+        height: opts.height
+      });
     };
     state.charts.push(entry);
     return entry;
   }
 
   function addScatterCard(sim, opts) {
-    const entry = createCard('scatter-wls', opts.title, ['ai'], opts.pill);
-    const canvas = makeCanvas(entry.body, opts.canvasId, opts.height || 182);
+    const entry = createVizSlot('scatter-wls', opts.title);
+    const canvas = makeCanvas(entry, opts.canvasId, opts.height || 182);
     entry.render = (theme) => {
       const pal = getPalette(theme);
       const built = opts.build(sim, pal);
-      CHARTS.drawScatterResidualPlot(canvas, { theme, ...built.cfg, height: opts.height || 182 });
-      setCardMeta(entry, built.badge, built.pill || opts.pill);
+      CHARTS.drawScatterResidualPlot(canvas, {
+        ...built.cfg,
+        theme,
+        readout: `RMSE · ${sim.scatter.stats.rmse} p.u.`,
+        height: opts.height || 182
+      });
     };
     state.charts.push(entry);
     return entry;
   }
 
   function addHeatmapCard(sim, opts) {
-    const entry = createCard('heatmap', opts.title, ['bars', 'ai'], opts.pill);
-    const canvas = makeCanvas(entry.body, opts.canvasId, opts.height || 86);
+    const entry = createVizSlot('heatmap', opts.title);
+    const canvas = makeCanvas(entry, opts.canvasId, opts.height || 86);
     entry.render = (theme) => {
       const pal = getPalette(theme);
       const built = opts.build(sim, pal);
-      CHARTS.drawThermalHeatmapStrip(canvas, { ...built.cfg, theme, height: opts.height || 86 });
-      setCardMeta(entry, built.badge, built.pill || opts.pill);
+      CHARTS.drawThermalHeatmapStrip(canvas, {
+        ...built.cfg,
+        theme,
+        readout: heatmapReadout(built),
+        height: opts.height || 86
+      });
     };
     state.charts.push(entry);
     return entry;
@@ -3845,17 +3613,6 @@
     else buildBuildingCards(sim);
   }
 
-  function updatePauseUI() {
-    if (!refs) return;
-    const paused = state.paused;
-    refs.live.classList.toggle('is-paused', paused);
-    refs.liveText.textContent = paused ? 'PAUSED' : 'LIVE 1 Hz';
-    refs.pause.textContent = paused ? '▶ Live' : '⏸ Pause';
-    refs.pause.title = paused ? 'Resume live stream' : 'Pause live stream';
-    refs.pause.setAttribute('aria-label', paused ? 'Resume live stream' : 'Pause live stream');
-    refs.pause.setAttribute('aria-pressed', String(paused));
-  }
-
   // ───────────────────────────────────────────────────────────────────────────
   // Tick lifecycle
   // ───────────────────────────────────────────────────────────────────────────
@@ -3877,7 +3634,6 @@
     state.tickCount += 1;
     state.sim.tick();
     state.lastMetrics = { ...state.sim.metrics };
-    renderKpis();
     redrawCharts();
   }
 
@@ -3901,14 +3657,12 @@
     panelEl.classList.add('is-open');
     panelEl.setAttribute('aria-hidden', 'false');
     panelEl.dataset.open = 'true';
+    panelEl.dataset.suite = sim.suite;
+    panelEl.dataset.assetId = sim.id;
+    panelEl.dataset.metered = sim.metered ? 'true' : 'false';
+    panelEl.dataset.kind = String(sim.subject.kind || sim.suite);
     document.body.classList.add('telemetry-open');
-    renderHeader();
-    renderKpis();
     buildCardsForSuite(sim);
-    renderJourney();
-    updatePauseUI();
-    setTabButtons();
-    applyTabFilter();
     redrawCharts();
     window.requestAnimationFrame(() => {
       if (state.open) redrawCharts();
@@ -3924,24 +3678,14 @@
     state.tab = 'all';
     state.active = null;
     state.sim = null;
-    state.journeyExpanded = false;
     if (panelEl) {
       panelEl.classList.remove('is-open');
       panelEl.setAttribute('aria-hidden', 'true');
       panelEl.dataset.open = 'false';
     }
     document.body.classList.remove('telemetry-open');
-    if (refs) {
-      refs.grid.innerHTML = '';
-      refs.journey.hidden = true;
-      refs.journeyToggle.setAttribute('aria-expanded', 'false');
-      refs.journeyChev.textContent = '▾';
-      if (state.lastMetrics) {
-        // Preserve last snapshot for summary but clear active asset.
-      }
-    }
+    if (refs) refs.grid.innerHTML = '';
     state.charts = [];
-    setTabButtons();
     return true;
   }
 
@@ -3951,15 +3695,12 @@
       if (state.paused) stopTicker();
       else startTicker();
     }
-    updatePauseUI();
     return state.paused;
   }
 
   function setTab(tabId) {
-    if (!TABS.some((t) => t.id === tabId)) return false;
+    if (!['all', 'waveforms', 'diagrams', 'bars', 'ai'].includes(tabId)) return false;
     state.tab = tabId;
-    setTabButtons();
-    if (state.open) applyTabFilter();
     return true;
   }
 
@@ -3991,7 +3732,7 @@
   }
 
   function getPanelSummary() {
-    const visibleTitles = state.charts.filter((c) => !c.card.hidden).map((c) => c.title);
+    const titles = state.charts.map((c) => c.title);
     return {
       open: state.open,
       suite: state.sim ? state.sim.suite : null,
@@ -3999,8 +3740,8 @@
       paused: state.paused,
       canvasCount: panelEl ? panelEl.querySelectorAll('canvas').length : 0,
       svgCount: panelEl ? panelEl.querySelectorAll('svg').length : 0,
-      cardTitles: state.charts.map((c) => c.title),
-      visibleCardTitles: visibleTitles,
+      cardTitles: titles,
+      visibleCardTitles: titles,
       latestMetrics: state.sim ? { ...state.sim.metrics } : state.lastMetrics ? { ...state.lastMetrics } : null,
       tickCount: state.tickCount,
       activeAsset: getActiveAsset(),
@@ -4016,7 +3757,6 @@
     if (state.sim && state.sim.id === id) {
       state.sim.refresh(false);
       state.lastMetrics = { ...state.sim.metrics };
-      renderKpis();
       redrawCharts();
     }
     return true;
@@ -4028,7 +3768,6 @@
     if (state.sim && (assetId === undefined || String(assetId) === state.sim.id)) {
       state.sim.refresh(false);
       state.lastMetrics = { ...state.sim.metrics };
-      renderKpis();
       redrawCharts();
     }
     return true;
