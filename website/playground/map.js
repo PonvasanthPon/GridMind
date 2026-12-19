@@ -129,11 +129,21 @@
       line33: '#c26919',
       line11: '#546b80',
       tie: '#b23a2e',
-      street415: '#16a34a',
-      street415Opacity: ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.0, 0.55, 16.5, 0.78],
+      street415: '#15803d',
+      street415Opacity: ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.0, 0.42, 16.5, 0.58],
       street415Width: ['interpolate', ['linear'], ['zoom'], 13.8, 0.7, 16.5, 1.6],
-      dropMetered: '#0284c7',
-      dropUnmetered: '#16a34a',
+      flow415: '#fef08a',
+      flow415Opacity: 0.92,
+      dropMetered: '#0f766e',
+      dropUnmetered: '#0369a1',
+      dropOpacity: 0.42,
+      dropFlowMetered: '#ffffff',
+      dropFlowUnmetered: '#fde047',
+      dropFlowOpacity: 0.95,
+      sparkCoreMetered: '#ffffff',
+      sparkCoreUnmetered: '#ffffff',
+      sparkStrokeMetered: '#10b981',
+      sparkStrokeUnmetered: '#0284c7',
       meterMetered: '#0ea5e9',
       meterUnmetered: '#16a34a',
       dtMetered: '#0284c7',
@@ -163,11 +173,21 @@
       line33: '#bf5a0e',
       line11: '#3f5872',
       tie: '#b3332a',
-      street415: '#0284c7',
-      street415Opacity: ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.5, 0.65, 16.5, 0.78],
+      street415: '#0f766e',
+      street415Opacity: ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.0, 0.42, 16.5, 0.58],
       street415Width: ['interpolate', ['linear'], ['zoom'], 13.8, 0.8, 16.5, 1.8],
-      dropMetered: '#0284c7',
-      dropUnmetered: '#0284c7',
+      flow415: '#ffffff',
+      flow415Opacity: 0.92,
+      dropMetered: '#0f766e',
+      dropUnmetered: '#0369a1',
+      dropOpacity: 0.42,
+      dropFlowMetered: '#ffffff',
+      dropFlowUnmetered: '#fde047',
+      dropFlowOpacity: 0.95,
+      sparkCoreMetered: '#ffffff',
+      sparkCoreUnmetered: '#ffffff',
+      sparkStrokeMetered: '#10b981',
+      sparkStrokeUnmetered: '#0284c7',
       meterMetered: '#0ea5e9',
       meterUnmetered: '#0284c7',
       dtMetered: '#0284c7',
@@ -197,11 +217,21 @@
       line33: '#ff9f4a',
       line11: '#a9bdd0',
       tie: '#ff8274',
-      street415: '#22c55e',
-      street415Opacity: ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.0, 0.55, 16.5, 0.8],
+      street415: '#14532d',
+      street415Opacity: ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.0, 0.55, 16.5, 0.70],
       street415Width: ['interpolate', ['linear'], ['zoom'], 13.8, 0.8, 16.5, 1.8],
-      dropMetered: '#38bdf8',
-      dropUnmetered: '#22c55e',
+      flow415: '#d9f99d',
+      flow415Opacity: 0.95,
+      dropMetered: '#065f46',
+      dropUnmetered: '#0c4a6e',
+      dropOpacity: 0.42,
+      dropFlowMetered: '#a7f3d0',
+      dropFlowUnmetered: '#7dd3fc',
+      dropFlowOpacity: 0.98,
+      sparkCoreMetered: '#fef08a',
+      sparkCoreUnmetered: '#38bdf8',
+      sparkStrokeMetered: '#10b981',
+      sparkStrokeUnmetered: '#0284c7',
       meterMetered: '#38bdf8',
       meterUnmetered: '#22c55e',
       dtMetered: '#38bdf8',
@@ -228,12 +258,12 @@
       flowEht: '#f59e0b',
       flowSub: '#10b981',
       flow11: '#2563eb',
-      flow415: '#10B981',
+      flow415: '#fef08a',
       traceComet: '#f59e0b',
       meterMetered: '#10b981',
       meterUnmetered: '#0ea5e9',
-      dropMetered: '#10b981',
-      dropUnmetered: '#0ea5e9',
+      dropMetered: '#0f766e',
+      dropUnmetered: '#0369a1',
       dtMetered: '#10b981',
       dtUnmetered: '#0ea5e9',
       streetDt: '#d97706',
@@ -250,12 +280,12 @@
       flowEht: '#f59e0b',
       flowSub: '#0d9488',
       flow11: '#0284c7',
-      flow415: '#0D9488',
+      flow415: '#ffffff',
       traceComet: '#f59e0b',
       meterMetered: '#10b981',
       meterUnmetered: '#0284c7',
-      dropMetered: '#10b981',
-      dropUnmetered: '#0284c7',
+      dropMetered: '#0f766e',
+      dropUnmetered: '#0369a1',
       dtMetered: '#10b981',
       dtUnmetered: '#0284c7',
       streetDt: '#d97706',
@@ -272,12 +302,12 @@
       flowEht: '#fbbf24',
       flowSub: '#2dd4bf',
       flow11: '#93c5fd',
-      flow415: '#22C55E',
+      flow415: '#d9f99d',
       traceComet: '#fde047',
       meterMetered: '#22c55e',
       meterUnmetered: '#38bdf8',
-      dropMetered: '#22c55e',
-      dropUnmetered: '#38bdf8',
+      dropMetered: '#065f46',
+      dropUnmetered: '#0c4a6e',
       dtMetered: '#22c55e',
       dtUnmetered: '#38bdf8',
       streetDt: '#f59e0b',
@@ -562,7 +592,7 @@
     eht: makeDashPhases(1.35, 1.85),
     sub: makeDashPhases(0.85, 1.45),
     k11: makeDashPhases(0.65, 1.15),
-    street415: makeDashPhases(0.55, 1.25),
+    street415: makeDashPhases(0.9, 2.2),
     drops: makeDashPhases(0.35, 0.85)
   };
 
@@ -572,8 +602,27 @@
     lastDash: -Infinity,
     lastComet: -Infinity,
     lastHalo: -Infinity,
-    interacting: false
+    lastSpark: -Infinity,
+    interacting: false,
+    sparkSample: [],
+    sparkSampleDirty: true,
+    sparksPopulated: false
   };
+
+  const SPARK_MAX_COUNT = 600;
+  const SPARK_GRID_COLS = 16;
+  const SPARK_GRID_ROWS = 10;
+  const SPARK_CYCLE_SECONDS = 4.4;
+
+  function hashFlowKey(value) {
+    const str = String(value || '');
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
 
   function setPulseData(timeSeconds) {
     const source = map && map.getSource('grid-flow');
@@ -626,13 +675,189 @@
     }
   }
 
+  function clearHomeFlowSparks() {
+    if (!map) return;
+    const source = map.getSource('grid-home-flow-sparks');
+    if (!source) return;
+    if (flowAnim.sparksPopulated) {
+      source.setData(EMPTY_FC);
+      flowAnim.sparksPopulated = false;
+    }
+  }
+
+  function buildSparkSample() {
+    flowAnim.sparkSampleDirty = false;
+    const source = map && map.getSource('grid-building-drops');
+    let features =
+      source && source._data && Array.isArray(source._data.features)
+        ? source._data.features
+        : [];
+    if (
+      !features.length &&
+      connector &&
+      typeof connector.getBuildings === 'function' &&
+      connector.getBuildings().length
+    ) {
+      features = connector
+        .getBuildings()
+        .map((info) => ({
+          id: `DROP-${info.id}`,
+          properties: {
+            buildingId: info.id,
+            metered: info.metered,
+            kind: 'building_drop'
+          },
+          geometry: { type: 'LineString', coordinates: info.drop }
+        }))
+        .filter(
+          (feature) =>
+            feature.geometry &&
+            Array.isArray(feature.geometry.coordinates) &&
+            feature.geometry.coordinates.length >= 2
+        );
+    }
+    if (!features.length || !map) {
+      flowAnim.sparkSample = [];
+      return flowAnim.sparkSample;
+    }
+    const canvas = map.getCanvas();
+    const width = canvas.clientWidth || window.innerWidth || 1;
+    const height = canvas.clientHeight || window.innerHeight || 1;
+    const cellCount = SPARK_GRID_COLS * SPARK_GRID_ROWS;
+    const buckets = Array.from({ length: cellCount }, () => []);
+    for (let i = 0; i < features.length; i += 1) {
+      const feature = features[i];
+      const props = feature.properties || {};
+      if (props.kind && props.kind !== 'building_drop') continue;
+      const geometry = feature.geometry;
+      if (!geometry || geometry.type !== 'LineString') continue;
+      const coords = geometry.coordinates;
+      if (!Array.isArray(coords) || coords.length < 2) continue;
+      const start = [coords[0][0], coords[0][1]];
+      const end = [coords[coords.length - 1][0], coords[coords.length - 1][1]];
+      if (
+        !Number.isFinite(start[0]) ||
+        !Number.isFinite(start[1]) ||
+        !Number.isFinite(end[0]) ||
+        !Number.isFinite(end[1])
+      ) {
+        continue;
+      }
+      const p0 = map.project(start);
+      const p1 = map.project(end);
+      const minX = Math.min(p0.x, p1.x);
+      const maxX = Math.max(p0.x, p1.x);
+      const minY = Math.min(p0.y, p1.y);
+      const maxY = Math.max(p0.y, p1.y);
+      if (maxX < -8 || minX > width + 8 || maxY < -8 || minY > height + 8) continue;
+      const midX = (p0.x + p1.x) / 2;
+      const midY = (p0.y + p1.y) / 2;
+      const col = Math.max(
+        0,
+        Math.min(SPARK_GRID_COLS - 1, Math.floor((midX / width) * SPARK_GRID_COLS))
+      );
+      const row = Math.max(
+        0,
+        Math.min(SPARK_GRID_ROWS - 1, Math.floor((midY / height) * SPARK_GRID_ROWS))
+      );
+      const buildingId = String(
+        props.buildingId || props.assetId || feature.id || `${start[0]},${start[1]}`
+      );
+      const hash = hashFlowKey(buildingId);
+      buckets[row * SPARK_GRID_COLS + col].push({
+        dropId: String(feature.id || `DROP-${buildingId}`),
+        buildingId,
+        metered: Boolean(props.metered),
+        start,
+        end,
+        hash,
+        phase: (hash % 10000) / 10000
+      });
+    }
+    buckets.forEach((bucket) => bucket.sort((a, b) => a.hash - b.hash));
+    const sample = [];
+    let index = 0;
+    while (sample.length < SPARK_MAX_COUNT) {
+      let added = false;
+      for (let c = 0; c < cellCount && sample.length < SPARK_MAX_COUNT; c += 1) {
+        if (index < buckets[c].length) {
+          sample.push(buckets[c][index]);
+          added = true;
+        }
+      }
+      if (!added) break;
+      index += 1;
+    }
+    flowAnim.sparkSample = sample;
+    return sample;
+  }
+
+  function sparkProgressAt(phase, timeSeconds) {
+    const raw = timeSeconds / SPARK_CYCLE_SECONDS + phase;
+    return raw - Math.floor(raw);
+  }
+
+  function updateHomeFlowSparks(timeSeconds) {
+    if (!map) return;
+    const source = map.getSource('grid-home-flow-sparks');
+    if (!source) return;
+    if (!state.layers.flow || !state.layers.drops415) {
+      clearHomeFlowSparks();
+      return;
+    }
+    if (flowAnim.sparkSampleDirty) buildSparkSample();
+    const sample = flowAnim.sparkSample || [];
+    if (!sample.length) {
+      clearHomeFlowSparks();
+      return;
+    }
+    const features = new Array(sample.length);
+    for (let i = 0; i < sample.length; i += 1) {
+      const item = sample[i];
+      const progress = sparkProgressAt(item.phase, timeSeconds);
+      const lng = item.start[0] + (item.end[0] - item.start[0]) * progress;
+      const lat = item.start[1] + (item.end[1] - item.start[1]) * progress;
+      features[i] = {
+        type: 'Feature',
+        id: `SPARK-${item.buildingId}`,
+        properties: {
+          id: `SPARK-${item.buildingId}`,
+          assetId: item.buildingId,
+          buildingId: item.buildingId,
+          dropId: item.dropId,
+          kind: 'home_flow_spark',
+          metered: item.metered,
+          progress: Math.round(progress * 10000) / 10000,
+          phase: Math.round(item.phase * 10000) / 10000
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [
+            Math.round(lng * 1e6) / 1e6,
+            Math.round(lat * 1e6) / 1e6
+          ]
+        }
+      };
+    }
+    source.setData({ type: 'FeatureCollection', features });
+    flowAnim.sparksPopulated = true;
+  }
+
   function flowTick(now) {
     flowAnim.raf = 0;
     if (!map || !state.mapReady) return;
-    if (!state.layers.flow || document.hidden || flowAnim.interacting) return;
+    if (
+      !state.layers.flow ||
+      !state.layers.drops415 ||
+      document.hidden ||
+      flowAnim.interacting
+    ) {
+      return;
+    }
     if (reduceMotion.matches) {
       applyFlowDashStep(0);
       updateMeterHalo(now);
+      updateHomeFlowSparks(STATIC_PULSE_TIME);
       return;
     }
     if (now - flowAnim.lastDash >= 42) {
@@ -649,6 +874,10 @@
       flowAnim.lastHalo = now;
       updateMeterHalo(now);
     }
+    if (now - flowAnim.lastSpark >= 50) {
+      flowAnim.lastSpark = now;
+      updateHomeFlowSparks(now / 1000);
+    }
     flowAnim.raf = window.requestAnimationFrame(flowTick);
   }
 
@@ -658,17 +887,28 @@
       flowAnim.raf = 0;
     }
     if (!map || !state.mapReady) return;
-    if (!state.layers.flow || reduceMotion.matches) {
+    if (!state.layers.flow || !state.layers.drops415) {
       applyFlowDashStep(0);
       setPulseData(STATIC_PULSE_TIME);
       updateMeterHalo(performance.now());
       updateTraceComets(STATIC_PULSE_TIME);
+      clearHomeFlowSparks();
+      return;
+    }
+    if (reduceMotion.matches) {
+      applyFlowDashStep(0);
+      setPulseData(STATIC_PULSE_TIME);
+      updateMeterHalo(performance.now());
+      updateTraceComets(STATIC_PULSE_TIME);
+      updateHomeFlowSparks(STATIC_PULSE_TIME);
       return;
     }
     if (document.hidden || flowAnim.interacting) return;
     flowAnim.lastDash = -Infinity;
     flowAnim.lastComet = -Infinity;
     flowAnim.lastHalo = -Infinity;
+    flowAnim.lastSpark = -Infinity;
+    updateHomeFlowSparks(performance.now() / 1000);
     flowAnim.raf = window.requestAnimationFrame(flowTick);
   }
 
@@ -737,6 +977,7 @@
   const flowStripToggle = document.getElementById('flowStripToggle');
   const flowStripTrack = document.getElementById('flowStripTrack');
   const flowStageButtons = Array.from(document.querySelectorAll('[data-flow-stage]'));
+  const flowChevrons = Array.from(document.querySelectorAll('.flow-chevron'));
   const inspectorDrawer = document.getElementById('inspectorDrawer');
   const inspectorDrawerBody = document.getElementById('inspectorDrawerBody');
   const inspectorClose = document.getElementById('inspectorClose');
@@ -1793,7 +2034,7 @@
           palette.dropUnmetered
         ],
         'line-width': widthExpression([15.0, 0.9, 16.2, 1.3, 17.5, 1.6]),
-        'line-opacity': 0.9
+        'line-opacity': palette.dropOpacity
       }
     };
   }
@@ -1974,9 +2215,9 @@
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': palette.flow415,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 0.9, 15.0, 1.5, 16.5, 2.1],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.8, 0.9, 15.0, 1.6, 16.5, 2.1, 18.0, 2.4],
         'line-dasharray': DASH_PHASES.street415[0],
-        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.8, 0, 15.0, 0.72, 16.5, 0.86]
+        'line-opacity': palette.flow415Opacity
       }
     };
   }
@@ -2054,12 +2295,41 @@
         'line-color': [
           'case',
           ['get', 'metered'],
-          palette.dropMetered,
-          palette.dropUnmetered
+          palette.dropFlowMetered,
+          palette.dropFlowUnmetered
         ],
-        'line-width': widthExpression([15.0, 1.25, 16.2, 1.8, 17.5, 2.2]),
+        'line-width': widthExpression([15.0, 1.8, 16.2, 2.1, 17.5, 2.5, 18.0, 2.5]),
         'line-dasharray': DASH_PHASES.drops[0],
-        'line-opacity': 0.95
+        'line-opacity': palette.dropFlowOpacity
+      }
+    };
+  }
+
+  function buildHomeFlowSparksLayer(palette) {
+    return {
+      id: 'grid-home-flow-sparks',
+      type: 'circle',
+      source: 'grid-home-flow-sparks',
+      minzoom: 16.2,
+      paint: {
+        'circle-color': [
+          'case',
+          ['get', 'metered'],
+          palette.sparkCoreMetered,
+          palette.sparkCoreUnmetered
+        ],
+        'circle-radius': widthExpression([16.2, 2.2, 17.2, 2.6, 18.0, 3.0]),
+        'circle-blur': 0.22,
+        'circle-stroke-color': [
+          'case',
+          ['get', 'metered'],
+          palette.sparkStrokeMetered,
+          palette.sparkStrokeUnmetered
+        ],
+        'circle-stroke-width': 1.1,
+        'circle-stroke-opacity': 0.95,
+        'circle-opacity': 0.98,
+        'circle-pitch-alignment': 'viewport'
       }
     };
   }
@@ -2095,7 +2365,7 @@
       paint: {
         'line-color': palette.street415,
         'line-width': widthExpression([15.0, 0.8, 16.2, 1.25, 17.5, 1.6]),
-        'line-opacity': 0.55
+        'line-opacity': palette.street415Opacity
       }
     };
   }
@@ -2268,6 +2538,7 @@
     ensureSource('grid-flow', { type: 'geojson', data: buildPulseCollection(STATIC_PULSE_TIME) });
     ensureSource('grid-selection', { type: 'geojson', data: EMPTY_FC });
     ensureSource('grid-building-drops', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
+    ensureSource('grid-home-flow-sparks', { type: 'geojson', data: EMPTY_FC, tolerance: 0.2 });
     ensureSource('grid-building-meters', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
     ensureSource('grid-street-415v-mains', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
     ensureSource('grid-street-dt-nodes', { type: 'geojson', data: EMPTY_FC, tolerance: 0.3 });
@@ -2291,6 +2562,7 @@
     addTop(buildStreetMains415Layer(palette));
     addTop(buildBuildingDropsLayer(palette));
     addTop(buildBuildingDropsFlowLayer(palette));
+    addTop(buildHomeFlowSparksLayer(palette));
     addTop(buildBuildingMetersHaloLayer(palette));
     addTop(buildBuildingMetersLayer(palette));
     // 12-14. 11 kV street DT spurs + urban mesh + Ward DTs
@@ -2406,6 +2678,10 @@
     // 35. FLISR tie badges
     addTop(buildTieLabelsLayer());
 
+    flowAnim.sparksPopulated = false;
+    flowAnim.sparkSample = [];
+    flowAnim.sparkSampleDirty = true;
+    flowAnim.lastSpark = -Infinity;
     state.styleReady = true;
     applyLayerVisibility();
     restoreSelectionVisuals();
@@ -2440,6 +2716,12 @@
     };
     const flow = state.layers.flow;
     const drops = state.layers.drops415;
+    if (flowChevrons.length) {
+      const playState = flow ? 'running' : 'paused';
+      flowChevrons.forEach((chevron) => {
+        chevron.style.animationPlayState = playState;
+      });
+    }
     setVisibility('3d-city-buildings', state.layers.buildings);
     setVisibility('chennai-isolation-mask', state.layers.mask);
     setVisibility('chennai-perimeter-outline', state.layers.mask);
@@ -2449,6 +2731,7 @@
     setVisibility('grid-street-415v-mains', drops);
     setVisibility('grid-building-drops', drops);
     setVisibility('grid-building-drops-flow', drops && flow);
+    setVisibility('grid-home-flow-sparks', drops && flow);
     setVisibility('grid-building-meters-halo', drops && flow);
     setVisibility('grid-building-meters', drops);
     setVisibility('grid-street-dt-spurs', drops);
@@ -3914,6 +4197,17 @@
 
   function handleBuildingsUpdate(stats) {
     state.liveBuildingStats = stats;
+    flowAnim.sparkSampleDirty = true;
+    if (
+      map &&
+      state.mapReady &&
+      state.layers.flow &&
+      state.layers.drops415 &&
+      !document.hidden &&
+      !flowAnim.interacting
+    ) {
+      updateHomeFlowSparks(performance.now() / 1000);
+    }
     updateInventoryCard();
     emit('buildingswired', stats);
   }
@@ -4322,6 +4616,7 @@
     });
     map.on('moveend', () => {
       flowAnim.interacting = false;
+      flowAnim.sparkSampleDirty = true;
       syncFlowAnimations();
     });
     map.on('idle', () => {
