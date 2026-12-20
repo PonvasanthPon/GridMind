@@ -79,9 +79,11 @@ from gridmind.modules.transformer_intel import (  # noqa: E402
 from gridmind.protection_analytics import (  # noqa: E402
     FDI_INTERLOCK_REASON,
     FdiAssessment,
+    MajorEventAssessment,
     action_execution_mode,
     action_requires_operator_approval,
     assess_fdi,
+    assess_major_grid_event,
     assess_frequency_stability,
     assess_power_quality_harmonics,
     compute_volt_var_support,
@@ -173,6 +175,10 @@ def _forbidden_key_tokens() -> frozenset[str]:
             "tool" + "label",
             "fault" + "id",
             "fault" + "name",
+            "fault" + "label",
+            "disturbance" + "label",
+            "event" + "label",
+            "scenario" + "label",
             "destroy" + "er",
             "destroy" + "erid",
             "cate" + "gory",
@@ -280,6 +286,7 @@ class EvaluationRequest:
     downstream_nodes: int
     downstream_edges: int
     downstream_homes: int
+    affected_nodes: int
     affected_homes_dark: int
     candidate_ties: tuple[str, ...]
     history_s_mva: tuple[float, ...]
@@ -366,6 +373,9 @@ def parse_evaluation_request(body: dict[str, Any]) -> EvaluationRequest:
     downstream_homes = _optional_nonnegative_int(
         topology.get("downstream_homes"), "topology.downstream_homes"
     )
+    affected_nodes = _optional_nonnegative_int(
+        topology.get("affected_nodes"), "topology.affected_nodes"
+    )
     affected_homes_dark = _optional_nonnegative_int(
         topology.get("affected_homes_dark"), "topology.affected_homes_dark"
     )
@@ -382,6 +392,7 @@ def parse_evaluation_request(body: dict[str, Any]) -> EvaluationRequest:
         downstream_nodes=downstream_nodes,
         downstream_edges=downstream_edges,
         downstream_homes=downstream_homes,
+        affected_nodes=affected_nodes,
         affected_homes_dark=affected_homes_dark,
         candidate_ties=candidate_ties,
         history_s_mva=_history_series(history, "s_mva_60s"),
@@ -675,14 +686,16 @@ class RealGridMindEngine:
                 for key in ("M1", "M2", "M3", "M4", "M5")
             },
             "governance": {
-                "requires_operator_approval": True,
-                "approval_scope": "M2 high-voltage switching only",
-                "approval_required_action_types": [
-                    "M2_HIF_ARC_ISOLATION",
-                    "M2_FLISR_TRANSFER",
-                ],
+                "requires_operator_approval": False,
+                "approval_policy": "major_grid_events_only_physics",
+                "approval_scope": "Three physics-classified major grid events only",
+                "major_event_count": 3,
+                "autonomous_event_count": 21,
+                "approval_required_action_types": ["M2_FLISR_TRANSFER"],
                 "autonomous_action_types": [
                     "M1_PREEMPTIVE_RELIEF",
+                    "M2_FLISR_TRANSFER",
+                    "M2_HIF_ARC_ISOLATION",
                     "M3_BESS_RELIEF",
                     "M3_FAST_FREQ_RESPONSE",
                     "M3_HARMONIC_FILTER_DAMPING",
@@ -1052,7 +1065,12 @@ class RealGridMindEngine:
                     return f"TIE-{number:02d}"
         return "TIE-11"
 
-    def _run_m2(self, req: EvaluationRequest, fdi: FdiAssessment) -> dict[str, Any]:
+    def _run_m2(
+        self,
+        req: EvaluationRequest,
+        fdi: FdiAssessment,
+        major_event: MajorEventAssessment,
+    ) -> dict[str, Any]:
         started = time.perf_counter()
         tie_id = self._select_tie(req)
         try:
@@ -1187,10 +1205,24 @@ class RealGridMindEngine:
                 )
                 latency = (time.perf_counter() - started) * 1000.0
                 fault_type = str(detection.fault_type.value)
+                m2_governance_type = m2_action_type or "M2_FLISR_TRANSFER"
+                m2_mode = action_execution_mode(
+                    m2_governance_type,
+                    major_event=major_event.requires_operator_approval,
+                )
+                m2_needs_approval = action_requires_operator_approval(
+                    m2_governance_type,
+                    major_event=major_event.requires_operator_approval,
+                )
+                governance_note = (
+                    "operator approval required"
+                    if m2_needs_approval
+                    else "autonomous closed-loop self-heal"
+                )
                 base_summary = (
                     f"Fault {fault_type}: Vmin {detection.min_voltage_pu:.2f} p.u., "
                     f"I-ratio {detection.max_current_ratio:.2f}, ONNX {label}; "
-                    f"tie {tie_id} (approval required)"
+                    f"tie {tie_id} ({governance_note})"
                     if detected_fault
                     else f"No fault detected: Vmin {detection.min_voltage_pu:.2f} p.u., "
                     f"I-ratio {detection.max_current_ratio:.2f}, ONNX {label}"
@@ -1218,7 +1250,9 @@ class RealGridMindEngine:
                     ),
                     "saidi_saved_min": round(saidi_saved, 2),
                     "tie_id": tie_id,
-                    "requires_operator_approval": True,
+                    "requires_operator_approval": m2_needs_approval,
+                    "execution_mode": m2_mode,
+                    "governance_category": major_event.category,
                     "action_type": m2_action_type,
                     "switching_blocked": switching_blocked,
                     "lockout_reason": lockout_reason,
@@ -1248,7 +1282,7 @@ class RealGridMindEngine:
                 latency_ms=latency,
                 risk_score=0.0,
                 summary="M2 failed on telemetry",
-                raw_metrics={"tie_id": tie_id, "requires_operator_approval": True},
+                raw_metrics={"tie_id": tie_id, "requires_operator_approval": False},
                 error=f"{type(exc).__name__}: {exc}",
             )
 
@@ -1769,6 +1803,9 @@ class RealGridMindEngine:
                     "switching_blocked": fdi_active,
                     "lockout_reason": FDI_INTERLOCK_REASON if fdi_active else None,
                     "action_type": m4_action_type,
+                    "execution_mode": "autonomous",
+                    "requires_operator_approval": False,
+                    "auto_disconnect": False,
                 }
                 return _module_result(
                     executed=True,
@@ -1932,6 +1969,7 @@ class RealGridMindEngine:
         modules: dict[str, dict[str, Any]],
         eval_num: int,
         tie_id: str,
+        major_event: MajorEventAssessment,
     ) -> dict[str, Any]:
         module_number = module_key[1:]
         action_id = f"act-{eval_num:06d}-m{module_number}"
@@ -1990,8 +2028,12 @@ class RealGridMindEngine:
             button = "Log M5 NTL Inspection"
             title = "M5 NTL Inspection Ticket"
             summary = str(modules["M5"]["summary"])
-        execution_mode = action_execution_mode(action_type)
-        requires_approval = action_requires_operator_approval(action_type)
+        execution_mode = action_execution_mode(
+            action_type, major_event=major_event.requires_operator_approval
+        )
+        requires_approval = action_requires_operator_approval(
+            action_type, major_event=major_event.requires_operator_approval
+        )
         action: dict[str, Any] = {
             "action_id": action_id,
             "module": module_key,
@@ -2021,6 +2063,35 @@ class RealGridMindEngine:
             action["lockout_reason"] = FDI_INTERLOCK_REASON
         return action
 
+    @staticmethod
+    def _assess_major_governance(req: EvaluationRequest) -> MajorEventAssessment:
+        return assess_major_grid_event(
+            v_pu=req.numeric("v_pu"),
+            v_r_pu=req.numeric("v_r_pu"),
+            v_y_pu=req.numeric("v_y_pu"),
+            v_b_pu=req.numeric("v_b_pu"),
+            i_r_a=req.numeric("i_r_a"),
+            i_y_a=req.numeric("i_y_a"),
+            i_b_a=req.numeric("i_b_a"),
+            rated_mva=req.rated_mva,
+            nominal_kv=req.nominal_kv,
+            current_base_kv=req.numeric("current_base_kv"),
+            p_mw=req.numeric("p_mw"),
+            q_mvar=req.numeric("q_mvar"),
+            s_mva=req.numeric("s_mva"),
+            loading_pct=req.numeric("loading_pct"),
+            freq_hz=req.numeric("freq_hz"),
+            thd_v_pct=req.numeric("thd_v_pct"),
+            thd_i_pct=req.numeric("thd_i_pct"),
+            imbalance_pct=req.numeric("imbalance_pct"),
+            hotspot_c=req.numeric("hotspot_c"),
+            breaker_open=req.breaker_open,
+            downstream_nodes=req.downstream_nodes,
+            affected_nodes=req.affected_nodes,
+            downstream_homes=req.downstream_homes,
+            affected_homes_dark=req.affected_homes_dark,
+        )
+
     def evaluate(self, body: dict[str, Any]) -> dict[str, Any]:
         started = time.perf_counter()
         _scan_forbidden_keys(body)
@@ -2030,6 +2101,7 @@ class RealGridMindEngine:
             eval_num = self._eval_counter
         evaluation_id = f"eval-{eval_num:06d}"
         anomalies, abnormal = self._assess_abnormality(req)
+        major_event = self._assess_major_governance(req)
         m4_result = self._run_m4(req)
         m4_raw = m4_result["raw_metrics"]
         fdi = FdiAssessment(
@@ -2043,7 +2115,7 @@ class RealGridMindEngine:
         )
         modules = {
             "M1": self._run_m1(req),
-            "M2": self._run_m2(req, fdi),
+            "M2": self._run_m2(req, fdi, major_event),
             "M3": self._run_m3(req, abnormal, fdi),
             "M4": m4_result,
             "M5": self._run_m5(req),
@@ -2064,7 +2136,9 @@ class RealGridMindEngine:
                 continue
             if key == "M4" and not m4_raw.get("action_type"):
                 continue
-            actions[key] = self._build_action(key, req, modules, eval_num, tie_id)
+            actions[key] = self._build_action(
+                key, req, modules, eval_num, tie_id, major_event
+            )
         action_types = {str(action["action_type"]) for action in actions.values()}
         m3_action = str(modules["M3"]["raw_metrics"].get("action_type") or "")
         v_r_req, v_y_req, v_b_req = self._voltage_triplet(req)
@@ -2149,6 +2223,13 @@ class RealGridMindEngine:
                 )
                 if primary_action is not None
                 else False,
+                "major_event_requires_approval": bool(
+                    major_event.requires_operator_approval
+                    and primary_action is not None
+                    and primary_action["requires_operator_approval"]
+                ),
+                "major_event_category": major_event.category,
+                "major_event_summary": major_event.summary,
                 "auto_disconnect": False,
                 "integration_mode": INTEGRATION_MODE,
                 "proprietary_sdk_used": False,
@@ -2236,11 +2317,29 @@ class RealGridMindEngine:
             if pending_by_id is None and evaluation is not None:
                 actions = evaluation.get("actions", {})
                 if isinstance(actions, dict) and actions:
-                    first_key = next(iter(actions))
-                    first_action = actions.get(first_key)
-                    if isinstance(first_action, dict):
+                    requested_type = (
+                        str(action_type_raw).strip().upper()
+                        if isinstance(action_type_raw, str) and action_type_raw.strip()
+                        else ""
+                    )
+                    chosen_action: dict[str, Any] | None = None
+                    for candidate in actions.values():
+                        if (
+                            isinstance(candidate, dict)
+                            and requested_type
+                            and str(candidate.get("action_type", "")).upper()
+                            == requested_type
+                        ):
+                            chosen_action = candidate
+                            break
+                    if chosen_action is None:
+                        first_key = next(iter(actions))
+                        first_action = actions.get(first_key)
+                        if isinstance(first_action, dict):
+                            chosen_action = first_action
+                    if chosen_action is not None:
                         pending_by_eval = {
-                            **first_action,
+                            **chosen_action,
                             "evaluation_id": evaluation_id_raw,
                             "eval_num": evaluation.get("eval_num", self._eval_counter),
                             "tie_id": evaluation.get("tie_id", "TIE-11"),
@@ -2276,8 +2375,21 @@ class RealGridMindEngine:
         }
         if module_key not in module_names:
             raise PayloadError("action_type module is unsupported")
-        execution_mode = action_execution_mode(action_type)
-        requires_approval = action_requires_operator_approval(action_type)
+        if pending is not None:
+            pending_mode = str(pending.get("execution_mode", "autonomous"))
+            execution_mode = (
+                "approval_required"
+                if pending_mode == "approval_required"
+                else "autonomous"
+            )
+            requires_approval = bool(pending.get("requires_operator_approval", False))
+        else:
+            # Fail-safe fallback for context-free M2 FLISR calls; physics-gated
+            # actions carry their assessed mode through the evaluation record.
+            requires_approval = action_type == "M2_FLISR_TRANSFER"
+            execution_mode = action_execution_mode(
+                action_type, major_event=requires_approval
+            )
 
         lock_asset = body.get("asset_id")
         if not isinstance(lock_asset, str) or not lock_asset.strip():
@@ -2317,8 +2429,8 @@ class RealGridMindEngine:
             )
             raise GovernanceBlock(
                 422,
-                f"OPERATOR_APPROVAL_REQUIRED: {module_label} requires explicit operator "
-                "approval (requires_operator_approval=True).",
+                f"OPERATOR_APPROVAL_REQUIRED: Major grid event {module_label} response "
+                "requires explicit operator approval (requires_operator_approval=True).",
             )
 
         action_id = (
@@ -2368,6 +2480,9 @@ class RealGridMindEngine:
             summary = (
                 f"Operator approved M2 FLISR transfer via {tie_id}; "
                 "downstream load re-energized."
+                if requires_approval
+                else f"M2 autonomous closed-loop FLISR restoration via {tie_id}; "
+                "downstream load re-energized."
             )
         elif action_type == "M2_HIF_ARC_ISOLATION":
             map_effect = {
@@ -2379,8 +2494,8 @@ class RealGridMindEngine:
                 "inspection_flag": False,
             }
             summary = (
-                "Operator approved M2 high-impedance arc isolation; faulted branch isolated "
-                "and current THD damped to nominal."
+                "M2 autonomous high-impedance arc isolation executed closed-loop; "
+                "faulted branch isolated and current THD damped to nominal."
             )
         elif action_type == "M1_PREEMPTIVE_RELIEF":
             map_effect = {

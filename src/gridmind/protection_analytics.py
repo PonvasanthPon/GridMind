@@ -643,16 +643,36 @@ def compute_volt_var_support(
 
 
 ExecutionMode = Literal["approval_required", "autonomous"]
+MajorEventCategory = Literal[
+    "autonomous",
+    "major_symmetric_three_phase_collapse",
+    "major_wide_area_cascade_blackout",
+    "major_cyclone_storm_sag",
+]
+
+MAJOR_3PH_V_MAX_PU: float = 0.22
+MAJOR_3PH_PHASE_SPREAD_PU: float = 0.08
+MAJOR_3PH_MIN_CURRENT_RATIO: float = 2.0
+MAJOR_CASCADE_SCOPE_RATIO: float = 1.15
+MAJOR_CASCADE_MIN_EXTRA_SCOPE: int = 2
+MAJOR_CYCLONE_V_MIN_PU: float = 0.80
+MAJOR_CYCLONE_V_MAX_PU: float = 0.92
+MAJOR_CYCLONE_PHASE_SPREAD_PU: float = 0.08
+MAJOR_CYCLONE_THD_V_PCT: float = 8.0
+MAJOR_CYCLONE_THD_I_PCT: float = 11.0
+MAJOR_CYCLONE_IMBALANCE_PCT: float = 12.0
+MAJOR_CYCLONE_HOTSPOT_CEILING_C: float = 85.0
+MAJOR_CYCLONE_LOADING_CEILING_PCT: float = 95.0
 
 APPROVAL_REQUIRED_ACTION_TYPES: frozenset[str] = frozenset(
     {
         "M2_FLISR_TRANSFER",
-        "M2_HIF_ARC_ISOLATION",
     }
 )
 AUTONOMOUS_ACTION_TYPES: frozenset[str] = frozenset(
     {
         "M1_PREEMPTIVE_RELIEF",
+        "M2_HIF_ARC_ISOLATION",
         "M3_FAST_FREQ_RESPONSE",
         "M3_HARMONIC_FILTER_DAMPING",
         "M3_VOLT_VAR_STABILIZATION",
@@ -664,23 +684,250 @@ AUTONOMOUS_ACTION_TYPES: frozenset[str] = frozenset(
 )
 
 
-def action_execution_mode(action_type: str) -> ExecutionMode:
+@dataclass(frozen=True)
+class MajorEventAssessment:
+    """Physics-only governance decision for a GRIDMIND primary action.
+
+    A major grid event receives the approval-required safety gate; all
+    numerically bounded self-healing events remain autonomous.  The decision
+    is derived exclusively from raw electrical, thermal and topology numbers,
+    never from disturbance identifiers or labels.
+    """
+
+    requires_operator_approval: bool
+    category: MajorEventCategory
+    summary: str
+    v_min_pu: float
+    v_max_pu: float
+    phase_spread_pu: float
+    affected_scope_ratio: float
+
+
+def assess_major_grid_event(
+    *,
+    v_pu: float | None = None,
+    v_r_pu: float | None = None,
+    v_y_pu: float | None = None,
+    v_b_pu: float | None = None,
+    i_r_a: float | None = None,
+    i_y_a: float | None = None,
+    i_b_a: float | None = None,
+    rated_mva: float | None = None,
+    nominal_kv: float | None = None,
+    current_base_kv: float | None = None,
+    p_mw: float | None = None,
+    q_mvar: float | None = None,
+    s_mva: float | None = None,
+    loading_pct: float | None = None,
+    freq_hz: float | None = None,
+    thd_v_pct: float | None = None,
+    thd_i_pct: float | None = None,
+    imbalance_pct: float | None = None,
+    hotspot_c: float | None = None,
+    breaker_open: bool = False,
+    downstream_nodes: int = 0,
+    affected_nodes: int = 0,
+    downstream_homes: int = 0,
+    affected_homes_dark: int = 0,
+) -> MajorEventAssessment:
+    """Classify major grid-level destabilization from numerical SCADA only.
+
+    Three numerical signatures require explicit operator approval:
+
+    1. Symmetric three-phase bolted collapse: all phases collapse to a deep,
+       balanced voltage depression while high current still flows and no
+       breaker-open isolation has occurred.
+    2. Wide-area cascade blackout: an outage/breaker-open collapse whose
+       blacked-out node or home footprint exceeds the target asset's own
+       downstream service footprint by a meaningful margin, indicating
+       multi-feeder propagation beyond a single local isolation.
+    3. Extreme storm sag: a balanced moderate-voltage collapse accompanied by
+       simultaneous harmonic distortion, phase imbalance and mild thermal
+       stress below thermal-overload ceilings.
+
+    Every other numerical condition is classified autonomous.
+    """
+
+    vr, vy, vb = _phase_voltages(v_pu, v_r_pu, v_y_pu, v_b_pu)
+    v_min = min(vr, vy, vb)
+    v_max = max(vr, vy, vb)
+    spread = v_max - v_min
+
+    currents = [
+        c
+        for c in (_as_float(i_r_a), _as_float(i_y_a), _as_float(i_b_a))
+        if c is not None and c >= 0.0
+    ]
+    i_max = max(currents) if currents else None
+    rated = _as_float(rated_mva)
+    base_kv = _as_float(current_base_kv)
+    if base_kv is None or base_kv <= 0.0:
+        base_kv = _as_float(nominal_kv)
+    current_ratio: float | None = None
+    if (
+        i_max is not None
+        and rated is not None
+        and rated > 0.0
+        and base_kv is not None
+        and base_kv > 0.0
+    ):
+        rated_current = (rated * 1000.0) / (math.sqrt(3.0) * base_kv)
+        if rated_current > 0.0:
+            current_ratio = i_max / rated_current
+
+    p_value = _as_float(p_mw)
+    q_value = _as_float(q_mvar)
+    thdv = _as_float(thd_v_pct)
+    thdi = _as_float(thd_i_pct)
+    imbalance = _as_float(imbalance_pct)
+    hot = _as_float(hotspot_c)
+    loading = _as_float(loading_pct)
+    freq = _as_float(freq_hz)
+
+    def _scope_ratio(footprint: int, affected: int) -> float:
+        if footprint <= 0 or affected <= 0:
+            return 0.0
+        return float(affected) / float(footprint)
+
+    node_ratio = _scope_ratio(max(0, int(downstream_nodes)), max(0, int(affected_nodes)))
+    home_ratio = _scope_ratio(max(0, int(downstream_homes)), max(0, int(affected_homes_dark)))
+    scope_ratio = max(node_ratio, home_ratio)
+
+    node_wide = (
+        downstream_nodes > 0
+        and affected_nodes >= downstream_nodes + MAJOR_CASCADE_MIN_EXTRA_SCOPE
+        and affected_nodes >= math.ceil(downstream_nodes * MAJOR_CASCADE_SCOPE_RATIO)
+    )
+    if downstream_nodes <= 0 and affected_nodes >= 10:
+        node_wide = True
+    home_wide = (
+        downstream_homes > 0
+        and affected_homes_dark >= downstream_homes + MAJOR_CASCADE_MIN_EXTRA_SCOPE
+        and affected_homes_dark
+        >= math.ceil(downstream_homes * MAJOR_CASCADE_SCOPE_RATIO)
+    )
+
+    three_phase_major = bool(
+        not breaker_open
+        and v_max <= MAJOR_3PH_V_MAX_PU
+        and spread <= MAJOR_3PH_PHASE_SPREAD_PU
+        and (i_max is None or i_max > 1.0)
+        and (current_ratio is None or current_ratio >= MAJOR_3PH_MIN_CURRENT_RATIO)
+    )
+    outage_collapse = bool(
+        breaker_open
+        or (
+            v_max <= 0.05
+            and (i_max is None or i_max <= 1.0)
+            and (p_value is None or abs(p_value) <= 1.0)
+        )
+    )
+    wide_area_cascade = bool(outage_collapse and (node_wide or home_wide))
+    cyclone_storm_major = bool(
+        not breaker_open
+        and MAJOR_CYCLONE_V_MIN_PU <= v_min
+        and v_max <= MAJOR_CYCLONE_V_MAX_PU
+        and spread <= MAJOR_CYCLONE_PHASE_SPREAD_PU
+        and thdv is not None
+        and thdv >= MAJOR_CYCLONE_THD_V_PCT
+        and thdi is not None
+        and thdi >= MAJOR_CYCLONE_THD_I_PCT
+        and imbalance is not None
+        and imbalance >= MAJOR_CYCLONE_IMBALANCE_PCT
+        and (freq is None or 49.0 <= freq <= 51.0)
+        and (hot is None or hot < MAJOR_CYCLONE_HOTSPOT_CEILING_C)
+        and (loading is None or loading < MAJOR_CYCLONE_LOADING_CEILING_PCT)
+    )
+
+    if three_phase_major:
+        ratio_text = (
+            f"{current_ratio:.2f}x rated" if current_ratio is not None else "unknown ratio"
+        )
+        return MajorEventAssessment(
+            requires_operator_approval=True,
+            category="major_symmetric_three_phase_collapse",
+            summary=(
+                f"Major symmetric three-phase bolted collapse: Vmin {v_min:.2f} p.u., "
+                f"Vmax {v_max:.2f} p.u., phase spread {spread:.3f} p.u., "
+                f"peak current {ratio_text}; operator approval gate engaged."
+            ),
+            v_min_pu=round(v_min, 4),
+            v_max_pu=round(v_max, 4),
+            phase_spread_pu=round(spread, 4),
+            affected_scope_ratio=round(scope_ratio, 4),
+        )
+    if wide_area_cascade:
+        return MajorEventAssessment(
+            requires_operator_approval=True,
+            category="major_wide_area_cascade_blackout",
+            summary=(
+                f"Major wide-area cascade blackout: voltage {v_max:.2f} p.u., "
+                f"node scope {scope_ratio:.2f}x, Q {q_value if q_value is not None else 0.0:.2f} MVAr; "
+                "multi-feeder propagation exceeds local service footprint — operator approval gate engaged."
+            ),
+            v_min_pu=round(v_min, 4),
+            v_max_pu=round(v_max, 4),
+            phase_spread_pu=round(spread, 4),
+            affected_scope_ratio=round(scope_ratio, 4),
+        )
+    if cyclone_storm_major:
+        return MajorEventAssessment(
+            requires_operator_approval=True,
+            category="major_cyclone_storm_sag",
+            summary=(
+                f"Major storm sag signature: balanced V {v_min:.2f}-{v_max:.2f} p.u., "
+                f"THD-V {thdv if thdv is not None else 0.0:.1f}%, "
+                f"THD-I {thdi if thdi is not None else 0.0:.1f}%, "
+                f"imbalance {imbalance if imbalance is not None else 0.0:.1f}%, "
+                f"hot-spot {hot if hot is not None else 0.0:.1f} C; operator approval gate engaged."
+            ),
+            v_min_pu=round(v_min, 4),
+            v_max_pu=round(v_max, 4),
+            phase_spread_pu=round(spread, 4),
+            affected_scope_ratio=round(scope_ratio, 4),
+        )
+    return MajorEventAssessment(
+        requires_operator_approval=False,
+        category="autonomous",
+        summary=(
+            f"Autonomous self-healing boundary: V {v_min:.2f}-{v_max:.2f} p.u., "
+            f"scope {scope_ratio:.2f}x, THD-V {thdv if thdv is not None else 0.0:.1f}%, "
+            f"hot-spot {hot if hot is not None else 0.0:.1f} C."
+        ),
+        v_min_pu=round(v_min, 4),
+        v_max_pu=round(v_max, 4),
+        phase_spread_pu=round(spread, 4),
+        affected_scope_ratio=round(scope_ratio, 4),
+    )
+
+
+def action_execution_mode(
+    action_type: str,
+    *,
+    major_event: bool = False,
+) -> ExecutionMode:
     """Return the governance mode for a GRIDMIND response action.
 
-    Only high-voltage M2 breaker switching requires explicit operator approval.
-    Non-switching watch/hold/filter/relief/inspection responses are autonomous.
+    Only a physics-classified major grid event on the M2 FLISR transfer action
+    requires explicit operator approval.  Every other response, including
+    autonomous M2 closed-loop FLISR/HIF isolation and all M1/M3/M4/M5 actions,
+    runs autonomous.  M2 HIF arc isolation is always autonomous.
     """
 
     normalized = str(action_type or "").strip().upper()
-    if normalized in APPROVAL_REQUIRED_ACTION_TYPES:
+    if major_event and normalized in APPROVAL_REQUIRED_ACTION_TYPES:
         return "approval_required"
     return "autonomous"
 
 
-def action_requires_operator_approval(action_type: str) -> bool:
-    """True only for M2 switching actions that require explicit approval."""
+def action_requires_operator_approval(
+    action_type: str,
+    *,
+    major_event: bool = False,
+) -> bool:
+    """True only for M2 transfer on a physics-classified major grid event."""
 
-    return action_execution_mode(action_type) == "approval_required"
+    return action_execution_mode(action_type, major_event=major_event) == "approval_required"
 
 
 def select_primary_action(
@@ -773,12 +1020,15 @@ __all__ = [
     "FlisrFdiInterlock",
     "FrequencyStabilityAssessment",
     "HighImpedanceArcAssessment",
+    "MajorEventAssessment",
+    "MajorEventCategory",
     "PowerQualityAssessment",
     "UndervoltageDiscrimination",
     "VoltVarSupport",
     "action_execution_mode",
     "action_requires_operator_approval",
     "assess_fdi",
+    "assess_major_grid_event",
     _FDI_FUNCTION_ALIAS,
     "assess_frequency_stability",
     "assess_power_quality_harmonics",

@@ -918,6 +918,21 @@
       if (typeof value === 'number' && Number.isFinite(value)) metrics[key] = value;
     });
     const rawTopology = source.topology && typeof source.topology === 'object' ? source.topology : {};
+    const chaos = window.GRIDMIND_CHAOS;
+    let damageState = null;
+    if (chaos && typeof chaos.getDamageState === 'function') {
+      try {
+        damageState = chaos.getDamageState();
+      } catch (error) {
+        damageState = null;
+      }
+    }
+    const damageNodes = damageState && Number.isFinite(Number(damageState.blackedOutNodeCount))
+      ? Number(damageState.blackedOutNodeCount)
+      : 0;
+    const damageHomes = damageState && Number.isFinite(Number(damageState.blackedOutHomeCount))
+      ? Number(damageState.blackedOutHomeCount)
+      : 0;
     const candidateTies = Array.isArray(rawTopology.candidate_ties)
       ? rawTopology.candidate_ties.filter((item) => typeof item === 'string').slice(0, 8)
       : [];
@@ -925,7 +940,14 @@
       downstream_nodes: Number.isFinite(Number(rawTopology.downstream_nodes)) ? Number(rawTopology.downstream_nodes) : 0,
       downstream_edges: Number.isFinite(Number(rawTopology.downstream_edges)) ? Number(rawTopology.downstream_edges) : 0,
       downstream_homes: Number.isFinite(Number(rawTopology.downstream_homes)) ? Number(rawTopology.downstream_homes) : 0,
-      affected_homes_dark: Number.isFinite(Number(rawTopology.affected_homes_dark)) ? Number(rawTopology.affected_homes_dark) : 0,
+      affected_nodes: Math.max(
+        Number.isFinite(Number(rawTopology.affected_nodes)) ? Number(rawTopology.affected_nodes) : 0,
+        damageNodes
+      ),
+      affected_homes_dark: Math.max(
+        Number.isFinite(Number(rawTopology.affected_homes_dark)) ? Number(rawTopology.affected_homes_dark) : 0,
+        damageHomes
+      ),
       candidate_ties: candidateTies
     };
     const rawHistory = source.history && typeof source.history === 'object' ? source.history : {};
@@ -1221,7 +1243,15 @@
       (action && action.flisr_tie_id) ||
       'TIE-11'
     );
-    if (type === 'M2_FLISR_TRANSFER') return `REROUTED · ${tie}`;
+    if (type === 'M2_FLISR_TRANSFER') {
+      const executionMode = String(
+        (execution && execution.execution_mode) || (action && action.execution_mode) || ''
+      );
+      const autonomous = executionMode === 'autonomous'
+        || (execution && execution.requires_operator_approval === false)
+        || (action && action.requires_operator_approval === false);
+      return `${autonomous ? 'AUTO-REROUTED' : 'REROUTED'} · ${tie}`;
+    }
     if (type === 'M2_HIF_ARC_ISOLATION') return 'HIF ARC ISOLATED';
     if (type === 'M3_FAST_FREQ_RESPONSE') {
       const rawTarget = execution && execution.map_effect ? execution.map_effect.freq_target_hz : 49.96;
@@ -2135,6 +2165,7 @@
       }
       if (type === 'transition') {
         if (state.islandState === 'step_timeline' || state.islandState === 'auto_executing') return;
+        if (state.islandState === 'approval_required') return;
         if (state.cardSuppressed) return;
         resetAndEvaluate();
       }

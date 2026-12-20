@@ -31,6 +31,7 @@ from gridmind.protection_analytics import (
     action_requires_operator_approval,
     assess_fdi,
     assess_frequency_stability,
+    assess_major_grid_event,
     assess_power_quality_harmonics,
     compute_volt_var_support,
     detect_high_impedance_arc,
@@ -680,6 +681,76 @@ def _real_fault_payloads() -> dict[str, dict[str, Any]]:
     }
 
 
+def _cascade_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 0.0,
+            "v_r_pu": 0.0,
+            "v_y_pu": 0.0,
+            "v_b_pu": 0.0,
+            "i_r_a": 0.0,
+            "i_y_a": 0.0,
+            "i_b_a": 0.0,
+            "i_n_a": 0.0,
+            "p_mw": 0.0,
+            "q_mvar": 0.0,
+            "s_mva": 0.0,
+            "loading_pct": 0.0,
+            "pf": 0.0,
+            "thd_v_pct": 0.0,
+            "thd_i_pct": 0.0,
+            "imbalance_pct": 0.0,
+            "hotspot_c": 88.0,
+            "oil_c": 66.0,
+            "tech_loss_pct": 0.0,
+            "ntl_pct": 0.0,
+            "breaker_open": True,
+            "current_base_kv": 110.0,
+        }
+    )
+    payload = _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+    topology = cast(dict[str, Any], payload["topology"])
+    topology["downstream_nodes"] = 74
+    topology["downstream_edges"] = 92
+    topology["affected_nodes"] = 133
+    topology["downstream_homes"] = 0
+    topology["affected_homes_dark"] = 3305
+    return payload
+
+
+def _cyclone_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 0.87,
+            "v_r_pu": 0.87,
+            "v_y_pu": 0.87,
+            "v_b_pu": 0.87,
+            "i_r_a": 2814.38,
+            "i_y_a": 2509.84,
+            "i_b_a": 2444.58,
+            "i_n_a": 393.68,
+            "p_mw": 145.9,
+            "q_mvar": 49.85,
+            "s_mva": 154.18,
+            "loading_pct": 48.95,
+            "pf": 0.95,
+            "freq_hz": 49.98,
+            "thd_v_pct": 8.5,
+            "thd_i_pct": 12.0,
+            "imbalance_pct": 14.0,
+            "hotspot_c": 52.0,
+            "oil_c": 48.02,
+            "tech_loss_pct": 3.5,
+            "ntl_pct": 0.0,
+            "breaker_open": False,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
 def test_nominal_zero_false_positives_all_suites(bridge_server: str) -> None:
     payloads = _nominal_payloads()
     assert set(payloads) == {"substation", "dt", "building", "der", "plant"}
@@ -777,7 +848,13 @@ def test_cyber_fdi_lockout_interlock_and_execute_http(bridge_server: str) -> Non
 
 
 def test_cyber_fdi_does_not_lock_real_faults(bridge_server: str) -> None:
+    expected_modes = {
+        "bolted": ("approval_required", True),
+        "slg": ("autonomous", False),
+        "breaker": ("autonomous", False),
+    }
     for name, payload in _real_fault_payloads().items():
+        expected_mode, expected_approval = expected_modes[name]
         code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
         assert code == 200, name
         assert result["fdi_lockout_active"] is False, name
@@ -785,13 +862,18 @@ def test_cyber_fdi_does_not_lock_real_faults(bridge_server: str) -> None:
         assert result["modules"]["M2"]["raw_metrics"]["switching_blocked"] is False, name
         primary = result["primary_action"]
         assert primary["action_type"] == "M2_FLISR_TRANSFER", name
-        assert primary["execution_mode"] == "approval_required", name
-        assert primary["requires_operator_approval"] is True, name
+        assert primary["execution_mode"] == expected_mode, name
+        assert primary["requires_operator_approval"] is expected_approval, name
         assert len(primary["execution_steps"]) == 3, name
         assert primary["execution_steps"][0] == "Isolating faulted bus section", name
         assert primary["button_label"].startswith("Execute Switching (TIE-"), name
-        assert result["governance"]["execution_mode"] == "approval_required", name
-        assert result["governance"]["requires_operator_approval"] is True, name
+        assert result["governance"]["execution_mode"] == expected_mode, name
+        assert result["governance"]["requires_operator_approval"] is expected_approval, name
+        assert result["modules"]["M2"]["raw_metrics"]["execution_mode"] == expected_mode, name
+        assert (
+            result["modules"]["M2"]["raw_metrics"]["requires_operator_approval"]
+            is expected_approval
+        ), name
 
 
 def test_high_impedance_arc_detector_and_bridge(bridge_server: str) -> None:
@@ -820,8 +902,8 @@ def test_high_impedance_arc_detector_and_bridge(bridge_server: str) -> None:
     assert result["detected"] is True
     assert result["gap_diagnostic"]["unhandled_gap"] is False
     assert result["primary_action"]["action_type"] == "M2_HIF_ARC_ISOLATION"
-    assert result["primary_action"]["execution_mode"] == "approval_required"
-    assert result["primary_action"]["requires_operator_approval"] is True
+    assert result["primary_action"]["execution_mode"] == "autonomous"
+    assert result["primary_action"]["requires_operator_approval"] is False
     assert result["modules"]["M2"]["raw_metrics"]["arc_fault_detected"] is True
     action = result["primary_action"]
     assert len(action["execution_steps"]) == 3
@@ -838,8 +920,8 @@ def test_high_impedance_arc_detector_and_bridge(bridge_server: str) -> None:
         },
     )
     assert exec_code == 200
-    assert exec_result["execution_mode"] == "approval_required"
-    assert exec_result["requires_operator_approval"] is True
+    assert exec_result["execution_mode"] == "autonomous"
+    assert exec_result["requires_operator_approval"] is False
     assert exec_result["execution_steps"] == action["execution_steps"]
     assert exec_result["map_effect"]["mode"] == "hif_isolated"
     assert exec_result["map_effect"]["restore_downstream"] is True
@@ -853,8 +935,12 @@ def test_high_impedance_arc_detector_and_bridge(bridge_server: str) -> None:
             "approved": False,
         },
     )
-    assert unapproved_code == 422
-    assert "OPERATOR_APPROVAL_REQUIRED" in unapproved["error"]
+    assert unapproved_code == 200
+    assert unapproved["executed"] is True
+    assert unapproved["execution_mode"] == "autonomous"
+    assert unapproved["requires_operator_approval"] is False
+    assert unapproved["execution_steps"] == action["execution_steps"]
+    assert unapproved["map_effect"]["mode"] == "hif_isolated"
 
 
 def test_power_quality_harmonic_detector_and_bridge(bridge_server: str) -> None:
@@ -1196,13 +1282,20 @@ def test_autonomy_routing_physics_boundaries() -> None:
     assert select_primary_action() is None
 
 
-def test_execution_mode_mapping_only_m2_requires_approval() -> None:
-    assert action_execution_mode("M2_FLISR_TRANSFER") == "approval_required"
-    assert action_execution_mode("M2_HIF_ARC_ISOLATION") == "approval_required"
-    assert action_requires_operator_approval("M2_FLISR_TRANSFER") is True
-    assert action_requires_operator_approval("M2_HIF_ARC_ISOLATION") is True
+def test_execution_mode_mapping_physics_major_only() -> None:
+    assert action_execution_mode("M2_FLISR_TRANSFER") == "autonomous"
+    assert (
+        action_execution_mode("M2_FLISR_TRANSFER", major_event=True)
+        == "approval_required"
+    )
+    assert action_requires_operator_approval("M2_FLISR_TRANSFER") is False
+    assert (
+        action_requires_operator_approval("M2_FLISR_TRANSFER", major_event=True)
+        is True
+    )
     for action_type in (
         "M1_PREEMPTIVE_RELIEF",
+        "M2_HIF_ARC_ISOLATION",
         "M3_FAST_FREQ_RESPONSE",
         "M3_HARMONIC_FILTER_DAMPING",
         "M3_VOLT_VAR_STABILIZATION",
@@ -1211,8 +1304,533 @@ def test_execution_mode_mapping_only_m2_requires_approval() -> None:
         "M4_BAD_DATA_ISOLATE_ADVISORY",
         "M5_NTL_INSPECTION_TICKET",
     ):
+        assert action_execution_mode(action_type, major_event=True) == "autonomous"
         assert action_execution_mode(action_type) == "autonomous"
-        assert action_requires_operator_approval(action_type) is False
+        assert action_requires_operator_approval(action_type, major_event=True) is False
+
+
+def test_major_vs_autonomous_physics_classifier_24_profiles() -> None:
+    profiles: tuple[tuple[str, dict[str, Any], bool], ...] = (
+        (
+            "3ph_bolted",
+            {
+                "v_r_pu": 0.08,
+                "v_y_pu": 0.08,
+                "v_b_pu": 0.08,
+                "i_r_a": 7807.0,
+                "i_y_a": 7646.0,
+                "i_b_a": 7611.0,
+                "rated_mva": 315.0,
+                "current_base_kv": 110.0,
+                "loading_pct": 48.95,
+                "hotspot_c": 62.0,
+                "breaker_open": False,
+            },
+            True,
+        ),
+        (
+            "slg",
+            {
+                "v_r_pu": 0.16,
+                "v_y_pu": 1.22,
+                "v_b_pu": 1.22,
+                "i_r_a": 5698.46,
+                "i_y_a": 911.75,
+                "i_b_a": 797.79,
+                "thd_v_pct": 4.2,
+                "thd_i_pct": 9.5,
+                "imbalance_pct": 42.0,
+                "hotspot_c": 60.0,
+                "loading_pct": 53.0,
+            },
+            False,
+        ),
+        (
+            "ll",
+            {
+                "v_r_pu": 0.45,
+                "v_y_pu": 0.45,
+                "v_b_pu": 1.0,
+                "i_r_a": 5900.8,
+                "i_y_a": 5900.8,
+                "i_b_a": 944.1,
+                "thd_v_pct": 3.8,
+                "thd_i_pct": 8.2,
+                "imbalance_pct": 36.0,
+                "hotspot_c": 60.0,
+                "loading_pct": 47.6,
+            },
+            False,
+        ),
+        (
+            "high_z_arc",
+            {
+                "v_r_pu": 0.96,
+                "v_y_pu": 0.96,
+                "v_b_pu": 0.96,
+                "i_r_a": 25.0,
+                "i_y_a": 1.25,
+                "i_b_a": 1.0,
+                "thd_v_pct": 7.5,
+                "thd_i_pct": 22.0,
+                "imbalance_pct": 8.0,
+                "hotspot_c": 48.0,
+                "loading_pct": 61.2,
+            },
+            False,
+        ),
+        (
+            "breaker_trip",
+            {
+                "v_r_pu": 0.0,
+                "v_y_pu": 0.0,
+                "v_b_pu": 0.0,
+                "i_r_a": 0.0,
+                "i_y_a": 0.0,
+                "i_b_a": 0.0,
+                "p_mw": 0.0,
+                "hotspot_c": 66.0,
+                "loading_pct": 0.0,
+                "breaker_open": True,
+                "downstream_nodes": 74,
+                "affected_nodes": 74,
+                "affected_homes_dark": 1978,
+            },
+            False,
+        ),
+        (
+            "open_neutral",
+            {
+                "v_r_pu": 1.23,
+                "v_y_pu": 0.98,
+                "v_b_pu": 0.70,
+                "thd_v_pct": 2.4,
+                "thd_i_pct": 6.4,
+                "imbalance_pct": 38.5,
+                "hotspot_c": 58.0,
+                "loading_pct": 69.3,
+            },
+            False,
+        ),
+        (
+            "thermal_meltdown",
+            {
+                "v_r_pu": 0.94,
+                "v_y_pu": 0.93,
+                "v_b_pu": 0.93,
+                "thd_v_pct": 4.5,
+                "thd_i_pct": 7.5,
+                "imbalance_pct": 5.0,
+                "hotspot_c": 132.0,
+                "loading_pct": 112.2,
+            },
+            False,
+        ),
+        (
+            "surge_200",
+            {
+                "v_r_pu": 0.84,
+                "v_y_pu": 0.84,
+                "v_b_pu": 0.84,
+                "thd_v_pct": 5.2,
+                "thd_i_pct": 8.5,
+                "imbalance_pct": 6.5,
+                "hotspot_c": 99.0,
+                "loading_pct": 136.0,
+            },
+            False,
+        ),
+        (
+            "insulation_fail",
+            {
+                "v_r_pu": 0.94,
+                "v_y_pu": 0.94,
+                "v_b_pu": 0.94,
+                "thd_v_pct": 7.2,
+                "thd_i_pct": 14.5,
+                "imbalance_pct": 9.0,
+                "hotspot_c": 106.0,
+                "loading_pct": 87.0,
+            },
+            False,
+        ),
+        (
+            "cascade_blackout",
+            {
+                "v_r_pu": 0.0,
+                "v_y_pu": 0.0,
+                "v_b_pu": 0.0,
+                "i_r_a": 0.0,
+                "i_y_a": 0.0,
+                "i_b_a": 0.0,
+                "p_mw": 0.0,
+                "hotspot_c": 88.0,
+                "loading_pct": 0.0,
+                "breaker_open": True,
+                "downstream_nodes": 74,
+                "affected_nodes": 133,
+                "affected_homes_dark": 3305,
+            },
+            True,
+        ),
+        (
+            "cyclone_strike",
+            {
+                "v_r_pu": 0.87,
+                "v_y_pu": 0.87,
+                "v_b_pu": 0.87,
+                "thd_v_pct": 8.5,
+                "thd_i_pct": 12.0,
+                "imbalance_pct": 14.0,
+                "hotspot_c": 52.0,
+                "loading_pct": 48.95,
+                "freq_hz": 49.98,
+            },
+            True,
+        ),
+        (
+            "monsoon_flood",
+            {
+                "v_r_pu": 0.72,
+                "v_y_pu": 0.72,
+                "v_b_pu": 0.72,
+                "thd_v_pct": 6.5,
+                "thd_i_pct": 11.0,
+                "imbalance_pct": 8.0,
+                "hotspot_c": 64.0,
+                "loading_pct": 53.0,
+            },
+            False,
+        ),
+        (
+            "lightning_strike",
+            {
+                "v_r_pu": 1.48,
+                "v_y_pu": 1.48,
+                "v_b_pu": 1.48,
+                "thd_v_pct": 28.0,
+                "thd_i_pct": 28.0,
+                "imbalance_pct": 5.0,
+                "hotspot_c": 72.0,
+                "loading_pct": 78.2,
+            },
+            False,
+        ),
+        (
+            "voltage_collapse",
+            {
+                "v_r_pu": 0.78,
+                "v_y_pu": 0.78,
+                "v_b_pu": 0.78,
+                "thd_v_pct": 3.5,
+                "thd_i_pct": 5.5,
+                "imbalance_pct": 6.0,
+                "hotspot_c": 58.0,
+                "loading_pct": 55.7,
+            },
+            False,
+        ),
+        (
+            "freq_plunge",
+            {
+                "v_r_pu": 0.97,
+                "v_y_pu": 0.97,
+                "v_b_pu": 0.97,
+                "thd_v_pct": 3.1,
+                "thd_i_pct": 5.2,
+                "imbalance_pct": 4.5,
+                "hotspot_c": 56.0,
+                "loading_pct": 63.9,
+                "freq_hz": 48.65,
+            },
+            False,
+        ),
+        (
+            "harmonic_storm",
+            {
+                "v_r_pu": 0.97,
+                "v_y_pu": 0.95,
+                "v_b_pu": 0.96,
+                "thd_v_pct": 24.0,
+                "thd_i_pct": 24.0,
+                "imbalance_pct": 11.0,
+                "hotspot_c": 61.0,
+                "loading_pct": 73.4,
+            },
+            False,
+        ),
+        (
+            "ntl_theft",
+            {
+                "v_r_pu": 0.96,
+                "v_y_pu": 0.95,
+                "v_b_pu": 0.955,
+                "thd_v_pct": 4.4,
+                "thd_i_pct": 9.2,
+                "imbalance_pct": 14.5,
+                "hotspot_c": 66.0,
+                "loading_pct": 112.2,
+            },
+            False,
+        ),
+        (
+            "cyber_fdi",
+            {
+                "v_r_pu": 1.0,
+                "v_y_pu": 1.0,
+                "v_b_pu": 1.0,
+                "thd_v_pct": 11.5,
+                "thd_i_pct": 19.5,
+                "imbalance_pct": 17.0,
+                "hotspot_c": 58.0,
+                "loading_pct": 91.8,
+                "freq_hz": 49.4,
+            },
+            False,
+        ),
+        (
+            "single_phasing",
+            {
+                "v_r_pu": 0.0,
+                "v_y_pu": 0.95,
+                "v_b_pu": 0.93,
+                "thd_v_pct": 3.4,
+                "thd_i_pct": 6.8,
+                "imbalance_pct": 45.0,
+                "hotspot_c": 112.0,
+                "loading_pct": 74.8,
+            },
+            False,
+        ),
+        (
+            "ferroresonance",
+            {
+                "v_r_pu": 1.86,
+                "v_y_pu": 1.52,
+                "v_b_pu": 0.68,
+                "thd_v_pct": 25.5,
+                "thd_i_pct": 21.5,
+                "imbalance_pct": 46.0,
+                "hotspot_c": 106.0,
+                "loading_pct": 70.7,
+            },
+            False,
+        ),
+        (
+            "sympathetic_trip",
+            {
+                "v_r_pu": 0.0,
+                "v_y_pu": 0.0,
+                "v_b_pu": 0.0,
+                "i_r_a": 0.0,
+                "i_y_a": 0.0,
+                "i_b_a": 0.0,
+                "p_mw": 0.0,
+                "hotspot_c": 54.0,
+                "loading_pct": 0.0,
+                "breaker_open": True,
+                "downstream_nodes": 74,
+                "affected_nodes": 74,
+                "affected_homes_dark": 1978,
+            },
+            False,
+        ),
+        (
+            "ev_stampede",
+            {
+                "v_r_pu": 0.88,
+                "v_y_pu": 0.87,
+                "v_b_pu": 0.86,
+                "thd_v_pct": 7.2,
+                "thd_i_pct": 19.5,
+                "imbalance_pct": 7.5,
+                "hotspot_c": 122.0,
+                "loading_pct": 119.0,
+            },
+            False,
+        ),
+        (
+            "der_backfeed",
+            {
+                "v_r_pu": 1.16,
+                "v_y_pu": 1.15,
+                "v_b_pu": 1.17,
+                "p_mw": -106.0,
+                "thd_v_pct": 9.5,
+                "thd_i_pct": 11.5,
+                "imbalance_pct": 5.5,
+                "hotspot_c": 58.0,
+                "loading_pct": 37.4,
+                "freq_hz": 50.85,
+            },
+            False,
+        ),
+        (
+            "pv_overvoltage",
+            {
+                "v_r_pu": 1.17,
+                "v_y_pu": 1.16,
+                "v_b_pu": 1.16,
+                "p_mw": -122.1,
+                "thd_v_pct": 8.6,
+                "thd_i_pct": 12.5,
+                "imbalance_pct": 4.2,
+                "hotspot_c": 56.0,
+                "loading_pct": 42.1,
+                "freq_hz": 50.12,
+            },
+            False,
+        ),
+    )
+    assert len(profiles) == 24
+    withheld = [
+        label
+        for label, kwargs, expected in profiles
+        if assess_major_grid_event(**kwargs).requires_operator_approval is not expected
+    ]
+    assert withheld == []
+    major_labels = {
+        label
+        for label, kwargs, _expected in profiles
+        if assess_major_grid_event(**kwargs).requires_operator_approval
+    }
+    assert major_labels == {"3ph_bolted", "cascade_blackout", "cyclone_strike"}
+    assert 24 - len(major_labels) == 21
+
+
+def test_autonomous_m2_closed_loop_execute_http(bridge_server: str) -> None:
+    for name in ("slg", "breaker"):
+        payload = _real_fault_payloads()[name]
+        code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+        assert code == 200, name
+        primary = result["primary_action"]
+        assert primary is not None, name
+        assert primary["action_type"] == "M2_FLISR_TRANSFER", name
+        assert primary["execution_mode"] == "autonomous", name
+        assert primary["requires_operator_approval"] is False, name
+        assert len(primary["execution_steps"]) == 3, name
+        assert primary["flisr_tie_id"].startswith("TIE-"), name
+        assert result["governance"]["execution_mode"] == "autonomous", name
+        assert result["governance"]["requires_operator_approval"] is False, name
+        exec_code, exec_result = _request_json(
+            bridge_server,
+            "/api/gridmind/execute",
+            {
+                "evaluation_id": result["evaluation_id"],
+                "action_id": primary["action_id"],
+                "action_type": primary["action_type"],
+                "asset_id": "GM-230-03",
+                "approved": False,
+            },
+        )
+        assert exec_code == 200, name
+        assert exec_result["executed"] is True, name
+        assert exec_result["execution_mode"] == "autonomous", name
+        assert exec_result["requires_operator_approval"] is False, name
+        assert exec_result["auto_disconnect"] is False, name
+        assert len(exec_result["execution_steps"]) == 3, name
+        assert exec_result["execution_steps"] == primary["execution_steps"], name
+        assert exec_result["map_effect"]["mode"] == "flisr_restored", name
+        assert exec_result["map_effect"]["restore_downstream"] is True, name
+
+
+def test_major_m2_requires_operator_approval_http(bridge_server: str) -> None:
+    cases = (
+        ("bolted_3ph", _real_fault_payloads()["bolted"]),
+        ("cascade", _cascade_payload()),
+        ("cyclone", _cyclone_payload()),
+    )
+    for name, payload in cases:
+        code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+        assert code == 200, name
+        assert result["detected"] is True, name
+        assert result["gap_diagnostic"]["unhandled_gap"] is False, name
+        primary = result["primary_action"]
+        assert primary is not None, name
+        assert primary["action_type"] == "M2_FLISR_TRANSFER", name
+        assert primary["execution_mode"] == "approval_required", name
+        assert primary["requires_operator_approval"] is True, name
+        assert result["governance"]["execution_mode"] == "approval_required", name
+        assert result["governance"]["requires_operator_approval"] is True, name
+        assert result["governance"]["major_event_requires_approval"] is True, name
+        assert result["modules"]["M2"]["raw_metrics"]["execution_mode"] == "approval_required", name
+        assert result["modules"]["M2"]["raw_metrics"]["requires_operator_approval"] is True, name
+        unapproved_code, unapproved = _request_json(
+            bridge_server,
+            "/api/gridmind/execute",
+            {
+                "evaluation_id": result["evaluation_id"],
+                "action_id": primary["action_id"],
+                "action_type": primary["action_type"],
+                "asset_id": "GM-230-03",
+                "approved": False,
+            },
+        )
+        assert unapproved_code == 422, name
+        assert "OPERATOR_APPROVAL_REQUIRED" in unapproved["error"], name
+        approved_code, approved = _request_json(
+            bridge_server,
+            "/api/gridmind/execute",
+            {
+                "evaluation_id": result["evaluation_id"],
+                "action_id": primary["action_id"],
+                "action_type": primary["action_type"],
+                "asset_id": "GM-230-03",
+                "approved": True,
+            },
+        )
+        assert approved_code == 200, name
+        assert approved["executed"] is True, name
+        assert approved["execution_mode"] == "approval_required", name
+        assert approved["requires_operator_approval"] is True, name
+        assert len(approved["execution_steps"]) == 3, name
+        assert approved["execution_steps"] == primary["execution_steps"], name
+        assert approved["map_effect"]["mode"] == "flisr_restored", name
+        assert approved["auto_disconnect"] is False, name
+
+
+def test_m4_bad_data_advisory_is_autonomous(bridge_server: str) -> None:
+    payload = _nominal_payloads()["substation"]
+    payload["metrics"].update({"v_r_pu": 0.88, "v_y_pu": 1.02, "v_b_pu": 1.01})
+    code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+    assert code == 200
+    assert result["detected"] is True
+    assert result["gap_diagnostic"]["unhandled_gap"] is False
+    primary = result["primary_action"]
+    assert primary is not None
+    assert primary["action_type"] == "M4_BAD_DATA_ISOLATE_ADVISORY"
+    assert primary["execution_mode"] == "autonomous"
+    assert primary["requires_operator_approval"] is False
+    assert primary["auto_disconnect"] is False
+    assert primary["execution_steps"] == [
+        "WLS state-estimator anomaly detected",
+        "Quarantining suspect sensor channel",
+        "Advisory raised — no breaker switching",
+    ]
+    m4_raw = result["modules"]["M4"]["raw_metrics"]
+    assert m4_raw["execution_mode"] == "autonomous"
+    assert m4_raw["requires_operator_approval"] is False
+    assert m4_raw["auto_disconnect"] is False
+    assert result["governance"]["execution_mode"] == "autonomous"
+    assert result["governance"]["requires_operator_approval"] is False
+    exec_code, exec_result = _request_json(
+        bridge_server,
+        "/api/gridmind/execute",
+        {
+            "evaluation_id": result["evaluation_id"],
+            "action_id": primary["action_id"],
+            "action_type": primary["action_type"],
+            "asset_id": "GM-230-03",
+            "approved": False,
+        },
+    )
+    assert exec_code == 200
+    assert exec_result["executed"] is True
+    assert exec_result["execution_mode"] == "autonomous"
+    assert exec_result["requires_operator_approval"] is False
+    assert exec_result["auto_disconnect"] is False
+    assert exec_result["map_effect"]["mode"] == "m4_advisory"
+    assert exec_result["execution_steps"] == primary["execution_steps"]
 
 
 def test_governance_and_anti_cheat(bridge_server: str) -> None:
@@ -1223,6 +1841,15 @@ def test_governance_and_anti_cheat(bridge_server: str) -> None:
     )
     assert anti_code == 400
     assert "ANTI_CHEAT_VIOLATION" in anti["error"]
+
+    for key in ("label", "fault_label", "disturbance_label"):
+        label_code, label_resp = _request_json(
+            bridge_server,
+            "/api/gridmind/evaluate",
+            {"asset_id": "GM-230-03", key: "spoof", "metrics": {"v_pu": 0.1}},
+        )
+        assert label_code == 400, key
+        assert "ANTI_CHEAT_VIOLATION" in label_resp["error"], key
 
     m2_code, m2 = _request_json(
         bridge_server,
