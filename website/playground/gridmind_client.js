@@ -84,6 +84,7 @@
     majorQueue: [],
     majorIndex: 0,
     heldAssetIds: new Set(),
+    mitigatedAssets: new Map(),
     majorRenderSig: '',
     majorPendingAlarm: false,
     majorBatch: null
@@ -380,11 +381,7 @@
       playCyberFdiAlert();
       return;
     }
-    if (type === 'M2_FLISR_TRANSFER' || type === 'M2_HIF_ARC_ISOLATION') {
-      playCriticalAlert();
-      return;
-    }
-    playWarningAlert();
+    playCriticalAlert();
   }
 
   function playSuccessSound() {
@@ -792,6 +789,7 @@
       state.autoActive = null;
       state.autoSweep = { active: false, total: 0, done: 0, healed: 0 };
       state.heldAssetIds.clear();
+      state.mitigatedAssets.clear();
       state.majorBatch = null;
       state.majorRenderSig = '';
       state.majorPendingAlarm = false;
@@ -1067,6 +1065,90 @@
     return singlePayloadFromItem(buildBatchItem(snapshot));
   }
 
+  function chaosMitigationForAsset(assetId) {
+    const id = String(assetId || '');
+    if (!id) return null;
+    const chaos = window.GRIDMIND_CHAOS;
+    if (!chaos || typeof chaos.getMitigationState !== 'function') return null;
+    try {
+      const entries = chaos.getMitigationState();
+      if (!Array.isArray(entries)) return null;
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i];
+        if (entry && String(entry.targetId || '') === id) return entry;
+      }
+    } catch (error) {
+      // Mitigation inspection is best-effort; treat failures as unmitigated.
+    }
+    return null;
+  }
+
+  function chaosFaultGeneration(assetId) {
+    const id = String(assetId || '');
+    if (!id) return 0;
+    const chaos = window.GRIDMIND_CHAOS;
+    if (chaos && typeof chaos.getFaultGeneration === 'function') {
+      try {
+        const raw = Number(chaos.getFaultGeneration(id));
+        if (Number.isFinite(raw) && raw >= 0) return raw;
+      } catch (error) {
+        // Fall through to the generation recorded on the mitigation entry.
+      }
+    }
+    const mitigation = chaosMitigationForAsset(id);
+    const rawEntry = mitigation ? Number(mitigation.faultGen) : NaN;
+    return Number.isFinite(rawEntry) ? rawEntry : 0;
+  }
+
+  function isAssetMitigatedForCurrentFault(assetId) {
+    const id = String(assetId || '');
+    if (!id) return false;
+    const currentGen = chaosFaultGeneration(id);
+    if (state.mitigatedAssets.has(id)) {
+      const recordedGen = Number(state.mitigatedAssets.get(id));
+      if (!Number.isFinite(recordedGen) || recordedGen !== currentGen) {
+        state.mitigatedAssets.delete(id);
+      }
+    }
+    const mitigation = chaosMitigationForAsset(id);
+    if (!mitigation) return false;
+    const rawMitGen = mitigation.faultGen !== undefined && mitigation.faultGen !== null
+      ? Number(mitigation.faultGen)
+      : NaN;
+    if (Number.isFinite(rawMitGen) && rawMitGen !== currentGen) return false;
+    if (!state.mitigatedAssets.has(id)) {
+      state.mitigatedAssets.set(id, currentGen);
+    }
+    return Number(state.mitigatedAssets.get(id)) === currentGen;
+  }
+
+  function isAssetInFlight(assetId) {
+    const id = String(assetId || '');
+    if (!id) return false;
+    if (activeTimelineAssetId() === id) return true;
+    if (state.autoActive && state.autoActive.assetId === id) return true;
+    if (state.autoQueue.some((item) => item && item.assetId === id)) return true;
+    if (state.majorQueue.some((item) => item && item.assetId === id)) return true;
+    if (state.majorBatch && Array.isArray(state.majorBatch.itemIds) && state.majorBatch.itemIds.includes(id)) {
+      return true;
+    }
+    return false;
+  }
+
+  function executionTargetAssetId(action, evaluation, context, execution) {
+    const ctx = context && typeof context === 'object' ? context : {};
+    const exec = execution && typeof execution === 'object' ? execution : {};
+    const ev = evaluation && typeof evaluation === 'object' ? evaluation : {};
+    return String(
+      (action && action.target_asset_id) ||
+      exec.asset_id ||
+      ev.asset_id ||
+      (ctx.autoItem && ctx.autoItem.assetId) ||
+      (ctx.majorItem && ctx.majorItem.assetId) ||
+      ''
+    );
+  }
+
   function activeCitySnapshots() {
     const list = [];
     const seen = new Set();
@@ -1090,7 +1172,7 @@
     const selected = currentSnapshot();
     if (selected && selected.asset_id) {
       const id = String(selected.asset_id);
-      if (!seen.has(id)) {
+      if (!seen.has(id) && !isAssetMitigatedForCurrentFault(id)) {
         seen.add(id);
         list.push(selected);
       }
@@ -1341,15 +1423,8 @@
   }
 
   function alertTone(action) {
-    const type = String(action && action.action_type ? action.action_type : '');
-    if (
-      type === 'M2_FLISR_TRANSFER' ||
-      type === 'M2_HIF_ARC_ISOLATION' ||
-      type === 'M4_FDI_LOCKOUT_HOLD' ||
-      type === 'M3_FAST_FREQ_RESPONSE'
-    ) {
-      return 'critical';
-    }
+    const type = String(action && action.action_type ? action.action_type : '').trim();
+    if (/^M[1-5]_/.test(type)) return 'critical';
     return 'warning';
   }
 
@@ -1898,6 +1973,7 @@
     state.majorQueue = [];
     state.majorIndex = 0;
     state.heldAssetIds.clear();
+    state.mitigatedAssets.clear();
     state.majorRenderSig = '';
     state.majorPendingAlarm = false;
     state.majorBatch = null;
@@ -2095,10 +2171,8 @@
       onApproveAll: () => startApproveAllMajor(),
       onHold: () => holdFocusedMajor(item.assetId)
     });
-    if (opts.sound) {
-      pulseVignette('critical');
-      playAlertSound(action);
-    }
+    pulseVignette(tone);
+    if (opts.sound) playAlertSound(action);
   }
 
   function holdFocusedMajor(assetId) {
@@ -2197,11 +2271,28 @@
     flushIslandLayout();
   }
 
+  function pruneMitigatedCityQueues() {
+    const majorBefore = state.majorQueue.length;
+    state.majorQueue = state.majorQueue.filter(
+      (item) => item && !isAssetMitigatedForCurrentFault(item.assetId)
+    );
+    if (state.majorQueue.length !== majorBefore) {
+      if (state.majorIndex >= state.majorQueue.length) {
+        state.majorIndex = Math.max(0, state.majorQueue.length - 1);
+      }
+      state.majorRenderSig = '';
+    }
+    state.autoQueue = state.autoQueue.filter(
+      (item) => item && !isAssetMitigatedForCurrentFault(item.assetId)
+    );
+  }
+
   function pumpCityQueues() {
     if (state.status !== 'live') return;
     if (state.timelineState) return;
     if (state.majorBatch && state.majorBatch.active) return;
     if (state.autoActive) return;
+    pruneMitigatedCityQueues();
     if (state.autoQueue.length > 0) {
       const item = state.autoQueue.shift();
       state.autoActive = item;
@@ -2274,6 +2365,13 @@
     list.forEach((result) => {
       const assetId = String(result.asset_id || '');
       if (!assetId) return;
+      if (isAssetMitigatedForCurrentFault(assetId)) return;
+      const snapshot = snapshotById.get(assetId) || null;
+      if (isAssetInFlight(assetId)) {
+        const existing = state.majorQueue.find((item) => item && item.assetId === assetId);
+        if (existing && snapshot) existing.snapshot = snapshot;
+        return;
+      }
       const detectedAction = result.detected === true && result.primary_action && typeof result.primary_action === 'object';
       if (detectedAction) onlyGapResults = false;
       if (result.gap_diagnostic && result.gap_diagnostic.unhandled_gap === true && !gapResult) {
@@ -2283,10 +2381,11 @@
       const action = result.primary_action;
       const mode = normalizeExecutionMode(action);
       const requiresApproval = mode === 'approval_required' || action.requires_operator_approval === true;
-      const snapshot = snapshotById.get(assetId) || null;
       const asset = resolveAssetMetaForResult(result, snapshot, action);
       if (requiresApproval) {
         if (state.heldAssetIds.has(assetId)) return;
+        if (state.autoActive && state.autoActive.assetId === assetId) return;
+        if (state.autoQueue.some((item) => item && item.assetId === assetId)) return;
         if (state.majorBatch && state.majorBatch.itemIds && state.majorBatch.itemIds.includes(assetId)) {
           return;
         }
@@ -2600,6 +2699,10 @@
     const execution = tl.execution || {};
     const action = tl.action || {};
     const ctx = tl.ctx && typeof tl.ctx === 'object' ? tl.ctx : {};
+    const mitigatedAssetId = executionTargetAssetId(action, tl.evaluation || state.lastEvaluation, ctx, execution);
+    if (mitigatedAssetId) {
+      state.mitigatedAssets.set(mitigatedAssetId, chaosFaultGeneration(mitigatedAssetId));
+    }
     state.lastExecution = execution;
     let activeLabel = activeLabelFor(action, execution);
     let batchShouldContinue = false;
@@ -2765,6 +2868,11 @@
     const evaluation = evaluationArg && typeof evaluationArg === 'object'
       ? evaluationArg
       : (state.lastEvaluation || {});
+    const targetAssetId = executionTargetAssetId(action, evaluation, context);
+    if (targetAssetId && isAssetMitigatedForCurrentFault(targetAssetId)) {
+      // Already mitigated for this fault generation — never re-execute.
+      return null;
+    }
     const mode = normalizeExecutionMode(action);
     const steps = actionSteps(action, evaluation);
     const tone = alertTone(action);
@@ -3125,8 +3233,11 @@
       }
       if (type === 'restore') {
         if (assetId) {
+          state.mitigatedAssets.delete(assetId);
           removeAssetFromCityQueues(assetId);
           state.heldAssetIds.delete(assetId);
+        } else {
+          state.mitigatedAssets.clear();
         }
         state.cardSuppressed = false;
         if (state.status === 'live') evaluateNow();
@@ -3134,6 +3245,7 @@
       }
       if (type === 'trigger') {
         if (assetId) {
+          state.mitigatedAssets.delete(assetId);
           state.heldAssetIds.delete(assetId);
           removeAssetFromCityQueues(assetId);
         }

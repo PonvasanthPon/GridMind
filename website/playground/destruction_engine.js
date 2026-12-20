@@ -770,6 +770,7 @@
     selected: null,
     activeFaults: new Map(),
     mitigations: new Map(),
+    faultGenerations: new Map(),
     lastSummary: {
       activeFaults: 0,
       blackedOutNodeCount: 0,
@@ -1087,6 +1088,21 @@
     if (!prev || (MODE_RANK[mode] || 0) > (MODE_RANK[prev] || 0)) map.set(id, mode);
   }
 
+  function faultGenerationFor(targetId) {
+    const id = String(targetId || '');
+    if (!id) return 0;
+    const raw = Number(state.faultGenerations.get(id));
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  }
+
+  function bumpFaultGeneration(targetId) {
+    const id = String(targetId || '');
+    if (!id) return 0;
+    const next = faultGenerationFor(id) + 1;
+    state.faultGenerations.set(id, next);
+    return next;
+  }
+
   function emitChaosEvent(type, targetId) {
     try {
       window.dispatchEvent(
@@ -1103,7 +1119,11 @@
     try {
       window.dispatchEvent(
         new CustomEvent('gridmind:fault-changed', {
-          detail: { type: String(type || ''), assetId: targetId ? String(targetId) : null }
+          detail: {
+            type: String(type || ''),
+            assetId: targetId ? String(targetId) : null,
+            faultGen: targetId ? faultGenerationFor(targetId) : 0
+          }
         })
       );
     } catch (error) {
@@ -1404,6 +1424,7 @@
     const suite = suiteForInfo(target);
     const label = toolLabel(tool, suite);
     const targetId = String(target.id);
+    const faultGen = bumpFaultGeneration(targetId);
 
     const previous = state.activeFaults.get(targetId);
     if (previous) {
@@ -1454,6 +1475,7 @@
       cascade: Boolean(tool.cascade),
       phase: initialPhase,
       tripped: initialTripped,
+      faultGen,
       coordinates: coords,
       overrides,
       timers: [],
@@ -1487,6 +1509,7 @@
       label,
       suite,
       phase: record.phase,
+      faultGen,
       blackedOutNodes: summary.blackedOutNodeCount,
       blackedOutEdges: summary.blackedOutEdgeCount,
       blackedOutHomes: summary.blackedOutHomeCount,
@@ -1528,6 +1551,7 @@
       if (telem && typeof telem.clearOverrides === 'function') {
         telem.clearOverrides(targetId);
       }
+      bumpFaultGeneration(targetId);
     }
     const summary = pushToMap({ clearShockwaves: false });
     emitChaosEvent('restore', targetId || null);
@@ -1536,6 +1560,7 @@
       ok: true,
       restored,
       targetId,
+      faultGen: targetId ? faultGenerationFor(targetId) : 0,
       activeFaults: summary.activeFaults,
       blackedOutNodes: summary.blackedOutNodeCount,
       blackedOutEdges: summary.blackedOutEdgeCount,
@@ -1544,9 +1569,15 @@
   }
 
   function restoreAll() {
+    const generationIds = new Set([
+      ...state.activeFaults.keys(),
+      ...state.mitigations.keys(),
+      ...state.faultGenerations.keys()
+    ]);
     state.activeFaults.forEach((record) => clearRecordTimers(record));
     state.activeFaults.clear();
     state.mitigations.clear();
+    generationIds.forEach((id) => bumpFaultGeneration(id));
     const telem = TELEM();
     if (telem && typeof telem.clearMitigation === 'function') {
       try {
@@ -1593,7 +1624,8 @@
       highlight_tie_id: tieId,
       tie_id: tieId,
       relief_scale: 0,
-      work_order_id: eff.work_order_id || null
+      work_order_id: eff.work_order_id || null,
+      faultGen: faultGenerationFor(id)
     };
     state.mitigations.set(id, mitigation);
     if (record) record.mitigation = mitigation;
@@ -1623,7 +1655,8 @@
       highlight_tie_id: tieId,
       tie_id: tieId,
       relief_scale: 1,
-      work_order_id: eff.work_order_id || null
+      work_order_id: eff.work_order_id || null,
+      faultGen: faultGenerationFor(id)
     };
     state.mitigations.set(id, mitigation);
     if (record) record.mitigation = mitigation;
@@ -1659,7 +1692,8 @@
     const mitigation = {
       mode,
       relief_scale: reliefScale,
-      work_order_id: eff.work_order_id || null
+      work_order_id: eff.work_order_id || null,
+      faultGen: faultGenerationFor(id)
     };
     state.mitigations.set(id, mitigation);
     if (record) record.mitigation = mitigation;
@@ -1684,7 +1718,8 @@
     const mitigation = {
       mode: 'ntl_inspection',
       inspection_flag: true,
-      work_order_id: eff.work_order_id || null
+      work_order_id: eff.work_order_id || null,
+      faultGen: faultGenerationFor(id)
     };
     state.mitigations.set(id, mitigation);
     const record = state.activeFaults.get(id);
@@ -1709,7 +1744,8 @@
     const mitigation = {
       mode: 'm4_advisory',
       inspection_flag: false,
-      work_order_id: eff.work_order_id || null
+      work_order_id: eff.work_order_id || null,
+      faultGen: faultGenerationFor(id)
     };
     state.mitigations.set(id, mitigation);
     const record = state.activeFaults.get(id);
@@ -1753,6 +1789,7 @@
       restore_downstream: Boolean(mapEffect.restore_downstream),
       relief_scale: reliefScale,
       work_order_id: eff.work_order_id || null,
+      faultGen: faultGenerationFor(id),
       ...(extra || {})
     };
     if (mode === 'fdi_lockout') {
@@ -2248,8 +2285,13 @@
         mode: mit && mit.mode ? mit.mode : null,
         tieId: mit && (mit.highlight_tie_id || mit.tie_id) ? (mit.highlight_tie_id || mit.tie_id) : null,
         workOrderId: mit && mit.work_order_id ? mit.work_order_id : null,
-        lockoutReason: mit && mit.lockout_reason ? mit.lockout_reason : null
+        lockoutReason: mit && mit.lockout_reason ? mit.lockout_reason : null,
+        faultGen:
+          mit && mit.faultGen !== undefined && mit.faultGen !== null && Number.isFinite(Number(mit.faultGen))
+            ? Number(mit.faultGen)
+            : faultGenerationFor(targetId)
       })),
+    getFaultGeneration: (assetId) => faultGenerationFor(assetId),
     isDockOpen: () => state.dockOpen
   };
 
