@@ -170,14 +170,10 @@
   function warmWebFonts() {
     if (!document.fonts || typeof document.fonts.load !== 'function') return;
     [
+      '400 12px Poppins',
       '500 12px Poppins',
       '600 12px Poppins',
-      '700 12px Poppins',
-      '400 12px Roboto',
-      '500 12px Roboto',
-      '700 12px Roboto',
-      '500 12px "Roboto Mono"',
-      '600 12px "Roboto Mono"'
+      '700 12px Poppins'
     ].forEach((spec) => {
       document.fonts.load(spec).catch(() => {});
     });
@@ -211,6 +207,7 @@
       document.fonts.ready
         .then(() => {
           if (state.open) {
+            redrawCharts();
             scheduleRedraw();
           }
         })
@@ -3711,6 +3708,14 @@
     panelEl.dataset.metered = sim.metered ? 'true' : 'false';
     panelEl.dataset.kind = String(sim.subject.kind || sim.suite);
     document.body.classList.add('telemetry-open');
+    const mapApi = window.GRIDMIND_MAP;
+    if (mapApi && typeof mapApi.syncTelemetryPadding === 'function') {
+      try {
+        mapApi.syncTelemetryPadding(true);
+      } catch (error) {
+        console.warn('[GRIDMIND] telemetry map padding sync failed', error);
+      }
+    }
     syncDockGraphsToggle();
     if (CHARTS.resetHoverSync) CHARTS.resetHoverSync();
     buildCardsForSuite(sim);
@@ -3743,6 +3748,14 @@
     }
     document.body.classList.remove('telemetry-open');
     document.body.classList.remove('mobile-telemetry-expanded');
+    const mapApi = window.GRIDMIND_MAP;
+    if (mapApi && typeof mapApi.syncTelemetryPadding === 'function') {
+      try {
+        mapApi.syncTelemetryPadding(false);
+      } catch (error) {
+        console.warn('[GRIDMIND] telemetry map padding restore failed', error);
+      }
+    }
     syncDockGraphsToggle();
     if (refs) refs.grid.innerHTML = '';
     state.charts = [];

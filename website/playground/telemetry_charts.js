@@ -91,8 +91,8 @@
     }
   };
 
-  const FONT_SANS = "'Roboto', sans-serif";
-  const FONT_MONO = "'Roboto Mono', monospace";
+  const FONT_SANS = "'Poppins', sans-serif";
+  const FONT_MONO = "'Poppins', sans-serif";
   const X_LABELS = ['-60s', '-45s', '-30s', '-15s', 'NOW'];
   const mounted = new Map();
   const syncHover = { ratio: null, owner: null };
@@ -268,27 +268,27 @@
   function layoutLegend(ctx, traces, w, rightPadding, cfg) {
     const left = 8;
     const maxX = w - rightPadding;
-    const rowH = 13;
+    const rowH = 17;
     const top = 8;
     const items = [];
     let x = left;
     let row = 0;
     traces.forEach((t) => {
-      setFont(ctx, 8.4, 600, false);
+      setFont(ctx, 11.5, 600, false);
       const len = t.data.length;
       let idx = len - 1;
       if (Number.isFinite(t.legendIndex)) idx = clamp(t.legendIndex, 0, len - 1);
       else if (Number.isFinite(cfg.legendIndex)) idx = clamp(cfg.legendIndex, 0, len - 1);
       const text = `${t.key || t.name || 'Trace'} ${formatValue(t.data[idx], t.digits)}${t.unit ? ' ' + t.unit : ''}`;
-      const sw = 12;
+      const sw = 14;
       const tw = ctx.measureText(text).width;
       const itemW = sw + 3 + tw;
       if (x > left && x + itemW > maxX) {
         row += 1;
         x = left;
       }
-      items.push({ trace: t, text, x, y: top + row * rowH + 5.5, sw });
-      x += itemW + 9;
+      items.push({ trace: t, text, x, y: top + row * rowH + 6.5, sw });
+      x += itemW + 10;
     });
     return { items, rows: row + 1, top, bottom: top + (row + 1) * rowH };
   }
@@ -310,10 +310,10 @@
     const legendRightPad = Number.isFinite(c.reserveLegendRight) ? c.reserveLegendRight : 8;
     const legend = layoutLegend(ctx, traces, w, legendRightPad, c);
     const closeReserve = legendRightPad >= 40;
-    const legendGap = closeReserve ? 20 : 5;
+    const legendGap = closeReserve ? 20 : 6;
     const plotTop = Math.min(
-      h - 70,
-      Math.max(closeReserve ? 42 : 34, legend.bottom + legendGap)
+      h - 80,
+      Math.max(closeReserve ? 48 : 40, legend.bottom + legendGap)
     );
     const leftTraces = traces.filter((t) => traceAxis(t) === 'left');
     const rightTraces = traces.filter((t) => traceAxis(t) === 'right');
@@ -322,10 +322,10 @@
     const leftThresholds = thresholds.filter((t) => t.axis !== 'right');
     const rightThresholds = thresholds.filter((t) => t.axis === 'right');
     const hasRight = rightTraces.length > 0 || rightThresholds.length > 0;
-    const px = 38;
-    const pw = Math.max(40, w - px - (hasRight ? 42 : 12));
+    const px = 56;
+    const pw = Math.max(40, w - px - (hasRight ? 54 : 14));
     const py = plotTop;
-    const ph = Math.max(40, h - plotTop - 20);
+    const ph = Math.max(40, h - plotTop - 24);
 
     const leftVals = [];
     leftTraces.forEach((t) => t.data.forEach((v) => { if (Number.isFinite(v)) leftVals.push(v); }));
@@ -443,7 +443,7 @@
       ctx.stroke();
       ctx.restore();
       if (th.label) {
-        setFont(ctx, 7, 600, true);
+        setFont(ctx, 10.5, 500, false);
         ctx.fillStyle = th.color || pal.crimson;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'bottom';
@@ -557,7 +557,7 @@
     ctx.restore();
 
     // Left & right axis tick labels
-    setFont(ctx, 7.3, 600, true);
+    setFont(ctx, 10.5, 500, false);
     ctx.textBaseline = 'middle';
     ctx.fillStyle = pal.textSoft;
     const lDec = tickDecimals(leftAxis.step);
@@ -565,7 +565,7 @@
       const y = yLeft(tick);
       if (y < py - 2 || y > py + ph + 2) return;
       ctx.textAlign = 'right';
-      ctx.fillText(formatValue(tick, lDec), px - 5, y);
+      ctx.fillText(formatValue(tick, lDec), px - 6, y);
     });
     if (hasRight) {
       const rDec = tickDecimals(rightAxis.step);
@@ -576,7 +576,7 @@
       rTicks.forEach((tick) => {
         const y = yRight(tick);
         ctx.textAlign = 'left';
-        ctx.fillText(formatValue(tick, rDec), px + pw + 5, y);
+        ctx.fillText(formatValue(tick, rDec), px + pw + 6, y);
       });
     }
     // X-axis time labels
@@ -584,17 +584,17 @@
     ctx.textAlign = 'center';
     for (let t = 0; t < 5; t += 1) {
       ctx.textAlign = t === 0 ? 'left' : t === 4 ? 'right' : 'center';
-      ctx.fillText(xLabels[t], px + (pw * t) / 4, h - 8);
+      ctx.fillText(xLabels[t], px + (pw * t) / 4, h - 7);
     }
-    // Tiny engineering axis unit labels
-    setFont(ctx, 7.1, 700, true);
+    // Engineering axis unit labels
+    setFont(ctx, 10.5, 500, false);
     if (c.leftUnit) {
       ctx.textAlign = 'left';
-      ctx.fillText(c.leftUnit, 4, h - 8);
+      ctx.fillText(c.leftUnit, 4, h - 7);
     }
     if (c.rightUnit && hasRight) {
       ctx.textAlign = 'right';
-      ctx.fillText(c.rightUnit, w - 4, h - 8);
+      ctx.fillText(c.rightUnit, w - 4, h - 7);
     }
 
     // Baked inline multi-channel legend (crisp halo, right padding reserved for close on Graph 1)
@@ -610,7 +610,7 @@
       ctx.lineTo(item.x + item.sw, item.y);
       ctx.stroke();
       ctx.restore();
-      setFont(ctx, 8.4, 600, false);
+      setFont(ctx, 11.5, 600, false);
       ctx.fillStyle = pal.text;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
@@ -660,16 +660,16 @@
 
   function drawHoverTooltip(ctx, pal, x, y, lines, bounds) {
     if (!lines || !lines.length) return;
-    const padX = 6;
-    const padY = 5;
-    const lineH = 12;
+    const padX = 8;
+    const padY = 6;
+    const lineH = 16;
     let maxLineW = 0;
     lines.forEach((line) => {
-      setFont(ctx, 8.4, line.header ? 700 : 600, true);
+      setFont(ctx, 10.5, line.header ? 700 : 600, false);
       const sw = line.header ? 0 : 10;
       maxLineW = Math.max(maxLineW, sw + ctx.measureText(line.text).width);
     });
-    const boxW = Math.min(bounds.w - 8, Math.max(96, maxLineW + padX * 2));
+    const boxW = Math.min(bounds.w - 8, Math.max(110, maxLineW + padX * 2));
     const boxH = lines.length * lineH + padY * 2 - 2;
     let bx = x + 12;
     let by = y - boxH - 10;
@@ -694,7 +694,7 @@
         roundRectPath(ctx, bx + padX, cy - 3, 6, 6, 1.5);
         ctx.fill();
       }
-      setFont(ctx, 8.4, line.header ? 700 : 600, true);
+      setFont(ctx, 10.5, line.header ? 700 : 600, false);
       ctx.fillStyle = pal.tooltipText;
       ctx.textAlign = 'left';
       ctx.globalAlpha = line.header ? 0.8 : 1;
@@ -758,6 +758,15 @@
     });
     mounted.clear();
   }
+
+  if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+    document.fonts.ready
+      .then(() => {
+        redrawMountedCharts();
+      })
+      .catch(() => {});
+  }
+  window.addEventListener('load', () => redrawMountedCharts(), { once: true });
 
   window.TELEMETRY_PALETTES = TELEMETRY_PALETTES;
   window.GRIDMIND_TELEMETRY_CHARTS = {

@@ -80,22 +80,42 @@
   };
 
   const CAMERA = {
-    center: [80.215, 13.065],
-    zoom: 11.8,
+    center: [80.2129145, 13.0435675],
+    zoom: 10.9,
     pitch: 45,
-    bearing: -12,
-    minZoom: 10.8,
+    bearing: 0,
+    minZoom: 9.5,
     maxZoom: 18.0,
     maxBounds: [
-      [80.01, 12.82],
-      [80.38, 13.26]
+      [79.4, 12.2],
+      [81.0, 13.9]
     ]
   };
 
-  const CHENNAI_VIEW_BOUNDS = [
-    [80.076, 12.846],
-    [80.35, 13.244]
-  ];
+  function computeOverviewBounds() {
+    const ring = data && Array.isArray(data.maskBoundary) ? data.maskBoundary : [];
+    let minLng = Infinity;
+    let minLat = Infinity;
+    let maxLng = -Infinity;
+    let maxLat = -Infinity;
+    ring.forEach((point) => {
+      if (!Array.isArray(point) || point.length < 2) return;
+      const lng = Number(point[0]);
+      const lat = Number(point[1]);
+      if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+    });
+    if (!Number.isFinite(minLng) || !Number.isFinite(minLat)) {
+      return [[80.092931, 12.851977], [80.332898, 13.235158]];
+    }
+    return [[minLng, minLat], [maxLng, maxLat]];
+  }
+
+  const OVERVIEW_BOUNDS = computeOverviewBounds();
+  const CHENNAI_VIEW_BOUNDS = OVERVIEW_BOUNDS;
 
   const PRESETS = {
     overview: { fit: true, duration: 1400 },
@@ -1354,7 +1374,7 @@
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = '#fef3c7';
-      ctx.font = 'bold 6px sans-serif';
+      ctx.font = "700 6px 'Poppins', sans-serif";
       ctx.textAlign = 'center';
       ctx.fillText('TX', 19, 32.5);
     }
@@ -4607,37 +4627,18 @@
     includePoint(fallbackCoord);
     if (!Number.isFinite(minLng)) return null;
     const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
-    const sidebarOpen = !state.sidebarCollapsed;
-    let pad;
-    if (narrow) {
-      pad = { top: 48, bottom: 48, left: 24, right: 24 };
-    } else {
-      const telemetry = window.GRIDMIND_TELEMETRY;
-      const telemetryOpen = Boolean(
-        telemetry && typeof telemetry.isOpen === 'function' && telemetry.isOpen()
-      );
-      let panelWidth = 0;
-      if (telemetryOpen) {
-        const panelEl = document.getElementById('telemetryPanel');
-        const rect = panelEl ? panelEl.getBoundingClientRect() : null;
-        panelWidth = rect && rect.width > 0 ? rect.width : 448;
-      }
-      pad = {
-        top: 48,
-        bottom: 48,
-        left: sidebarOpen ? 270 : 48,
-        right: telemetryOpen ? panelWidth + 24 : 48
-      };
-    }
+    const pad = liveMapPadding();
     expandJourneyMaxBounds(minLng, minLat, maxLng, maxLat);
     const span = Math.max(maxLng - minLng, maxLat - minLat);
     state.journeyFitting = true;
+    if (typeof map.setPadding === 'function') map.setPadding(pad);
     if (span < 0.00012) {
       const camera = {
         center: [(minLng + maxLng) / 2, (minLat + maxLat) / 2],
         zoom: 14.4,
         pitch: 48,
-        bearing: -12,
+        bearing: narrow ? 0 : -12,
+        padding: pad,
         essential: true
       };
       if (reduceMotion.matches) map.jumpTo(camera);
@@ -4649,7 +4650,7 @@
       ];
       try {
         map.fitBounds(bounds, {
-          padding: pad,
+          padding: { top: 0, right: 0, bottom: 0, left: 0 },
           maxZoom: 14.6,
           duration: 1800,
           pitch: 46,
@@ -4657,7 +4658,11 @@
           essential: true
         });
       } catch (error) {
-        map.fitBounds(bounds, { padding: pad, maxZoom: 14.6, duration: 1600 });
+        map.fitBounds(bounds, {
+          padding: { top: 0, right: 0, bottom: 0, left: 0 },
+          maxZoom: 14.6,
+          duration: 1600
+        });
       }
     }
     state.journeyFitting = false;
@@ -4688,37 +4693,92 @@
     });
   }
 
+  function telemetryPanelWidth() {
+    const panel = document.getElementById('telemetryPanel');
+    if (!panel) return Math.min(520, Math.max(420, window.innerWidth * 0.3));
+    const rect = panel.getBoundingClientRect();
+    if (rect && rect.width > 0) return rect.width;
+    return Math.min(520, Math.max(420, panel.offsetWidth || window.innerWidth * 0.3));
+  }
+
+  function telemetryPanelOpen() {
+    const telemetry = window.GRIDMIND_TELEMETRY;
+    const bodyOpen = Boolean(document.body && document.body.classList.contains('telemetry-open'));
+    const apiOpen = Boolean(
+      telemetry && typeof telemetry.isOpen === 'function' && telemetry.isOpen()
+    );
+    return bodyOpen || apiOpen;
+  }
+
+  function desktopTelemetryOpen() {
+    if (window.innerWidth <= MOBILE_BREAKPOINT) return false;
+    return telemetryPanelOpen();
+  }
+
+  function liveMapPadding() {
+    if (window.innerWidth <= MOBILE_BREAKPOINT) {
+      return { top: 48, bottom: 48, left: 24, right: 24 };
+    }
+    const left = state.sidebarCollapsed ? 48 : 270;
+    if (desktopTelemetryOpen()) {
+      return { top: 64, right: telemetryPanelWidth() + 24, bottom: 132, left };
+    }
+    return { top: 64, right: 48, bottom: 48, left };
+  }
+
+  function syncTelemetryPadding(openOverride) {
+    if (!map) return null;
+    const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
+    const left = state.sidebarCollapsed ? 48 : 270;
+    const open = typeof openOverride === 'boolean' ? openOverride : desktopTelemetryOpen();
+    let padding;
+    if (narrow) {
+      padding = { top: 48, bottom: 48, left: 24, right: 24 };
+    } else if (open) {
+      padding = { top: 64, right: telemetryPanelWidth() + 24, bottom: 132, left };
+    } else {
+      padding = { top: 64, right: 48, bottom: 48, left };
+    }
+    if (reduceMotion.matches) map.jumpTo({ padding });
+    else map.easeTo({ padding, duration: 420 });
+    return padding;
+  }
+
   function fitGreaterChennai(options) {
     if (!map) return false;
     const opts = options || {};
     if (!opts.keepPreset) {
       setActivePreset(null);
-      closePopup();
+      if (!telemetryPanelOpen()) closePopup();
     }
     const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
-    const padding = narrow
-      ? { top: 48, right: 16, bottom: 16, left: 16 }
-      : {
-          top: 48,
-          right: 48,
-          bottom: 48,
-          left: state.sidebarCollapsed ? 48 : 270
-        };
-    let target = null;
-    try {
-      target = map.cameraForBounds(CHENNAI_VIEW_BOUNDS, { padding });
-    } catch (error) {
-      target = null;
+    const padding = liveMapPadding();
+    const duration = opts.immediate ? 0 : 1350;
+    const immediate = Boolean(opts.immediate) || reduceMotion.matches;
+    if (typeof map.setPadding === 'function') {
+      map.setPadding(padding);
     }
-    const camera = {
-      center: target && target.center ? target.center : CAMERA.center,
-      zoom: target && typeof target.zoom === 'number' ? target.zoom - 0.05 : CAMERA.zoom,
-      pitch: narrow ? 42 : 48,
-      bearing: narrow ? 7 : 9,
-      essential: true
+    const fitOptions = {
+      padding: { top: 0, right: 0, bottom: 0, left: 0 },
+      bearing: 0,
+      pitch: narrow ? 42 : 45,
+      maxZoom: 14,
+      duration: immediate ? 0 : duration
     };
-    if (reduceMotion.matches) map.jumpTo(camera);
-    else map.easeTo({ ...camera, duration: 1350 });
+    try {
+      map.fitBounds(OVERVIEW_BOUNDS, fitOptions);
+    } catch (error) {
+      const target = map.cameraForBounds(OVERVIEW_BOUNDS, { padding });
+      const camera = {
+        center: target && target.center ? target.center : CAMERA.center,
+        zoom: target && typeof target.zoom === 'number' ? target.zoom : CAMERA.zoom,
+        pitch: narrow ? 42 : 45,
+        bearing: 0,
+        essential: true
+      };
+      if (immediate) map.jumpTo(camera);
+      else map.easeTo({ ...camera, duration });
+    }
     return true;
   }
 
@@ -4730,22 +4790,25 @@
     }
     if (key === 'overview' || preset.fit) {
       setActivePreset('overview');
-      closePopup();
+      if (!telemetryPanelOpen()) closePopup();
       fitGreaterChennai({ keepPreset: true });
       emit('camerapreset', { preset: key });
       return true;
     }
     setActivePreset(key);
-    closePopup();
+    if (!telemetryPanelOpen()) closePopup();
+    const padding = liveMapPadding();
+    if (typeof map.setPadding === 'function') map.setPadding(padding);
     const camera = {
       center: preset.center,
       zoom: preset.zoom,
       pitch: preset.pitch,
       bearing: preset.bearing,
+      padding,
       essential: true
     };
     if (reduceMotion.matches) map.jumpTo(camera);
-    else map.flyTo({ ...camera, duration: preset.duration });
+    else map.easeTo({ ...camera, duration: preset.duration });
     emit('camerapreset', { preset: key });
     return true;
   }
@@ -4754,11 +4817,13 @@
     const cameraSpec = FLOW_STAGE_CAMERAS[stageKey];
     if (!cameraSpec || !map) return false;
     setActivePreset(null);
-    closePopup();
+    if (!telemetryPanelOpen()) closePopup();
     flowStageButtons.forEach((button) => {
       button.classList.toggle('is-active', button.dataset.flowStage === stageKey);
     });
-    const camera = { ...cameraSpec, essential: true };
+    const padding = liveMapPadding();
+    if (typeof map.setPadding === 'function') map.setPadding(padding);
+    const camera = { ...cameraSpec, padding, essential: true };
     if (reduceMotion.matches) map.jumpTo(camera);
     else map.flyTo({ ...camera, duration: 1550 });
     emit('flowstage', { stage: stageKey });
@@ -4922,6 +4987,8 @@
     if (map && state.mapReady) {
       const center = target.coordinates;
       const currentCenter = map.getCenter();
+      const padding = liveMapPadding();
+      if (typeof map.setPadding === 'function') map.setPadding(padding);
       const alreadyFocused =
         Math.hypot(currentCenter.lng - center[0], currentCenter.lat - center[1]) < 0.00004 &&
         Math.abs(map.getZoom() - targetZoom) < 0.15;
@@ -4939,6 +5006,7 @@
         zoom: targetZoom,
         pitch,
         bearing,
+        padding,
         essential: true
       };
       try {
@@ -4981,11 +5049,14 @@
           : ['ward_dt', 'distribution_xfm'].includes(asset.category)
             ? 15.6
             : 14.4;
+      const padding = liveMapPadding();
+      if (typeof map.setPadding === 'function') map.setPadding(padding);
       const camera = {
         center: asset.coordinates,
         zoom: Math.min(16.2, Math.max(map.getZoom(), detailZoom)),
         pitch: Math.max(map.getPitch(), 42),
         bearing: map.getBearing(),
+        padding,
         essential: true
       };
       if (reduceMotion.matches) map.jumpTo(camera);
@@ -5417,6 +5488,10 @@
     getLayerVisibility: () => ({ ...state.layers }),
     flyToPreset: goToPreset,
     fitGreaterChennai: () => fitGreaterChennai({ keepPreset: false }),
+    fitOverview: () => fitGreaterChennai({ keepPreset: false }),
+    syncTelemetryPadding: (openOverride) => syncTelemetryPadding(openOverride),
+    getMapPadding: () => (map && typeof map.getPadding === 'function' ? map.getPadding() : null),
+    getOverviewBounds: () => OVERVIEW_BOUNDS.map((point) => point.slice()),
     setSidebarCollapsed: (collapsed) => {
       setSidebarCollapsed(collapsed, { manageFocus: false });
       return state.sidebarCollapsed;
@@ -5643,6 +5718,7 @@
       hideStatus(350);
       applyLayerVisibility();
       restoreSelectionVisuals();
+      fitGreaterChennai({ keepPreset: true, immediate: true });
       syncPulseAnimation();
       updateReadout();
       syncCompass();
