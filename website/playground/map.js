@@ -80,8 +80,8 @@
   };
 
   const CAMERA = {
-    center: [80.2129145, 13.0435675],
-    zoom: 10.9,
+    center: [80.212, 13.065],
+    zoom: 11.45,
     pitch: 45,
     bearing: 0,
     minZoom: 9.5,
@@ -4744,7 +4744,13 @@
     return padding;
   }
 
-  function fitGreaterChennai(options) {
+  function overviewZoom() {
+    if (window.innerWidth <= MOBILE_BREAKPOINT) return 10.35;
+    if (window.innerWidth >= 1440) return 11.45;
+    return 11.1;
+  }
+
+  function fitOverview(options) {
     if (!map) return false;
     const opts = options || {};
     if (!opts.keepPreset) {
@@ -4753,33 +4759,27 @@
     }
     const narrow = window.innerWidth <= MOBILE_BREAKPOINT;
     const padding = liveMapPadding();
-    const duration = opts.immediate ? 0 : 1350;
     const immediate = Boolean(opts.immediate) || reduceMotion.matches;
-    if (typeof map.setPadding === 'function') {
-      map.setPadding(padding);
-    }
-    const fitOptions = {
-      padding: { top: 0, right: 0, bottom: 0, left: 0 },
-      bearing: 0,
+    const rawDuration = Number(opts.duration);
+    const duration = immediate
+      ? 0
+      : Number.isFinite(rawDuration)
+        ? Math.max(0, rawDuration)
+        : 1350;
+    const camera = {
+      center: CAMERA.center,
+      zoom: overviewZoom(),
       pitch: narrow ? 42 : 45,
-      maxZoom: 14,
-      duration: immediate ? 0 : duration
+      bearing: 0,
+      padding
     };
-    try {
-      map.fitBounds(OVERVIEW_BOUNDS, fitOptions);
-    } catch (error) {
-      const target = map.cameraForBounds(OVERVIEW_BOUNDS, { padding });
-      const camera = {
-        center: target && target.center ? target.center : CAMERA.center,
-        zoom: target && typeof target.zoom === 'number' ? target.zoom : CAMERA.zoom,
-        pitch: narrow ? 42 : 45,
-        bearing: 0,
-        essential: true
-      };
-      if (immediate) map.jumpTo(camera);
-      else map.easeTo({ ...camera, duration });
-    }
+    if (immediate) map.jumpTo(camera);
+    else map.easeTo({ ...camera, duration });
     return true;
+  }
+
+  function fitGreaterChennai(options) {
+    return fitOverview(options);
   }
 
   function goToPreset(key) {
@@ -5487,8 +5487,8 @@
     showAllLayers: () => setAllLayersVisible(true),
     getLayerVisibility: () => ({ ...state.layers }),
     flyToPreset: goToPreset,
-    fitGreaterChennai: () => fitGreaterChennai({ keepPreset: false }),
-    fitOverview: () => fitGreaterChennai({ keepPreset: false }),
+    fitGreaterChennai: (options) => fitGreaterChennai(Object.assign({ keepPreset: false }, options || {})),
+    fitOverview: (options) => fitOverview(Object.assign({ keepPreset: false }, options || {})),
     syncTelemetryPadding: (openOverride) => syncTelemetryPadding(openOverride),
     getMapPadding: () => (map && typeof map.getPadding === 'function' ? map.getPadding() : null),
     getOverviewBounds: () => OVERVIEW_BOUNDS.map((point) => point.slice()),
