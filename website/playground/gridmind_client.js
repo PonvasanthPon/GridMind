@@ -1978,8 +1978,18 @@
   // ───────────────────────────────────────────────────────────────────────────
   // Events
   // ───────────────────────────────────────────────────────────────────────────
+  function updateHudCenter() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (window.innerWidth <= 768) {
+      document.documentElement.style.setProperty('--gm-hud-center', '50vw');
+      document.body.style.setProperty('--gm-hud-center', '50vw');
+    }
+  }
+
   function bindEvents() {
     installAudioGestureUnlock();
+    updateHudCenter();
+    window.addEventListener('resize', updateHudCenter);
     if (dom.pill) {
       dom.pill.addEventListener('click', () => {
         unlockAudio();

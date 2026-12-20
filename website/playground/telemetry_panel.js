@@ -15,6 +15,7 @@
   const TOPO = () => window.GRIDMIND_TOPOLOGY || null;
   const CONNECTOR = () => window.GRIDMIND_BUILDING_CONNECTOR || null;
   const T_AMB = 34;
+  const MOBILE_BREAKPOINT = 768;
 
   // ───────────────────────────────────────────────────────────────────────────
   // Deterministic PRNG & math helpers
@@ -162,7 +163,8 @@
     mitigations: new Map(),
     lastMetrics: null,
     resizeRaf: 0,
-    journeyExpanded: false
+    journeyExpanded: false,
+    mobileExpanded: false
   };
 
   function warmWebFonts() {
@@ -201,6 +203,7 @@
       ro.observe(panelEl);
     }
     window.addEventListener('resize', scheduleRedraw);
+    window.addEventListener('resize', syncResponsiveState);
     document.addEventListener('visibilitychange', onVisibilityChange);
     warmWebFonts();
     window.addEventListener('load', warmWebFonts, { once: true });
@@ -215,9 +218,24 @@
     }
   }
 
+  function isMobileViewport() {
+    return typeof window !== 'undefined' && window.innerWidth <= MOBILE_BREAKPOINT;
+  }
+
+  function syncDockGraphsToggle() {
+    const button = document.getElementById('ddGraphsBtn');
+    if (!button) return;
+    button.setAttribute('aria-expanded', String(Boolean(state.mobileExpanded)));
+    button.classList.toggle('is-active', Boolean(state.mobileExpanded));
+  }
+
   function bindPanelEvents() {
     if (!refs) return;
     refs.close.addEventListener('click', () => {
+      if (isMobileViewport()) {
+        setMobileExpanded(false);
+        return;
+      }
       const api = window.GRIDMIND_MAP;
       if (api && typeof api.clearTrace === 'function') api.clearTrace();
       else close();
@@ -3618,6 +3636,53 @@
     redrawCharts();
   }
 
+  function setMobileExpanded(expanded) {
+    const next = Boolean(expanded) && state.open && isMobileViewport();
+    state.mobileExpanded = next;
+    if (panelEl) panelEl.classList.toggle('is-mobile-expanded', next);
+    if (document.body) document.body.classList.toggle('mobile-telemetry-expanded', next);
+    syncDockGraphsToggle();
+    if (next) {
+      const mapApi = window.GRIDMIND_MAP;
+      if (mapApi && typeof mapApi.setSidebarCollapsed === 'function') {
+        try {
+          mapApi.setSidebarCollapsed(true);
+        } catch (error) {
+          console.warn('[GRIDMIND] sidebar collapse failed', error);
+        }
+      }
+      redrawCharts();
+      window.requestAnimationFrame(() => {
+        if (!state.open || !state.mobileExpanded) return;
+        redrawCharts();
+        window.requestAnimationFrame(() => {
+          if (state.open && state.mobileExpanded) redrawCharts();
+        });
+      });
+    } else if (state.open) {
+      scheduleRedraw();
+    }
+    return next;
+  }
+
+  function collapseMobileSheet() {
+    return setMobileExpanded(false);
+  }
+
+  function toggleMobileSheet() {
+    return setMobileExpanded(!state.mobileExpanded);
+  }
+
+  function syncResponsiveState() {
+    if (!isMobileViewport() || !state.open) {
+      state.mobileExpanded = false;
+      if (panelEl) panelEl.classList.remove('is-mobile-expanded');
+      if (document.body) document.body.classList.remove('mobile-telemetry-expanded');
+    }
+    syncDockGraphsToggle();
+    if (state.open) scheduleRedraw();
+  }
+
   // ───────────────────────────────────────────────────────────────────────────
   // Public open / close / controls
   // ───────────────────────────────────────────────────────────────────────────
@@ -3635,6 +3700,9 @@
     state.tickCount = 0;
     state.theme = document.body.dataset.theme || state.theme || 'day';
     state.lastMetrics = { ...sim.metrics };
+    state.mobileExpanded = false;
+    panelEl.classList.remove('is-mobile-expanded');
+    document.body.classList.remove('mobile-telemetry-expanded');
     panelEl.classList.add('is-open');
     panelEl.setAttribute('aria-hidden', 'false');
     panelEl.dataset.open = 'true';
@@ -3643,6 +3711,7 @@
     panelEl.dataset.metered = sim.metered ? 'true' : 'false';
     panelEl.dataset.kind = String(sim.subject.kind || sim.suite);
     document.body.classList.add('telemetry-open');
+    syncDockGraphsToggle();
     if (CHARTS.resetHoverSync) CHARTS.resetHoverSync();
     buildCardsForSuite(sim);
     if (refs.body) {
@@ -3665,12 +3734,16 @@
     state.tab = 'all';
     state.active = null;
     state.sim = null;
+    state.mobileExpanded = false;
     if (panelEl) {
       panelEl.classList.remove('is-open');
+      panelEl.classList.remove('is-mobile-expanded');
       panelEl.setAttribute('aria-hidden', 'true');
       panelEl.dataset.open = 'false';
     }
     document.body.classList.remove('telemetry-open');
+    document.body.classList.remove('mobile-telemetry-expanded');
+    syncDockGraphsToggle();
     if (refs) refs.grid.innerHTML = '';
     state.charts = [];
     const chaos = window.GRIDMIND_CHAOS;
@@ -4084,6 +4157,12 @@
     setPaused,
     getActiveAsset,
     getPanelSummary,
+    setMobileExpanded,
+    toggleMobileSheet,
+    collapseMobileSheet,
+    isMobileExpanded: () => Boolean(state.mobileExpanded),
+    syncResponsiveState,
+    redrawCharts,
     setOverride,
     clearOverrides,
     getCurrentTelemetrySnapshot,

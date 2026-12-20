@@ -788,6 +788,8 @@
   let damageEl = null;
   let restoreSelectedBtn = null;
   let restoreAllBtn = null;
+  let graphsBtn = null;
+  let dockCloseBtn = null;
   let filterEls = [];
 
   function cloneBase(raw) {
@@ -1916,6 +1918,35 @@
     if (restoreAllBtn) restoreAllBtn.disabled = activeCount === 0;
   }
 
+  function syncMobileDockMetrics() {
+    if (!dockEl) return;
+    const rect = typeof dockEl.getBoundingClientRect === 'function' ? dockEl.getBoundingClientRect() : null;
+    const height = Math.ceil((rect && rect.height) || dockEl.offsetHeight || 88);
+    if (!Number.isFinite(height) || height <= 0) return;
+    document.documentElement.style.setProperty('--mobile-dock-h', `${height}px`);
+    if (document.body) document.body.style.setProperty('--mobile-dock-h', `${height}px`);
+  }
+
+  function syncDockBodyClasses() {
+    const open = Boolean(state.dockOpen);
+    if (!document.body) return;
+    document.body.classList.toggle('mobile-dock-open', open);
+    document.body.classList.toggle('destruction-dock-open', open);
+    if (open) syncMobileDockMetrics();
+  }
+
+  function syncGraphsButton() {
+    if (!graphsBtn) return;
+    const telemetry = window.GRIDMIND_TELEMETRY;
+    const expanded = Boolean(
+      telemetry &&
+        typeof telemetry.isMobileExpanded === 'function' &&
+        telemetry.isMobileExpanded()
+    );
+    graphsBtn.setAttribute('aria-expanded', String(expanded));
+    graphsBtn.classList.toggle('is-active', expanded);
+  }
+
   function openForSelection(selection) {
     const norm = normaliseSelection(selection);
     if (norm) state.selected = norm;
@@ -1926,8 +1957,14 @@
       dockEl.dataset.open = 'true';
     }
     state.dockOpen = true;
+    syncDockBodyClasses();
+    syncGraphsButton();
     updateDockUI();
-    window.requestAnimationFrame(updatePillsFade);
+    window.requestAnimationFrame(() => {
+      updatePillsFade();
+      syncMobileDockMetrics();
+      syncGraphsButton();
+    });
     if (state.activeFaults.size > 0) {
       // Refresh street-level impact if building wiring changed while closed.
       pushToMap({});
@@ -1943,6 +1980,8 @@
     }
     state.dockOpen = false;
     state.selected = null;
+    syncDockBodyClasses();
+    syncGraphsButton();
     updateDockUI();
     return true;
   }
@@ -1962,6 +2001,11 @@
         <div class="destruction-dock__actions">
           <button type="button" class="dd-action dd-action--restore-selected" id="ddRestoreSelected">Restore Selected</button>
           <button type="button" class="dd-action dd-action--restore-all" id="ddRestoreAll">Restore All</button>
+          <button type="button" class="dd-action dd-action--graphs" id="ddGraphsBtn" aria-expanded="false" aria-controls="telemetryPanel" title="Toggle 4-graph telemetry sheet">
+            <svg class="dd-graphs__icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13V10.2M5.5 13V7.6M8.5 13V9.2"></path><path class="dd-graphs__chev" d="m10.6 5 2 2 2-2"></path></svg>
+            <span>Graphs</span>
+          </button>
+          <button type="button" class="dd-action dd-action--close" id="ddCloseBtn" aria-label="Close asset selection and dock" title="Close selection">×</button>
         </div>
       </div>
       <div class="destruction-dock__pills" id="ddPills" role="group" aria-label="Destruction and edge-case tools"></div>`;
@@ -1969,6 +2013,8 @@
     damageEl = document.getElementById('ddDamage');
     restoreSelectedBtn = document.getElementById('ddRestoreSelected');
     restoreAllBtn = document.getElementById('ddRestoreAll');
+    graphsBtn = document.getElementById('ddGraphsBtn');
+    dockCloseBtn = document.getElementById('ddCloseBtn');
     filterEls = Array.from(dockEl.querySelectorAll('.dd-chip'));
     renderPills();
     bindPillsScroll();
@@ -1981,6 +2027,34 @@
     });
     if (restoreSelectedBtn) restoreSelectedBtn.addEventListener('click', () => restoreSelected());
     if (restoreAllBtn) restoreAllBtn.addEventListener('click', () => restoreAll());
+    if (graphsBtn) {
+      graphsBtn.addEventListener('click', () => {
+        const telemetry = window.GRIDMIND_TELEMETRY;
+        if (!telemetry) return;
+        if (typeof telemetry.toggleMobileSheet === 'function') telemetry.toggleMobileSheet();
+        else if (typeof telemetry.setMobileExpanded === 'function') {
+          const expanded = typeof telemetry.isMobileExpanded === 'function' && telemetry.isMobileExpanded();
+          telemetry.setMobileExpanded(!expanded);
+        }
+        syncGraphsButton();
+      });
+    }
+    if (dockCloseBtn) {
+      dockCloseBtn.addEventListener('click', () => {
+        const mapApi = window.GRIDMIND_MAP;
+        if (mapApi && typeof mapApi.clearTrace === 'function') {
+          mapApi.clearTrace();
+          return;
+        }
+        const telemetry = window.GRIDMIND_TELEMETRY;
+        if (telemetry && typeof telemetry.close === 'function') telemetry.close();
+        else closeDock();
+      });
+    }
+    window.addEventListener('resize', () => {
+      if (state.dockOpen) syncMobileDockMetrics();
+      syncGraphsButton();
+    });
     updateDockUI();
     dockEl.dataset.open = 'false';
     dockEl.dataset.toolCount = String(TOOLS.length);

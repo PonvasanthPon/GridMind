@@ -3929,6 +3929,9 @@
 
   function openTelemetryForSelection() {
     const selection = getSelectedAsset();
+    if (window.innerWidth <= MOBILE_BREAKPOINT && !state.sidebarCollapsed) {
+      setSidebarCollapsed(true, { manageFocus: false });
+    }
     const telemetry = window.GRIDMIND_TELEMETRY;
     if (telemetry && typeof telemetry.open === 'function' && selection) {
       try {
@@ -4722,6 +4725,9 @@
   function goToPreset(key) {
     const preset = PRESETS[key];
     if (!preset || !map) return false;
+    if (window.innerWidth <= MOBILE_BREAKPOINT && !state.sidebarCollapsed) {
+      setSidebarCollapsed(true, { manageFocus: false });
+    }
     if (key === 'overview' || preset.fit) {
       setActivePreset('overview');
       closePopup();
@@ -4889,9 +4895,10 @@
 
   function syncHudCenter() {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const mobile = window.innerWidth <= MOBILE_BREAKPOINT;
     const panel = document.getElementById('telemetryPanel');
     const panelOpen = Boolean(panel && document.body.classList.contains('telemetry-open'));
-    const value = panelOpen ? 'calc((100vw - 492px) / 2)' : '50vw';
+    const value = mobile || !panelOpen ? '50vw' : 'calc((100vw - 492px) / 2)';
     document.documentElement.style.setProperty('--gm-hud-center', value);
     document.body.style.setProperty('--gm-hud-center', value);
   }
@@ -4908,6 +4915,16 @@
   function setSidebarCollapsed(collapsed, options) {
     const value = Boolean(collapsed);
     const opts = options || { manageFocus: true };
+    if (!value && window.innerWidth <= MOBILE_BREAKPOINT) {
+      const telemetry = window.GRIDMIND_TELEMETRY;
+      if (telemetry && typeof telemetry.collapseMobileSheet === 'function') {
+        try {
+          telemetry.collapseMobileSheet();
+        } catch (error) {
+          console.warn('[GRIDMIND] mobile telemetry collapse failed', error);
+        }
+      }
+    }
     state.sidebarCollapsed = value;
     document.body.classList.toggle('sidebar-collapsed', value);
     syncDockLeft();
