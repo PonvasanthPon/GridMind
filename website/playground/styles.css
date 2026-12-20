@@ -3228,6 +3228,9 @@ body[data-theme="night"] #gridmindHud {
 .gm-expand-btn:focus-visible,
 .gridmind-popover__close:focus-visible,
 .gridmind-action-btn:focus-visible,
+.gm-approve-all-btn:focus-visible,
+.gm-locate-btn:focus-visible,
+.gm-queue-nav-btn:focus-visible,
 .gm-hold-btn:focus-visible,
 .gridmind-mini:focus-visible {
   outline: 2px solid var(--gm-ink);
@@ -3628,6 +3631,121 @@ body[data-theme="night"] .gm-step[data-status="done"] .gm-step__marker {
   letter-spacing: 0.045em;
   text-transform: uppercase;
   color: var(--gm-amber);
+}
+
+.gm-auto-progress {
+  margin: 0;
+  color: var(--gm-amber);
+  font: 600 8.5px/1.25 var(--font-mono);
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gm-major-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gm-target-asset {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--gm-ink);
+  font: 600 10px/1.25 var(--font-sans);
+  letter-spacing: 0.004em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-queue-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.gm-locate-btn,
+.gm-queue-nav-btn {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--gm-chip-border);
+  background: var(--gm-chip-bg);
+  color: var(--gm-ink-soft);
+  font-family: var(--font-sans);
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.gm-locate-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.gm-queue-nav-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 11px;
+}
+
+.gm-locate-btn:hover,
+.gm-queue-nav-btn:hover {
+  color: var(--gm-ink);
+  border-color: var(--gm-ink-soft);
+}
+
+.gm-queue-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--gm-crimson-border);
+  background: var(--gm-crimson-bg);
+  color: var(--gm-crimson);
+  font: 700 8px/1 var(--font-mono);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.gm-approve-all-btn {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--gm-emerald-border);
+  background: var(--gm-emerald-bg);
+  color: var(--gm-emerald);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.gm-approve-all-btn:hover {
+  border-color: var(--gm-emerald);
+}
+
+.gm-approve-all-btn:disabled,
+.gm-locate-btn:disabled,
+.gm-queue-nav-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .gm-auto-note__dot {
@@ -4055,11 +4173,43 @@ body[data-theme="night"] .gm-step[data-status="done"] .gm-step__marker {
     line-height: 1.15;
   }
 
+  .gm-auto-progress {
+    font-size: 7.5px;
+    line-height: 1.15;
+  }
+
+  .gm-target-asset {
+    font-size: 9px;
+  }
+
+  .gm-locate-btn {
+    height: 22px;
+    padding: 0 7px;
+    font-size: 8px;
+  }
+
+  .gm-queue-nav-btn {
+    width: 18px;
+    height: 18px;
+    font-size: 10px;
+  }
+
+  .gm-queue-badge {
+    height: 17px;
+    padding: 0 5px;
+    font-size: 7.5px;
+  }
+
   .gridmind-action-btn,
+  .gm-approve-all-btn,
   .gm-hold-btn {
     height: 28px;
     padding: 0 10px;
     font-size: 9.5px;
+  }
+
+  .gm-approve-all-btn {
+    padding: 0 9px;
   }
 
   .gm-actions {
@@ -4203,6 +4353,9 @@ body[data-theme="night"] .gm-step[data-status="done"] .gm-step__marker {
   .destruction-dock button,
   .telemetry-panel button,
   .gridmind-action-btn,
+  .gm-approve-all-btn,
+  .gm-locate-btn,
+  .gm-queue-nav-btn,
   .gm-hold-btn,
   .gridmind-mini,
   .gridmind-popover__close,

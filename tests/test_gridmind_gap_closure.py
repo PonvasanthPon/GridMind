@@ -1833,6 +1833,141 @@ def test_m4_bad_data_advisory_is_autonomous(bridge_server: str) -> None:
     assert exec_result["execution_steps"] == primary["execution_steps"]
 
 
+def _batch_item(
+    payload: dict[str, Any],
+    *,
+    asset_id: str | None = None,
+    name: str | None = None,
+) -> dict[str, Any]:
+    resolved_id = asset_id or str(payload["asset_id"])
+    return {
+        "asset": {
+            "id": resolved_id,
+            "name": name or resolved_id,
+            "type": str(payload["suite"]),
+            "tier": "tier-2",
+        },
+        "suite": payload["suite"],
+        "rated_mva": payload["rated_mva"],
+        "nominal_kv": payload["nominal_kv"],
+        "timestamp_ms": payload["timestamp_ms"],
+        "metrics": payload["metrics"],
+        "topology": payload["topology"],
+        "history": payload.get("history", {}),
+    }
+
+
+def _m4_advisory_payload(asset_id: str = "GM-ADVISORY-01") -> dict[str, Any]:
+    payload = _nominal_payloads()["substation"]
+    payload["asset_id"] = asset_id
+    metrics = cast(dict[str, Any], payload["metrics"])
+    metrics.update({"v_r_pu": 0.88, "v_y_pu": 1.02, "v_b_pu": 1.01})
+    return payload
+
+
+def test_evaluate_grid_mixed_batch_counts_priority_and_steps(
+    bridge_server: str,
+) -> None:
+    major_payload = _real_fault_payloads()["bolted"]
+    major_payload["asset_id"] = "GM-MAJOR-01"
+    critical_payload = _arc_payload()
+    critical_payload["asset_id"] = "GM-CRITICAL-01"
+    warning_payload = _frequency_payload()
+    warning_payload["asset_id"] = "GM-WARNING-01"
+    nominal_payload = _nominal_payloads()["dt"]
+    nominal_payload["asset_id"] = "GM-NOMINAL-01"
+    batch = {
+        "assets": [
+            _batch_item(nominal_payload, name="Nominal DT"),
+            _batch_item(warning_payload, name="M4 Advisory Feeder"),
+            _batch_item(critical_payload, name="HIF Arc Substation"),
+            _batch_item(major_payload, name="Pulianthope 230kV"),
+        ]
+    }
+    code, result = _request_json(bridge_server, "/api/gridmind/evaluate-grid", batch)
+    assert code == 200
+    assert result["ok"] is True
+    assert result["evaluated_count"] == 4
+    assert result["detected_count"] == 3
+    assert result["major_count"] == 1
+    assert result["autonomous_count"] == 2
+    assert isinstance(result["latency_ms"], (int, float))
+    results = cast(list[dict[str, Any]], result["results"])
+    assert [item["asset_id"] for item in results] == [
+        "GM-MAJOR-01",
+        "GM-CRITICAL-01",
+        "GM-WARNING-01",
+        "GM-NOMINAL-01",
+    ]
+    major = results[0]
+    assert major["asset"]["name"] == "Pulianthope 230kV"
+    assert major["primary_action"]["execution_mode"] == "approval_required"
+    assert major["severity"] == "critical"
+    assert len(major["primary_action"]["execution_steps"]) == 3
+    critical = results[1]
+    assert critical["detected"] is True
+    assert critical["severity"] == "critical"
+    assert critical["primary_action"]["execution_mode"] == "autonomous"
+    assert critical["primary_action"]["requires_operator_approval"] is False
+    assert len(critical["primary_action"]["execution_steps"]) == 3
+    warning = results[2]
+    assert warning["detected"] is True
+    assert warning["severity"] != "critical"
+    assert warning["primary_action"]["execution_mode"] == "autonomous"
+    assert warning["primary_action"]["requires_operator_approval"] is False
+    assert len(warning["primary_action"]["execution_steps"]) == 3
+    nominal = results[3]
+    assert nominal["detected"] is False
+    assert nominal["asset"]["name"] == "Nominal DT"
+    assert nominal["primary_action"] is None
+
+
+def test_evaluate_grid_nested_anti_cheat_second_item(bridge_server: str) -> None:
+    items = [
+        _batch_item(_nominal_payloads()["substation"]),
+        _batch_item(_nominal_payloads()["dt"]),
+        _batch_item(_nominal_payloads()["der"]),
+    ]
+    asset_cheat = json.loads(json.dumps(items))
+    asset_cheat[1]["asset"]["tool_id"] = "spoof"
+    code, result = _request_json(
+        bridge_server, "/api/gridmind/evaluate-grid", {"assets": asset_cheat}
+    )
+    assert code == 400
+    assert "ANTI_CHEAT_VIOLATION" in result["error"]
+
+    metrics_cheat = json.loads(json.dumps(items))
+    metrics_cheat[1]["metrics"]["fault_label"] = "spoof"
+    code, result = _request_json(
+        bridge_server, "/api/gridmind/evaluate-grid", {"assets": metrics_cheat}
+    )
+    assert code == 400
+    assert "ANTI_CHEAT_VIOLATION" in result["error"]
+
+
+def test_evaluate_grid_validation_empty_non_list_and_oversize(
+    bridge_server: str,
+) -> None:
+    payloads: tuple[dict[str, Any], ...] = (
+        {},
+        {"assets": {}},
+        {"assets": "not-a-list"},
+        {"assets": []},
+        {
+            "assets": [
+                _batch_item(_nominal_payloads()["substation"])
+                for _ in range(33)
+            ]
+        },
+    )
+    for payload in payloads:
+        code, result = _request_json(
+            bridge_server, "/api/gridmind/evaluate-grid", payload
+        )
+        assert code == 422
+        assert "VALIDATION_ERROR" in result["error"]
+
+
 def test_governance_and_anti_cheat(bridge_server: str) -> None:
     anti_code, anti = _request_json(
         bridge_server,

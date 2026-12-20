@@ -19,6 +19,8 @@
   const DEFAULT_CLOUD_PLACEHOLDER = 'https://your-space.hf.space';
   const ALERT_BEAT_MS = 450;
   const VIGNETTE_MS = 2400;
+  const CITY_POLL_MS = 2200;
+  const MAX_BATCH_ASSETS = 32;
   const TIMING_FLISR = [0, 700, 1400, 2050];
   const TIMING_M2_OTHER = [0, 700, 1400, 2050];
   const TIMING_AUTONOMOUS = [0, 450, 900, 1400];
@@ -51,12 +53,14 @@
     lastResult: null,
     lastEvaluation: null,
     lastExecution: null,
+    lastBatchResult: null,
     cardSuppressed: false,
     evalSeq: 0,
     connectSeq: 0,
     evalTimer: 0,
     evalController: null,
     healthController: null,
+    cityPollTimer: 0,
     pendingResolvers: [],
     muted: false,
     audioCtx: null,
@@ -72,7 +76,16 @@
     timelineToken: 0,
     timelineTimers: [],
     timelineState: null,
-    vignetteTimer: 0
+    vignetteTimer: 0,
+    autoQueue: [],
+    autoActive: null,
+    autoSweep: { active: false, total: 0, done: 0, healed: 0 },
+    majorQueue: [],
+    majorIndex: 0,
+    heldAssetIds: new Set(),
+    majorRenderSig: '',
+    majorPendingAlarm: false,
+    majorBatch: null
   };
 
   const dom = {};
@@ -667,6 +680,21 @@
     };
   }
 
+  function startCityPolling() {
+    stopCityPolling();
+    state.cityPollTimer = window.setInterval(() => {
+      if (state.status !== 'live' || document.hidden) return;
+      evaluateNow();
+    }, CITY_POLL_MS);
+  }
+
+  function stopCityPolling() {
+    if (state.cityPollTimer) {
+      window.clearInterval(state.cityPollTimer);
+      state.cityPollTimer = 0;
+    }
+  }
+
   function markLive(url, health) {
     state.bridgeUrl = url;
     state.health = health;
@@ -676,8 +704,8 @@
     state.tone = state.activeStatus ? 'emerald' : 'neutral';
     setOfflinePopoverVisible(false);
     updateIslandHeader();
-    const snapshot = currentSnapshot();
-    if (snapshot) evaluateNow();
+    startCityPolling();
+    evaluateNow();
   }
 
   function clearTimelineTimers() {
@@ -749,8 +777,18 @@
     if (!want) {
       state.enabled = false;
       state.connectSeq += 1;
+      stopCityPolling();
       state.status = 'off';
       state.evalSeq += 1;
+      state.majorQueue = [];
+      state.majorIndex = 0;
+      state.autoQueue = [];
+      state.autoActive = null;
+      state.autoSweep = { active: false, total: 0, done: 0, healed: 0 };
+      state.heldAssetIds.clear();
+      state.majorBatch = null;
+      state.majorRenderSig = '';
+      state.majorPendingAlarm = false;
       if (state.healthController) {
         try { state.healthController.abort(); } catch (error) {}
         state.healthController = null;
@@ -773,6 +811,7 @@
     if (state.status === 'connecting' || state.status === 'waking') {
       return { enabled: true, status: state.status, health: state.health };
     }
+    stopCityPolling();
     state.enabled = true;
     const seq = ++state.connectSeq;
     state.status = 'connecting';
@@ -852,6 +891,7 @@
     if (dom.bridgeInput) dom.bridgeInput.removeAttribute('aria-invalid');
     writeStorageValue(storageArea('local'), CUSTOM_BRIDGE_STORAGE_KEY, normalized);
     state.overrideUrl = '';
+    stopCityPolling();
     state.enabled = true;
     const seq = ++state.connectSeq;
     state.status = 'connecting';
@@ -905,7 +945,22 @@
     }
   }
 
-  function buildPayload(snapshot) {
+  function assetMetaFromSnapshot(snapshot) {
+    const source = snapshot && typeof snapshot === 'object' ? snapshot : {};
+    const rawAsset = source.asset && typeof source.asset === 'object' ? source.asset : {};
+    const id = String(source.asset_id || rawAsset.id || '');
+    const suite = String(source.suite || rawAsset.suite || 'substation');
+    const meta = {
+      id,
+      name: String(rawAsset.name || id || 'Grid Asset'),
+      type: String(rawAsset.type || suite || 'asset'),
+      tier: rawAsset.tier !== undefined && rawAsset.tier !== null ? String(rawAsset.tier) : ''
+    };
+    if (rawAsset.suite) meta.suite = String(rawAsset.suite);
+    return meta;
+  }
+
+  function buildBatchItem(snapshot) {
     const source = snapshot && typeof snapshot === 'object' ? snapshot : {};
     const rawMetrics = source.metrics && typeof source.metrics === 'object' ? source.metrics : {};
     const metrics = {};
@@ -918,59 +973,105 @@
       if (typeof value === 'number' && Number.isFinite(value)) metrics[key] = value;
     });
     const rawTopology = source.topology && typeof source.topology === 'object' ? source.topology : {};
-    const chaos = window.GRIDMIND_CHAOS;
-    let damageState = null;
-    if (chaos && typeof chaos.getDamageState === 'function') {
-      try {
-        damageState = chaos.getDamageState();
-      } catch (error) {
-        damageState = null;
-      }
-    }
-    const damageNodes = damageState && Number.isFinite(Number(damageState.blackedOutNodeCount))
-      ? Number(damageState.blackedOutNodeCount)
-      : 0;
-    const damageHomes = damageState && Number.isFinite(Number(damageState.blackedOutHomeCount))
-      ? Number(damageState.blackedOutHomeCount)
-      : 0;
     const candidateTies = Array.isArray(rawTopology.candidate_ties)
       ? rawTopology.candidate_ties.filter((item) => typeof item === 'string').slice(0, 8)
       : [];
     const topology = {
-      downstream_nodes: Number.isFinite(Number(rawTopology.downstream_nodes)) ? Number(rawTopology.downstream_nodes) : 0,
-      downstream_edges: Number.isFinite(Number(rawTopology.downstream_edges)) ? Number(rawTopology.downstream_edges) : 0,
-      downstream_homes: Number.isFinite(Number(rawTopology.downstream_homes)) ? Number(rawTopology.downstream_homes) : 0,
-      affected_nodes: Math.max(
-        Number.isFinite(Number(rawTopology.affected_nodes)) ? Number(rawTopology.affected_nodes) : 0,
-        damageNodes
-      ),
-      affected_homes_dark: Math.max(
-        Number.isFinite(Number(rawTopology.affected_homes_dark)) ? Number(rawTopology.affected_homes_dark) : 0,
-        damageHomes
-      ),
+      downstream_nodes: Number.isFinite(Number(rawTopology.downstream_nodes))
+        ? Number(rawTopology.downstream_nodes)
+        : 0,
+      downstream_edges: Number.isFinite(Number(rawTopology.downstream_edges))
+        ? Number(rawTopology.downstream_edges)
+        : 0,
+      downstream_homes: Number.isFinite(Number(rawTopology.downstream_homes))
+        ? Number(rawTopology.downstream_homes)
+        : 0,
+      affected_nodes: Number.isFinite(Number(rawTopology.affected_nodes))
+        ? Number(rawTopology.affected_nodes)
+        : 0,
+      affected_homes_dark: Number.isFinite(Number(rawTopology.affected_homes_dark))
+        ? Number(rawTopology.affected_homes_dark)
+        : 0,
       candidate_ties: candidateTies
     };
     const rawHistory = source.history && typeof source.history === 'object' ? source.history : {};
     const history = {};
     ['s_mva_60s', 'v_pu_60s', 'hotspot_c_60s'].forEach((key) => {
       const arr = Array.isArray(rawHistory[key])
-        ? rawHistory[key].filter((v) => typeof v === 'number' && Number.isFinite(v)).slice(-32)
+        ? rawHistory[key].filter((value) => typeof value === 'number' && Number.isFinite(value)).slice(-32)
         : [];
       if (arr.length) history[key] = arr;
     });
-    const rated = Number(source.rated_mva);
-    const kv = Number(source.nominal_kv);
-    const payload = {
-      asset_id: String(source.asset_id || ''),
-      suite: String(source.suite || 'substation'),
+    const asset = assetMetaFromSnapshot(source);
+    const suite = String(source.suite || asset.type || 'substation');
+    const item = {
+      asset,
+      suite,
       timestamp_ms: Date.now(),
       metrics,
       topology,
       history
     };
-    if (Number.isFinite(rated) && rated > 0) payload.rated_mva = rated;
-    if (Number.isFinite(kv) && kv > 0) payload.nominal_kv = kv;
+    const rated = Number(source.rated_mva);
+    const kv = Number(source.nominal_kv);
+    if (Number.isFinite(rated) && rated > 0) item.rated_mva = rated;
+    if (Number.isFinite(kv) && kv > 0) item.nominal_kv = kv;
+    return item;
+  }
+
+  function singlePayloadFromItem(item) {
+    const source = item && typeof item === 'object' ? item : {};
+    const asset = source.asset && typeof source.asset === 'object' ? source.asset : {};
+    const payload = {
+      asset_id: String(asset.id || ''),
+      suite: String(source.suite || asset.suite || asset.type || 'substation'),
+      timestamp_ms: Number.isFinite(Number(source.timestamp_ms)) ? Number(source.timestamp_ms) : Date.now(),
+      metrics: source.metrics || {},
+      topology: source.topology || {},
+      history: source.history || {}
+    };
+    if (Number.isFinite(Number(source.rated_mva)) && Number(source.rated_mva) > 0) {
+      payload.rated_mva = Number(source.rated_mva);
+    }
+    if (Number.isFinite(Number(source.nominal_kv)) && Number(source.nominal_kv) > 0) {
+      payload.nominal_kv = Number(source.nominal_kv);
+    }
     return payload;
+  }
+
+  function buildPayload(snapshot) {
+    return singlePayloadFromItem(buildBatchItem(snapshot));
+  }
+
+  function activeCitySnapshots() {
+    const list = [];
+    const seen = new Set();
+    const chaos = window.GRIDMIND_CHAOS;
+    if (chaos && typeof chaos.getActiveTelemetrySnapshots === 'function') {
+      try {
+        const items = chaos.getActiveTelemetrySnapshots();
+        if (Array.isArray(items)) {
+          items.forEach((item) => {
+            if (!item || typeof item !== 'object') return;
+            const id = String(item.asset_id || (item.asset && item.asset.id) || '');
+            if (!id || seen.has(id)) return;
+            seen.add(id);
+            list.push(item);
+          });
+        }
+      } catch (error) {
+        // Chaos snapshot collection is best-effort; selected snapshot still evaluates.
+      }
+    }
+    const selected = currentSnapshot();
+    if (selected && selected.asset_id) {
+      const id = String(selected.asset_id);
+      if (!seen.has(id)) {
+        seen.add(id);
+        list.push(selected);
+      }
+    }
+    return list.slice(0, MAX_BATCH_ASSETS);
   }
 
   function evaluateNow() {
@@ -991,24 +1092,103 @@
     });
   }
 
+  async function fetchLegacySingles(items, controller, seq) {
+    const resultItems = [];
+    for (let i = 0; i < items.length; i += 1) {
+      if (state.status !== 'live' || seq !== state.evalSeq) return null;
+      const single = singlePayloadFromItem(items[i]);
+      const response = await fetchJson(
+        `${state.bridgeUrl}/api/gridmind/evaluate`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(single)
+        },
+        EVAL_TIMEOUT_MS,
+        controller,
+        'eval'
+      );
+      if (!response || !response.ok || !response.data || response.data.ok === false) {
+        return response;
+      }
+      const itemResult = response.data;
+      itemResult.asset = items[i].asset;
+      const rawHomes = Number(items[i].topology && items[i].topology.affected_homes_dark);
+      itemResult.homes_dark = Number.isFinite(rawHomes) ? rawHomes : 0;
+      resultItems.push(itemResult);
+    }
+    const detected = resultItems.filter((item) => item && item.detected === true);
+    const majorCount = detected.filter((item) => {
+      const action = item.primary_action || {};
+      return normalizeExecutionMode(action) === 'approval_required';
+    }).length;
+    return {
+      status: 200,
+      ok: true,
+      data: {
+        ok: true,
+        evaluated_count: resultItems.length,
+        detected_count: detected.length,
+        major_count: majorCount,
+        autonomous_count: detected.length - majorCount,
+        latency_ms: 0,
+        results: resultItems
+      }
+    };
+  }
+
   async function fireEvaluation(seq) {
     if (state.status !== 'live' || seq !== state.evalSeq) return;
-    const snapshot = currentSnapshot();
-    if (!snapshot || !snapshot.asset_id) {
+    const snapshots = activeCitySnapshots();
+    if (!snapshots.length) {
+      if (state.timelineState) {
+        resolvePending(null);
+        return;
+      }
+      state.lastResult = null;
+      state.lastEvaluation = null;
+      state.lastBatchResult = null;
+      handleEmptyCityBatch();
       resolvePending(null);
       return;
     }
-    const payload = buildPayload(snapshot);
+    const items = snapshots.map(buildBatchItem).filter((item) => item && item.asset && item.asset.id);
+    if (!items.length) {
+      resolvePending(null);
+      return;
+    }
+    const snapshotById = new Map();
+    const activeFaultIds = new Set();
+    const chaos = window.GRIDMIND_CHAOS;
+    if (chaos && typeof chaos.getActiveTelemetrySnapshots === 'function') {
+      try {
+        const active = chaos.getActiveTelemetrySnapshots();
+        if (Array.isArray(active)) {
+          active.forEach((item) => {
+            const id = String(item && (item.asset_id || (item.asset && item.asset.id)) || '');
+            if (id) activeFaultIds.add(id);
+          });
+        }
+      } catch (error) {
+        // Fall back to snapshot list below.
+      }
+    }
+    snapshots.forEach((snapshot) => {
+      const id = String(snapshot.asset_id || (snapshot.asset && snapshot.asset.id) || '');
+      if (!id) return;
+      snapshotById.set(id, snapshot);
+      if (snapshot.asset) activeFaultIds.add(id);
+    });
     const controller = new AbortController();
     state.evalController = controller;
     let result = null;
     try {
       result = await fetchJson(
-        `${state.bridgeUrl}/api/gridmind/evaluate`,
+        `${state.bridgeUrl}/api/gridmind/evaluate-grid`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({ assets: items })
         },
         EVAL_TIMEOUT_MS,
         controller,
@@ -1016,6 +1196,13 @@
       );
     } catch (error) {
       result = null;
+    }
+    if (result && result.status === 404) {
+      try {
+        result = await fetchLegacySingles(items, controller, seq);
+      } catch (error) {
+        result = null;
+      }
     }
     if (state.evalController === controller) state.evalController = null;
     if (state.status !== 'live' || seq !== state.evalSeq) return;
@@ -1031,8 +1218,9 @@
     const data = result.data;
     state.lastResult = data;
     state.lastEvaluation = data;
+    state.lastBatchResult = data;
     state.lastExecution = null;
-    handleEvaluation(data, snapshot);
+    handleBatchEvaluation(data.results, snapshotById, activeFaultIds);
     resolvePending(data);
   }
 
@@ -1348,6 +1536,11 @@
     const content = el('div', 'gm-island__content gm-alert');
 
     content.appendChild(el('p', 'gm-alert__banner', opts.banner || buildAlertBanner(result, action, opts.snapshot || currentSnapshot())));
+    if (opts.progressText) {
+      const progressEl = el('p', 'gm-auto-progress', opts.progressText);
+      progressEl.id = 'gridmindAutoProgress';
+      content.appendChild(progressEl);
+    }
 
     const meta = el('div', 'gm-alert__meta');
     meta.appendChild(severityChip(result, tone));
@@ -1357,12 +1550,71 @@
       pill.classList.add('is-fired');
       meta.appendChild(pill);
     });
+    if (opts.queueControls && opts.queueControls.total >= 2) {
+      const controls = el('span', 'gm-queue-controls');
+      const prev = el('button', 'gm-queue-nav-btn gm-queue-prev', '‹');
+      prev.type = 'button';
+      prev.id = 'gridmindQueuePrev';
+      prev.setAttribute('aria-label', 'Previous major alert');
+      prev.title = 'Previous major alert';
+      prev.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (typeof opts.queueControls.onPrev === 'function') opts.queueControls.onPrev();
+      });
+      const badge = el(
+        'span',
+        'gm-queue-badge',
+        `${Number(opts.queueControls.index || 0) + 1} / ${Number(opts.queueControls.total || 0)} MAJOR`
+      );
+      badge.id = 'gridmindQueueBadge';
+      const next = el('button', 'gm-queue-nav-btn gm-queue-next', '›');
+      next.type = 'button';
+      next.id = 'gridmindQueueNext';
+      next.setAttribute('aria-label', 'Next major alert');
+      next.title = 'Next major alert';
+      next.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (typeof opts.queueControls.onNext === 'function') opts.queueControls.onNext();
+      });
+      controls.appendChild(prev);
+      controls.appendChild(badge);
+      controls.appendChild(next);
+      meta.appendChild(controls);
+    }
     meta.appendChild(el(
       'span',
       'gm-alert__latency',
       `${Number(result.latency_ms || 0).toFixed(1)} ms`
     ));
     content.appendChild(meta);
+
+    if (opts.targetAsset && opts.targetAsset.id) {
+      const targetRow = el('div', 'gm-major-target');
+      const targetName = String(opts.targetAsset.name || opts.targetAsset.id);
+      const targetId = String(opts.targetAsset.id);
+      const labelText = targetName && targetName !== targetId
+        ? `${targetName} · ${targetId}`
+        : targetId;
+      const targetText = el('span', 'gm-target-asset', labelText);
+      targetText.id = 'gridmindTargetAsset';
+      targetText.title = labelText;
+      targetText.dataset.assetId = targetId;
+      targetRow.appendChild(targetText);
+      const locate = el('button', 'gm-locate-btn', 'Locate');
+      locate.type = 'button';
+      locate.id = 'gridmindLocateBtn';
+      locate.dataset.assetId = targetId;
+      locate.setAttribute('aria-label', `Locate ${labelText} on the map`);
+      locate.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (typeof opts.onLocate === 'function') opts.onLocate();
+      });
+      targetRow.appendChild(locate);
+      content.appendChild(targetRow);
+    }
 
     if (action.title) content.appendChild(el('p', 'gm-alert__title', action.title));
     if (opts.execution && opts.execution.summary) {
@@ -1399,17 +1651,37 @@
         event.preventDefault();
         if (execute.disabled) return;
         unlockAudio();
+        if (typeof opts.onExecute === 'function') {
+          opts.onExecute({ execute, action, result });
+          return;
+        }
         execute.disabled = true;
         startExecutionTimeline(action, true, result);
       });
+      row.appendChild(execute);
+      if (opts.approveAllCount >= 2) {
+        const approveAll = el('button', 'gm-approve-all-btn', `Approve All (${Number(opts.approveAllCount)})`);
+        approveAll.type = 'button';
+        approveAll.id = 'gridmindApproveAllBtn';
+        approveAll.addEventListener('click', (event) => {
+          event.preventDefault();
+          if (approveAll.disabled) return;
+          unlockAudio();
+          if (typeof opts.onApproveAll === 'function') opts.onApproveAll();
+        });
+        row.appendChild(approveAll);
+      }
       const hold = el('button', 'gm-hold-btn', 'Hold');
       hold.type = 'button';
       hold.id = 'gridmindHoldBtn';
       hold.addEventListener('click', (event) => {
         event.preventDefault();
+        if (typeof opts.onHold === 'function') {
+          opts.onHold();
+          return;
+        }
         holdAlert();
       });
-      row.appendChild(execute);
       row.appendChild(hold);
       content.appendChild(row);
     } else if (opts.showErrorHold) {
@@ -1506,31 +1778,188 @@
     }
   }
 
-  function showActionAlert(result, snapshot) {
-    const action = result.primary_action || {};
-    const key = `${String(result.evaluation_id || '')}:${String(action.action_id || '')}`;
-    const mode = normalizeExecutionMode(action);
+  function resolveAssetMetaForResult(result, snapshot, action) {
+    const resultAsset = result && result.asset && typeof result.asset === 'object' ? result.asset : {};
+    const snapshotAsset = snapshot && snapshot.asset && typeof snapshot.asset === 'object'
+      ? snapshot.asset
+      : {};
+    const id = String(
+      (result && result.asset_id) ||
+      (action && action.target_asset_id) ||
+      resultAsset.id ||
+      snapshotAsset.id ||
+      ''
+    );
+    const suite = String(
+      (result && result.suite) ||
+      (snapshot && snapshot.suite) ||
+      resultAsset.suite ||
+      snapshotAsset.suite ||
+      'substation'
+    );
+    const rawTier =
+      resultAsset.tier !== undefined && resultAsset.tier !== null
+        ? resultAsset.tier
+        : snapshotAsset.tier;
+    return {
+      id,
+      name: String(resultAsset.name || snapshotAsset.name || id || 'Grid Asset'),
+      type: String(resultAsset.type || snapshotAsset.type || suite || 'asset'),
+      tier: rawTier !== undefined && rawTier !== null ? String(rawTier) : '',
+      suite
+    };
+  }
+
+  function activeTimelineAssetId() {
+    const tl = state.timelineState;
+    if (!tl) return '';
+    const action = tl.action || {};
+    const evaluation = tl.evaluation || {};
+    const ctx = tl.ctx || {};
+    return String(
+      action.target_asset_id ||
+      evaluation.asset_id ||
+      (ctx.autoItem && ctx.autoItem.assetId) ||
+      (ctx.majorItem && ctx.majorItem.assetId) ||
+      ''
+    );
+  }
+
+  function removeAutoForAsset(assetId) {
+    const id = String(assetId || '');
+    if (!id) return;
+    state.autoQueue = state.autoQueue.filter((item) => item.assetId !== id);
+    if (state.autoActive && state.autoActive.assetId === id && !state.timelineState) {
+      clearAutoTimer();
+      state.autoActive = null;
+    }
+  }
+
+  function removeAssetFromCityQueues(assetId) {
+    const id = String(assetId || '');
+    if (!id) return;
+    state.majorQueue = state.majorQueue.filter((item) => item.assetId !== id);
+    if (state.majorIndex >= state.majorQueue.length) {
+      state.majorIndex = Math.max(0, state.majorQueue.length - 1);
+    }
+    state.autoQueue = state.autoQueue.filter((item) => item.assetId !== id);
+    if (state.majorBatch && Array.isArray(state.majorBatch.itemIds)) {
+      if (state.majorBatch.itemIds.includes(id) && state.majorBatch.done < state.majorBatch.total) {
+        // Skip restored entries in the remaining batch sequence.
+        state.majorBatch.items = state.majorBatch.items.map((item) =>
+          item && item.assetId === id ? null : item
+        );
+      }
+    }
+    const tlAsset = activeTimelineAssetId();
+    if (tlAsset === id && state.timelineState) {
+      cancelActiveWork({ clearActive: false, collapse: true });
+      state.autoActive = null;
+    }
+    if (state.autoActive && state.autoActive.assetId === id && !state.timelineState) {
+      clearAutoTimer();
+      state.autoActive = null;
+    }
+    if (state.alert && (state.alert.majorAssetId === id || (state.alert.asset && state.alert.asset.id === id))) {
+      state.alert = null;
+      state.islandExpanded = false;
+      state.detailsOpen = false;
+      clearBodyContent();
+    }
+    state.majorRenderSig = '';
+  }
+
+  function handleRestoreAllCityState() {
+    state.cardSuppressed = false;
+    state.majorQueue = [];
+    state.majorIndex = 0;
+    state.heldAssetIds.clear();
+    state.majorRenderSig = '';
+    state.majorPendingAlarm = false;
+    state.majorBatch = null;
+    state.autoQueue = [];
+    state.autoActive = null;
+    state.autoSweep = { active: false, total: 0, done: 0, healed: 0 };
+    state.lastResult = null;
+    state.lastEvaluation = null;
+    state.lastBatchResult = null;
+    state.lastExecution = null;
+    clearVignette();
+    cancelActiveWork({ clearActive: true });
+    resetToCompactForStatus();
+    resetToHealthyIdle();
+  }
+
+  function handleEmptyCityBatch() {
+    if (state.timelineState) return;
+    state.majorQueue = [];
+    state.majorIndex = 0;
+    state.autoQueue = [];
+    state.autoActive = null;
+    state.majorRenderSig = '';
+    state.majorPendingAlarm = false;
+    state.majorBatch = null;
+    state.heldAssetIds.clear();
+    if (!state.timelineState) {
+      state.autoSweep = { active: false, total: 0, done: 0, healed: 0 };
+      clearVignette();
+      resetToHealthyIdle();
+    }
+  }
+
+  function majorQueueSignature() {
+    return `${state.majorQueue.map((item) => item.assetId).join(',')}|${state.majorIndex}`;
+  }
+
+  function cycleMajor(delta) {
+    if (!state.majorQueue.length || state.majorQueue.length < 2) return;
+    const len = state.majorQueue.length;
+    state.majorIndex = ((state.majorIndex + Number(delta || 0)) % len + len) % len;
+    state.majorRenderSig = '';
+    pumpCityQueues();
+  }
+
+  function autoProgressText(item) {
+    if (!state.autoSweep.active || state.autoSweep.total <= 1) return '';
+    const total = Math.max(
+      state.autoSweep.total,
+      state.autoSweep.done + 1 + state.autoQueue.length
+    );
+    const index = Math.min(total, state.autoSweep.done + 1);
+    const name = String((item.asset && item.asset.name) || item.assetId || 'Asset');
+    return `CITY-WIDE AUTO-HEAL · ${index}/${total} · ${name}`;
+  }
+
+  function showCityAutonomousAlert(item) {
+    const result = item.result || {};
+    const action = item.action || result.primary_action || {};
+    const snapshot = item.snapshot || null;
+    const key = `${String(result.evaluation_id || '')}:${String(action.action_id || '')}:${item.assetId}`;
     const tone = alertTone(action);
     const steps = actionSteps(action, result);
-    const isNew = !state.alert || state.alert.key !== key;
     clearAutoTimer();
     clearTimelineTimers();
     state.timelineToken += 1;
     state.timelineState = null;
     state.activeStatus = null;
     state.detailsOpen = false;
+    state.majorRenderSig = '';
+    const progressText = autoProgressText(item);
     state.alert = {
       result,
       action,
       key,
-      mode,
+      mode: 'autonomous',
       tone,
       steps,
       snapshot,
-      banner: buildAlertBanner(result, action, snapshot)
+      banner: buildAlertBanner(result, action, snapshot),
+      asset: item.asset,
+      autoItem: item,
+      progressText
     };
-    state.islandState = mode === 'approval_required' ? 'approval_required' : 'auto_executing';
-    state.phase = mode === 'approval_required' ? 'APPROVAL_REQUIRED' : 'AUTO_EXECUTING';
+    state.islandState = 'auto_executing';
+    state.phase = 'AUTO_EXECUTING';
     state.tone = tone;
     state.islandExpanded = true;
     updateIslandHeader();
@@ -1541,24 +1970,378 @@
       steps,
       statuses: ['pending', 'pending', 'pending'],
       snapshot,
-      note: mode === 'approval_required'
-        ? 'HIGH-VOLTAGE SWITCHING · OPERATOR APPROVAL REQUIRED'
-        : 'AUTONOMOUS RESPONSE · NO OPERATOR APPROVAL REQUIRED',
-      showApprovalButtons: mode === 'approval_required'
+      banner: state.alert.banner,
+      progressText,
+      note: 'AUTONOMOUS RESPONSE · NO OPERATOR APPROVAL REQUIRED',
+      showApprovalButtons: false
     });
-    if (isNew) {
-      pulseVignette(tone);
+    pulseVignette(tone);
+    playAlertSound(action);
+    const scheduledKey = key;
+    const scheduledItem = item;
+    state.autoTimer = window.setTimeout(() => {
+      state.autoTimer = 0;
+      if (state.status !== 'live') return;
+      if (!state.alert || state.alert.key !== scheduledKey) return;
+      if (state.islandState !== 'auto_executing') return;
+      if (!state.autoActive || state.autoActive !== scheduledItem) return;
+      startExecutionTimeline(action, false, result, { autoItem: scheduledItem });
+    }, ALERT_BEAT_MS);
+  }
+
+  function showMajorAlert(item, options) {
+    if (!item) return;
+    const opts = options && typeof options === 'object' ? options : {};
+    const result = item.result || {};
+    const action = item.action || result.primary_action || {};
+    const snapshot = item.snapshot || null;
+    const asset = item.asset || resolveAssetMetaForResult(result, snapshot, action);
+    const tone = alertTone(action);
+    const steps = actionSteps(action, result);
+    const key = `${String(result.evaluation_id || '')}:${String(action.action_id || '')}:${item.assetId}`;
+    clearAutoTimer();
+    clearTimelineTimers();
+    state.timelineToken += 1;
+    state.timelineState = null;
+    state.activeStatus = null;
+    state.detailsOpen = false;
+    state.alert = {
+      result,
+      action,
+      key,
+      mode: 'approval_required',
+      tone,
+      steps,
+      snapshot,
+      banner: buildAlertBanner(result, action, snapshot),
+      asset,
+      majorAssetId: item.assetId,
+      majorItem: item
+    };
+    state.islandState = 'approval_required';
+    state.phase = 'APPROVAL_REQUIRED';
+    state.tone = tone;
+    state.islandExpanded = true;
+    state.majorRenderSig = majorQueueSignature();
+    updateIslandHeader();
+    const total = state.majorQueue.length;
+    const index = Math.max(0, Math.min(state.majorIndex, Math.max(0, total - 1)));
+    renderExpandedAlert({
+      result,
+      action,
+      tone,
+      steps,
+      statuses: ['pending', 'pending', 'pending'],
+      snapshot,
+      banner: state.alert.banner,
+      note: 'HIGH-VOLTAGE SWITCHING · OPERATOR APPROVAL REQUIRED',
+      targetAsset: asset,
+      queueControls: total >= 2
+        ? {
+            index,
+            total,
+            onPrev: () => cycleMajor(-1),
+            onNext: () => cycleMajor(1)
+          }
+        : null,
+      showApprovalButtons: true,
+      approveAllCount: total >= 2 ? total : 0,
+      onLocate: () => {
+        const mapApi = window.GRIDMIND_MAP;
+        if (mapApi && typeof mapApi.focusAssetById === 'function') {
+          try {
+            mapApi.focusAssetById(item.assetId, { select: false });
+          } catch (error) {
+            // Locate camera movement is best-effort.
+          }
+        }
+      },
+      onExecute: ({ execute }) => {
+        if (execute.disabled) return;
+        execute.disabled = true;
+        const approveAllBtn = document.getElementById('gridmindApproveAllBtn');
+        if (approveAllBtn) approveAllBtn.disabled = true;
+        const holdBtn = document.getElementById('gridmindHoldBtn');
+        if (holdBtn) holdBtn.disabled = true;
+        startExecutionTimeline(action, true, result, {
+          majorItem: item,
+          batchApproveAll: false
+        });
+      },
+      onApproveAll: () => startApproveAllMajor(),
+      onHold: () => holdFocusedMajor(item.assetId)
+    });
+    if (opts.sound) {
+      pulseVignette('critical');
       playAlertSound(action);
     }
-    if (mode === 'autonomous') {
-      const scheduledKey = key;
-      state.autoTimer = window.setTimeout(() => {
-        state.autoTimer = 0;
-        if (state.status !== 'live') return;
-        if (!state.alert || state.alert.key !== scheduledKey) return;
-        if (state.islandState !== 'auto_executing') return;
-        startExecutionTimeline(action, false, result);
-      }, ALERT_BEAT_MS);
+  }
+
+  function holdFocusedMajor(assetId) {
+    const id = String(assetId || '');
+    if (!id) return false;
+    const index = state.majorQueue.findIndex((item) => item.assetId === id);
+    if (index >= 0) state.majorQueue.splice(index, 1);
+    state.heldAssetIds.add(id);
+    if (state.majorIndex >= state.majorQueue.length) {
+      state.majorIndex = Math.max(0, state.majorQueue.length - 1);
+    }
+    state.majorRenderSig = '';
+    clearVignette();
+    state.alert = null;
+    state.islandExpanded = false;
+    state.detailsOpen = false;
+    clearBodyContent();
+    if (state.islandState === 'approval_required') {
+      state.islandState = 'idle';
+      state.phase = 'IDLE';
+      state.tone = 'neutral';
+    }
+    if (state.autoQueue.length > 0 || state.autoActive || state.majorQueue.length > 0) {
+      pumpCityQueues();
+    } else {
+      resetToHealthyIdle();
+    }
+    return true;
+  }
+
+  function startApproveAllMajor() {
+    if (state.status !== 'live' || state.timelineState) return;
+    if (state.majorBatch && state.majorBatch.active) return;
+    const items = state.majorQueue.slice();
+    if (items.length < 2) return;
+    state.majorBatch = {
+      active: true,
+      total: items.length,
+      done: 0,
+      itemIds: items.map((item) => item.assetId),
+      items
+    };
+    state.majorPendingAlarm = false;
+    state.majorRenderSig = '';
+    startNextMajorBatchItem();
+  }
+
+  function startNextMajorBatchItem() {
+    if (!state.majorBatch || !state.majorBatch.active) return;
+    if (state.timelineState) return;
+    const batch = state.majorBatch;
+    if (batch.done >= batch.items.length) {
+      finishMajorBatch();
+      return;
+    }
+    let item = batch.items[batch.done];
+    while (!item && batch.done < batch.items.length) {
+      batch.done += 1;
+      item = batch.items[batch.done];
+    }
+    if (!item) {
+      finishMajorBatch();
+      return;
+    }
+    state.activeStatus = null;
+    startExecutionTimeline(item.action, true, item.result, {
+      majorItem: item,
+      batchApproveAll: true
+    });
+  }
+
+  function finishMajorBatch() {
+    if (!state.majorBatch) return;
+    const batch = state.majorBatch;
+    state.majorBatch = null;
+    state.majorRenderSig = '';
+    if (state.majorQueue.length > 0 || state.autoQueue.length > 0) {
+      pumpCityQueues();
+      return;
+    }
+    const restored = Number(batch.total || 0);
+    state.activeStatus = {
+      label: `CITY-WIDE · ${restored} RESTORED`,
+      action: (state.alert && state.alert.action) || (state.activeStatus && state.activeStatus.action) || {},
+      execution: state.lastExecution || {},
+      result: state.lastEvaluation || null
+    };
+    state.alert = null;
+    state.islandExpanded = false;
+    state.detailsOpen = false;
+    clearBodyContent();
+    state.islandState = 'active_mitigation';
+    state.phase = 'ACTIVE_MITIGATION_PILL';
+    state.tone = 'emerald';
+    updateIslandHeader();
+    flushIslandLayout();
+  }
+
+  function pumpCityQueues() {
+    if (state.status !== 'live') return;
+    if (state.timelineState) return;
+    if (state.majorBatch && state.majorBatch.active) return;
+    if (state.autoActive) return;
+    if (state.autoQueue.length > 0) {
+      const item = state.autoQueue.shift();
+      state.autoActive = item;
+      state.majorRenderSig = '';
+      showCityAutonomousAlert(item);
+      return;
+    }
+    if (state.majorQueue.length > 0) {
+      if (state.majorIndex < 0 || state.majorIndex >= state.majorQueue.length) {
+        state.majorIndex = 0;
+      }
+      const item = state.majorQueue[state.majorIndex];
+      const signature = majorQueueSignature();
+      const sameShown = Boolean(
+        state.islandState === 'approval_required' &&
+        state.alert &&
+        state.alert.majorAssetId === item.assetId &&
+        state.majorRenderSig === signature
+      );
+      if (sameShown) return;
+      const sound = state.majorPendingAlarm;
+      state.majorPendingAlarm = false;
+      showMajorAlert(item, { sound });
+      return;
+    }
+    if (state.islandState === 'approval_required' || state.islandState === 'auto_executing') {
+      state.alert = null;
+      resetToHealthyIdle();
+    }
+  }
+
+  function handleBatchEvaluation(results, snapshotById, activeFaultIds) {
+    const list = Array.isArray(results)
+      ? results.filter((item) => item && typeof item === 'object')
+      : [];
+    const activeIds = activeFaultIds instanceof Set ? activeFaultIds : new Set();
+    const resultAssetIds = new Set();
+    list.forEach((result) => {
+      const id = String(result.asset_id || '');
+      if (id) resultAssetIds.add(id);
+    });
+    const timelineAsset = activeTimelineAssetId();
+    state.majorQueue = state.majorQueue.filter((item) => {
+      if (!item || !item.assetId) return false;
+      if (item.assetId === timelineAsset) return true;
+      if (state.majorBatch && state.majorBatch.itemIds && state.majorBatch.itemIds.includes(item.assetId)) {
+        return true;
+      }
+      return activeIds.has(item.assetId);
+    });
+    if (state.majorIndex >= state.majorQueue.length) {
+      state.majorIndex = Math.max(0, state.majorQueue.length - 1);
+    }
+    if (
+      state.alert &&
+      state.alert.majorAssetId &&
+      !state.majorQueue.some((item) => item.assetId === state.alert.majorAssetId) &&
+      !state.timelineState
+    ) {
+      state.alert = null;
+    }
+    state.autoQueue = state.autoQueue.filter(
+      (item) => item && (activeIds.has(item.assetId) || item.assetId === timelineAsset)
+    );
+
+    const newMajors = [];
+    const newAutos = [];
+    let gapResult = null;
+    let onlyGapResults = list.length > 0;
+    list.forEach((result) => {
+      const assetId = String(result.asset_id || '');
+      if (!assetId) return;
+      const detectedAction = result.detected === true && result.primary_action && typeof result.primary_action === 'object';
+      if (detectedAction) onlyGapResults = false;
+      if (result.gap_diagnostic && result.gap_diagnostic.unhandled_gap === true && !gapResult) {
+        gapResult = result;
+      }
+      if (!detectedAction) return;
+      const action = result.primary_action;
+      const mode = normalizeExecutionMode(action);
+      const requiresApproval = mode === 'approval_required' || action.requires_operator_approval === true;
+      const snapshot = snapshotById.get(assetId) || null;
+      const asset = resolveAssetMetaForResult(result, snapshot, action);
+      if (requiresApproval) {
+        if (state.heldAssetIds.has(assetId)) return;
+        if (state.majorBatch && state.majorBatch.itemIds && state.majorBatch.itemIds.includes(assetId)) {
+          return;
+        }
+        const existing = state.majorQueue.find((item) => item.assetId === assetId);
+        if (existing) {
+          if (snapshot) existing.snapshot = snapshot;
+          return;
+        }
+        if (timelineAsset === assetId) return;
+        removeAutoForAsset(assetId);
+        const item = {
+          assetId,
+          asset,
+          result,
+          action,
+          snapshot,
+          banner: buildAlertBanner(result, action, snapshot),
+          queuedAt: Date.now()
+        };
+        state.majorQueue.push(item);
+        newMajors.push(item);
+        return;
+      }
+      if (state.heldAssetIds.has(assetId)) return;
+      if (state.majorQueue.some((item) => item.assetId === assetId)) return;
+      if (state.autoQueue.some((item) => item.assetId === assetId)) return;
+      if (state.autoActive && state.autoActive.assetId === assetId) return;
+      if (timelineAsset === assetId) return;
+      if (state.majorBatch && state.majorBatch.itemIds && state.majorBatch.itemIds.includes(assetId)) {
+        return;
+      }
+      newAutos.push({
+        assetId,
+        asset,
+        result,
+        action,
+        snapshot,
+        banner: buildAlertBanner(result, action, snapshot),
+        queuedAt: Date.now()
+      });
+    });
+
+    if (newAutos.length) {
+      if (!state.autoSweep.active) {
+        state.autoSweep = {
+          active: true,
+          total: newAutos.length,
+          done: 0,
+          healed: 0
+        };
+      } else {
+        const existingProgress = Math.max(
+          state.autoSweep.total,
+          state.autoSweep.done + (state.autoActive ? 1 : 0) + state.autoQueue.length
+        );
+        state.autoSweep.total = existingProgress + newAutos.length;
+      }
+      newAutos.forEach((item) => state.autoQueue.push(item));
+    }
+    if (newMajors.length) {
+      state.majorPendingAlarm = true;
+      if (state.islandState === 'approval_required' && !state.timelineState && !state.autoActive) {
+        state.majorRenderSig = '';
+      }
+    }
+
+    if (!state.timelineState) {
+      const hasQueues = state.autoQueue.length > 0 || Boolean(state.autoActive) || state.majorQueue.length > 0;
+      if (!hasQueues) {
+        if (gapResult && onlyGapResults) {
+          showGapAlert(gapResult);
+          return;
+        }
+        state.majorPendingAlarm = false;
+        state.majorRenderSig = '';
+        resetToHealthyIdle();
+        return;
+      }
+      pumpCityQueues();
     }
   }
 
@@ -1602,42 +2385,38 @@
     flushIslandLayout();
   }
 
-  function handleEvaluation(result, snapshot) {
-    if (!result || result.ok === false) {
-      resetToHealthyIdle();
-      return;
-    }
-    const evaluationKey = `${String(result.evaluation_id || '')}:${
-      result.primary_action ? String(result.primary_action.action_id || '') : 'none'
-    }`;
-    if (state.cardSuppressed) {
-      if (!state.activeStatus) {
-        resetToHealthyIdle();
-      } else if (!state.islandExpanded) {
-        resetToHealthyIdle();
-      }
-      return;
-    }
-    if (result.detected === true && result.primary_action) {
-      if (state.alert && state.alert.key === evaluationKey) return;
-      showActionAlert(result, snapshot);
-      return;
-    }
-    if (result.gap_diagnostic && result.gap_diagnostic.unhandled_gap === true) {
-      showGapAlert(result);
-      return;
-    }
-    resetToHealthyIdle();
-  }
-
   // ───────────────────────────────────────────────────────────────────────────
   // Execution choreography · 3-step timeline synced to island, map & SCADA
   // ───────────────────────────────────────────────────────────────────────────
+  function queuedExecutionItems() {
+    const items = [];
+    state.majorQueue.forEach((item) => { if (item) items.push(item); });
+    state.autoQueue.forEach((item) => { if (item) items.push(item); });
+    if (state.autoActive) items.push(state.autoActive);
+    if (state.majorBatch && Array.isArray(state.majorBatch.items)) {
+      state.majorBatch.items.forEach((item) => { if (item) items.push(item); });
+    }
+    if (state.alert && state.alert.majorItem) items.push(state.alert.majorItem);
+    if (state.alert && state.alert.autoItem) items.push(state.alert.autoItem);
+    return items;
+  }
+
   function collectAction(actionId) {
+    if (actionId) {
+      const foundItem = queuedExecutionItems().find(
+        (item) => item.action && String(item.action.action_id || '') === String(actionId)
+      );
+      if (foundItem) return foundItem.action;
+    }
     const evaluation = state.lastEvaluation;
     if (!evaluation) return null;
     const all = [];
     if (evaluation.primary_action) all.push(evaluation.primary_action);
+    if (Array.isArray(evaluation.results)) {
+      evaluation.results.forEach((item) => {
+        if (item && item.primary_action) all.push(item.primary_action);
+      });
+    }
     if (Array.isArray(evaluation.recommended_actions)) {
       evaluation.recommended_actions.forEach((item) => {
         if (item && typeof item === 'object') all.push(item);
@@ -1792,9 +2571,47 @@
     if (!tl) return;
     const execution = tl.execution || {};
     const action = tl.action || {};
+    const ctx = tl.ctx && typeof tl.ctx === 'object' ? tl.ctx : {};
     state.lastExecution = execution;
+    let activeLabel = activeLabelFor(action, execution);
+    let batchShouldContinue = false;
+    let batchFinished = false;
+
+    if (ctx.autoItem) {
+      const item = ctx.autoItem;
+      if (state.autoSweep.active) {
+        state.autoSweep.done += 1;
+        state.autoSweep.healed += 1;
+      }
+      if (state.autoActive && state.autoActive.assetId === item.assetId) {
+        state.autoActive = null;
+      }
+      if (state.autoSweep.healed >= 2) {
+        activeLabel = `CITY-WIDE · ${state.autoSweep.healed} HEALED`;
+      }
+    }
+
+    if (ctx.majorItem) {
+      const item = ctx.majorItem;
+      const idx = state.majorQueue.findIndex((entry) => entry.assetId === item.assetId);
+      if (idx >= 0) state.majorQueue.splice(idx, 1);
+      if (state.majorIndex >= state.majorQueue.length) {
+        state.majorIndex = Math.max(0, state.majorQueue.length - 1);
+      }
+      state.majorRenderSig = '';
+    }
+
+    if (ctx.batchApproveAll && state.majorBatch) {
+      state.majorBatch.done += 1;
+      if (state.majorBatch.done >= state.majorBatch.total) {
+        batchFinished = true;
+        activeLabel = `CITY-WIDE · ${state.majorBatch.total} RESTORED`;
+      }
+      batchShouldContinue = !batchFinished;
+    }
+
     state.activeStatus = {
-      label: activeLabelFor(action, execution),
+      label: activeLabel,
       action,
       execution,
       result: tl.evaluation || state.lastEvaluation || null
@@ -1810,51 +2627,137 @@
     updateIslandHeader();
     flushIslandLayout();
     playSuccessSound();
+
+    if (ctx.autoItem) {
+      if (state.autoQueue.length > 0) {
+        pumpCityQueues();
+        return;
+      }
+      state.autoSweep.active = false;
+      if (state.majorQueue.length > 0) {
+        pumpCityQueues();
+        return;
+      }
+      return;
+    }
+
+    if (ctx.batchApproveAll && state.majorBatch) {
+      if (batchShouldContinue) {
+        startNextMajorBatchItem();
+        return;
+      }
+      if (batchFinished) {
+        finishMajorBatch();
+        return;
+      }
+    }
+
+    if (ctx.majorItem && !ctx.batchApproveAll) {
+      if (state.majorQueue.length > 0) {
+        pumpCityQueues();
+        return;
+      }
+      if (state.autoQueue.length > 0 || state.autoActive) {
+        pumpCityQueues();
+      }
+    }
   }
 
-  function showExecutionError(token, action, result, responseData) {
+  function showExecutionError(token, action, result, responseData, ctx) {
     if (token !== state.timelineToken) return;
-    const evaluation = state.lastEvaluation || {};
+    const context = ctx && typeof ctx === 'object' ? ctx : {};
     const mode = normalizeExecutionMode(action);
     const errorText = responseData && responseData.error
       ? String(responseData.error)
       : 'Execution request failed — bridge unreachable or rejected.';
+    const snapshot = (context.autoItem && context.autoItem.snapshot) ||
+      (context.majorItem && context.majorItem.snapshot) ||
+      currentSnapshot();
     state.timelineState = null;
+    if (context.autoItem) {
+      if (state.autoActive && state.autoActive.assetId === context.autoItem.assetId) {
+        state.autoActive = null;
+      }
+      state.autoSweep.active = false;
+      state.heldAssetIds.add(context.autoItem.assetId);
+    }
+    if (context.batchApproveAll) {
+      state.majorBatch = null;
+      state.majorRenderSig = '';
+    }
     state.islandState = mode === 'approval_required' ? 'approval_required' : 'alert';
     state.phase = 'ALERT';
     state.tone = alertTone(action);
     state.islandExpanded = true;
     updateIslandHeader();
+    if (mode === 'approval_required') {
+      const majorItem = context.majorItem || (state.alert && state.alert.majorItem) || null;
+      renderExpandedAlert({
+        result,
+        action,
+        tone: state.tone,
+        steps: actionSteps(action, result),
+        statuses: ['pending', 'pending', 'pending'],
+        snapshot,
+        banner: buildAlertBanner(result, action, snapshot),
+        note: 'EXECUTION BLOCKED',
+        error: errorText,
+        targetAsset: majorItem ? majorItem.asset : null,
+        showApprovalButtons: true,
+        onExecute: ({ execute }) => {
+          if (execute.disabled) return;
+          execute.disabled = true;
+          startExecutionTimeline(action, true, result, {
+            majorItem,
+            batchApproveAll: false
+          });
+        },
+        onHold: () => holdFocusedMajor(majorItem ? majorItem.assetId : '')
+      });
+      return;
+    }
     renderExpandedAlert({
       result,
       action,
       tone: state.tone,
       steps: actionSteps(action, result),
       statuses: ['pending', 'pending', 'pending'],
-      snapshot: currentSnapshot(),
-      banner: buildAlertBanner(result, action, currentSnapshot()),
+      snapshot,
+      banner: buildAlertBanner(result, action, snapshot),
       note: 'EXECUTION BLOCKED',
       error: errorText,
-      showApprovalButtons: mode === 'approval_required',
-      showErrorHold: mode !== 'approval_required'
+      showApprovalButtons: false,
+      showErrorHold: true
     });
   }
 
-  async function startExecutionTimeline(action, approved, evaluationArg) {
+  async function startExecutionTimeline(action, approved, evaluationArg, contextArg) {
     if (state.status !== 'live' || !action) return null;
+    const context = contextArg && typeof contextArg === 'object' ? contextArg : {};
     const evaluation = evaluationArg && typeof evaluationArg === 'object'
       ? evaluationArg
       : (state.lastEvaluation || {});
     const mode = normalizeExecutionMode(action);
     const steps = actionSteps(action, evaluation);
     const tone = alertTone(action);
-    const snapshot = currentSnapshot();
+    const snapshot =
+      (context.autoItem && context.autoItem.snapshot) ||
+      (context.majorItem && context.majorItem.snapshot) ||
+      (state.alert && state.alert.snapshot) ||
+      currentSnapshot();
+    const sameAlert = Boolean(
+      state.alert &&
+      state.alert.action === action &&
+      ((!context.autoItem) || state.alert.autoItem === context.autoItem) &&
+      ((!context.majorItem) || state.alert.majorItem === context.majorItem)
+    );
     clearAutoTimer();
     clearTimelineTimers();
     const token = ++state.timelineToken;
     const startedAt = performance.now();
+    const progressText = context.autoItem ? autoProgressText(context.autoItem) : '';
 
-    if (!state.alert || state.alert.action !== action) {
+    if (!sameAlert) {
       state.alert = {
         result: evaluation,
         action,
@@ -1863,8 +2766,15 @@
         tone,
         steps,
         snapshot,
-        banner: buildAlertBanner(evaluation, action, snapshot)
+        banner: buildAlertBanner(evaluation, action, snapshot),
+        asset: context.autoItem ? context.autoItem.asset : context.majorItem ? context.majorItem.asset : null,
+        majorAssetId: context.majorItem ? context.majorItem.assetId : null,
+        majorItem: context.majorItem || null,
+        autoItem: context.autoItem || null,
+        progressText
       };
+    } else if (progressText) {
+      state.alert.progressText = progressText;
     }
     state.timelineState = {
       token,
@@ -1876,7 +2786,8 @@
       noteEl: null,
       statuses: ['active', 'pending', 'pending'],
       telemetryRamped: false,
-      finishTelemetryRamp: null
+      finishTelemetryRamp: null,
+      ctx: context
     };
     state.islandState = 'step_timeline';
     state.phase = 'STEP_TIMELINE';
@@ -1892,13 +2803,14 @@
       statuses: ['active', 'pending', 'pending'],
       snapshot,
       banner: state.alert.banner,
+      progressText: state.alert.progressText || '',
       note: 'EXECUTING · STEP 1 OF 3'
     });
 
     const response = await requestExecute(action, approved, evaluation);
     if (token !== state.timelineToken) return response && response.data ? response.data : null;
     if (!response || !response.ok || !response.data || response.data.ok !== true || response.data.executed !== true) {
-      showExecutionError(token, action, evaluation, response && response.data);
+      showExecutionError(token, action, evaluation, response && response.data, context);
       return response && response.data ? response.data : null;
     }
     const execution = response.data;
@@ -1970,6 +2882,9 @@
   }
 
   function holdAlert() {
+    if (state.alert && state.alert.majorAssetId) {
+      return holdFocusedMajor(state.alert.majorAssetId);
+    }
     if (!state.alert) return false;
     state.cardSuppressed = true;
     clearVignette();
@@ -1983,7 +2898,16 @@
       collapseActiveDetails();
       return true;
     }
-    if (state.alert || state.islandState === 'gap' || state.islandState === 'approval_required' || state.islandState === 'auto_executing' || state.islandState === 'step_timeline') {
+    if (state.islandState === 'gap') {
+      state.alert = null;
+      state.islandExpanded = false;
+      state.detailsOpen = false;
+      clearBodyContent();
+      resetToHealthyIdle();
+      pumpCityQueues();
+      return true;
+    }
+    if (state.alert || state.islandState === 'approval_required' || state.islandState === 'auto_executing' || state.islandState === 'step_timeline') {
       return holdAlert();
     }
     if (state.activeStatus) return true;
@@ -1992,6 +2916,30 @@
 
   async function approveAction(actionId) {
     if (state.status !== 'live') return null;
+    const item = queuedExecutionItems().find(
+      (entry) => entry.action && String(entry.action.action_id || '') === String(actionId || '')
+    );
+    if (item && item.action && item.action.action_id && item.action.action_type) {
+      const mode = normalizeExecutionMode(item.action);
+      return startExecutionTimeline(item.action, mode === 'approval_required', item.result, {
+        majorItem: mode === 'approval_required' ? item : null,
+        autoItem: mode === 'autonomous' ? item : null,
+        batchApproveAll: false
+      });
+    }
+    const results = state.lastBatchResult && Array.isArray(state.lastBatchResult.results)
+      ? state.lastBatchResult.results
+      : [];
+    const found = results.find(
+      (entry) =>
+        entry &&
+        entry.primary_action &&
+        String(entry.primary_action.action_id || '') === String(actionId || '')
+    );
+    if (found) {
+      const mode = normalizeExecutionMode(found.primary_action);
+      return startExecutionTimeline(found.primary_action, mode === 'approval_required', found);
+    }
     const action = collectAction(actionId);
     if (!action || !action.action_id || !action.action_type) return null;
     const evaluation = state.lastEvaluation || {};
@@ -2136,31 +3084,54 @@
       }
       setOfflinePopoverVisible(false);
     });
+    window.addEventListener('gridmind:fault-changed', (event) => {
+      const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
+      const type = String(detail.type || '');
+      const assetId = detail.assetId ? String(detail.assetId) : '';
+      if (type === 'restore-all') {
+        handleRestoreAllCityState();
+        return;
+      }
+      if (type === 'restore') {
+        if (assetId) {
+          removeAssetFromCityQueues(assetId);
+          state.heldAssetIds.delete(assetId);
+        }
+        state.cardSuppressed = false;
+        if (state.status === 'live') evaluateNow();
+        return;
+      }
+      if (type === 'trigger') {
+        if (assetId) {
+          state.heldAssetIds.delete(assetId);
+          removeAssetFromCityQueues(assetId);
+        }
+        state.cardSuppressed = false;
+        if (state.status === 'live') {
+          if (state.islandState === 'gap') {
+            state.alert = null;
+            state.islandExpanded = false;
+            state.detailsOpen = false;
+            clearBodyContent();
+            state.islandState = 'idle';
+            state.phase = 'IDLE';
+            state.tone = 'neutral';
+            updateIslandHeader();
+          }
+          evaluateNow();
+        }
+        return;
+      }
+    });
     window.addEventListener('gridmind:chaoschange', (event) => {
       const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
       const type = String(detail.type || '');
-      if (type === 'restore') {
-        state.cardSuppressed = false;
-        clearVignette();
-        cancelActiveWork({ clearActive: true });
-        resetToCompactForStatus();
-        return;
-      }
       if (type === 'mitigation') {
         // Internal map/telemetry synchronization; keep timeline/active pill intact.
         return;
       }
-      if (type === 'trigger') {
-        state.cardSuppressed = false;
-        clearVignette();
-        cancelActiveWork({ clearActive: true });
-        if (state.status === 'live') {
-          state.islandState = 'idle';
-          state.phase = 'IDLE';
-          state.tone = 'neutral';
-          updateIslandHeader();
-          resetAndEvaluate();
-        }
+      if (type === 'restore' || type === 'trigger') {
+        // Dedicated fault-changed events drive city-wide queue synchronization.
         return;
       }
       if (type === 'transition') {
@@ -2172,23 +3143,39 @@
     });
     const mapApi = window.GRIDMIND_MAP;
     if (mapApi && typeof mapApi.on === 'function') {
-      const onSelection = () => {
-        if (state.status === 'live') {
-          state.cardSuppressed = false;
-          evaluateNow();
-        }
+      const onSelection = (event) => {
+        if (state.status !== 'live') return;
+        const detail = event && typeof event === 'object' ? event : {};
+        const asset = detail.asset && typeof detail.asset === 'object' ? detail.asset : null;
+        const building = detail.building && typeof detail.building === 'object' ? detail.building : null;
+        const selectedId = String(
+          detail.assetId ||
+          detail.buildingId ||
+          (asset && asset.id) ||
+          (building && building.id) ||
+          ''
+        );
+        if (selectedId) state.heldAssetIds.delete(selectedId);
+        state.cardSuppressed = false;
+        evaluateNow();
+      };
+      const onPopupClose = () => {
+        if (state.status !== 'live') return;
+        state.cardSuppressed = false;
+        evaluateNow();
       };
       try {
         mapApi.on('assetselect', onSelection);
         mapApi.on('buildingselect', onSelection);
-        mapApi.on('popupclose', onSelection);
+        mapApi.on('popupclose', onPopupClose);
       } catch (error) {
         // Map event bus unavailable; chaos events still drive evaluation.
       }
     }
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && state.status === 'live' && state.lastEvaluation && state.lastEvaluation.detected) {
+      if (!document.hidden && state.status === 'live') {
         updateIslandHeader();
+        evaluateNow();
       }
     });
   }

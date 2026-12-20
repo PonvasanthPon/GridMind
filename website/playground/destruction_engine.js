@@ -1099,9 +1099,54 @@
     }
   }
 
+  function emitFaultChanged(type, targetId) {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('gridmind:fault-changed', {
+          detail: { type: String(type || ''), assetId: targetId ? String(targetId) : null }
+        })
+      );
+    } catch (error) {
+      // Event emission is best-effort and must never break the map.
+    }
+  }
+
   function mitigationFor(record) {
     if (!record) return null;
     return state.mitigations.get(String(record.targetId)) || record.mitigation || null;
+  }
+
+  const FULLY_MITIGATED_MODES = new Set([
+    'flisr_restored',
+    'hif_isolated',
+    'bess_relief',
+    'thermal_relief',
+    'harmonic_damped',
+    'ffr_stabilized',
+    'volt_var_boosted',
+    'fdi_lockout',
+    'ntl_inspection',
+    'm4_advisory'
+  ]);
+
+  function isRecordFullyMitigated(record) {
+    const mit = mitigationFor(record);
+    const mode = mit ? String(mit.mode || '') : '';
+    return FULLY_MITIGATED_MODES.has(mode);
+  }
+
+  function assetMetaForRecord(record) {
+    const target = resolveTargetById(record.targetId);
+    const subject = target && target.subject ? target.subject : {};
+    const rawTier = subject.graphTier !== undefined ? subject.graphTier : subject.tier;
+    const tier = rawTier !== undefined && rawTier !== null ? String(rawTier) : '';
+    return {
+      id: String(record.targetId),
+      name: String((target && target.name) || record.label || record.targetId),
+      type: String(subject.kind || (target && target.type) || record.suite || 'asset'),
+      tier,
+      suite: String(record.suite || (target && target.suite) || 'substation')
+    };
   }
 
   function buildAggregate(newShockwaves) {
@@ -1124,7 +1169,9 @@
         mitMode === 'harmonic_damped' ||
         mitMode === 'ffr_stabilized' ||
         mitMode === 'volt_var_boosted' ||
-        mitMode === 'fdi_lockout';
+        mitMode === 'fdi_lockout' ||
+        mitMode === 'ntl_inspection' ||
+        mitMode === 'm4_advisory';
       const appliedState = restored ? 'flisr_restored' : record.mode;
       if (!relieved) {
         impact.nodeIds.forEach((id) => bumpState(nodeStates, id, appliedState));
@@ -1430,6 +1477,7 @@
     const shockwaves = shockwavesForRecord(record);
     const summary = pushToMap({ shockwaves });
     emitChaosEvent('trigger', targetId);
+    emitFaultChanged('trigger', targetId);
 
     return {
       ok: true,
@@ -1483,6 +1531,7 @@
     }
     const summary = pushToMap({ clearShockwaves: false });
     emitChaosEvent('restore', targetId || null);
+    emitFaultChanged('restore', targetId || null);
     return {
       ok: true,
       restored,
@@ -1515,6 +1564,7 @@
     }
     const summary = pushToMap({ clearShockwaves: true });
     emitChaosEvent('restore', null);
+    emitFaultChanged('restore-all', null);
     return {
       ok: true,
       restored: true,
@@ -1664,6 +1714,18 @@
     state.mitigations.set(id, mitigation);
     const record = state.activeFaults.get(id);
     if (record) record.mitigation = mitigation;
+    const telem = TELEM();
+    if (telem && typeof telem.applyMitigation === 'function') {
+      try {
+        telem.applyMitigation(id, {
+          mode: 'm4_advisory',
+          inspection_flag: false,
+          work_order_id: mitigation.work_order_id
+        });
+      } catch (error) {
+        console.warn('[GRIDMIND] M4 advisory overlay failed', error);
+      }
+    }
     const summary = pushToMap({});
     emitChaosEvent('mitigation', id);
     return { ok: true, mode: 'm4_advisory', targetId: id, summary };
@@ -1764,6 +1826,95 @@
 
   function clampNum(value, lo, hi) {
     return Math.max(lo, Math.min(hi, value));
+  }
+
+  function getCitySummary() {
+    let mitigatedCount = 0;
+    let unmitigatedCount = 0;
+    state.activeFaults.forEach((record) => {
+      if (isRecordFullyMitigated(record)) mitigatedCount += 1;
+      else unmitigatedCount += 1;
+    });
+    const summary = state.lastSummary || {};
+    return {
+      activeFaultCount: state.activeFaults.size,
+      unmitigatedCount,
+      mitigatedCount,
+      totalHomesDark: Number(summary.blackedOutHomeCount || 0),
+      faultedAssetIds: Array.from(state.activeFaults.keys()).map((id) => String(id))
+    };
+  }
+
+  function getActiveTelemetrySnapshots() {
+    const snapshots = [];
+    const targetIds = Array.from(state.activeFaults.keys()).sort();
+    const telemetry = TELEM();
+    targetIds.forEach((targetId) => {
+      const record = state.activeFaults.get(targetId);
+      if (!record || isRecordFullyMitigated(record)) return;
+      if (!telemetry || typeof telemetry.getSnapshotForAssetId !== 'function') return;
+      let snapshot = null;
+      try {
+        snapshot = telemetry.getSnapshotForAssetId(targetId);
+      } catch (error) {
+        snapshot = null;
+      }
+      if (!snapshot || typeof snapshot !== 'object') return;
+      const recordImpact = record.impact || computeImpactForRecord(record);
+      record.impact = recordImpact;
+      const blackoutMode = String(record.mode || '') === 'blackout';
+      const nodeIds = recordImpact && recordImpact.nodeIds ? recordImpact.nodeIds : null;
+      const homeIds = recordImpact && recordImpact.homeIds ? recordImpact.homeIds : null;
+      const affectedNodes = blackoutMode && nodeIds && typeof nodeIds.size === 'number'
+        ? nodeIds.size
+        : 0;
+      const affectedHomes = blackoutMode && homeIds && typeof homeIds.size === 'number'
+        ? homeIds.size
+        : 0;
+      const rawTopology = snapshot.topology && typeof snapshot.topology === 'object'
+        ? snapshot.topology
+        : {};
+      const rawMetrics = snapshot.metrics && typeof snapshot.metrics === 'object'
+        ? snapshot.metrics
+        : {};
+      const candidateTies = Array.isArray(rawTopology.candidate_ties)
+        ? rawTopology.candidate_ties.filter((item) => typeof item === 'string').slice(0, 8)
+        : [];
+      const topology = {
+        downstream_nodes: Number.isFinite(Number(rawTopology.downstream_nodes))
+          ? Number(rawTopology.downstream_nodes)
+          : 0,
+        downstream_edges: Number.isFinite(Number(rawTopology.downstream_edges))
+          ? Number(rawTopology.downstream_edges)
+          : 0,
+        downstream_homes: Number.isFinite(Number(rawTopology.downstream_homes))
+          ? Number(rawTopology.downstream_homes)
+          : 0,
+        affected_nodes: affectedNodes,
+        affected_homes_dark: affectedHomes,
+        candidate_ties: candidateTies
+      };
+      const rawHistory = snapshot.history && typeof snapshot.history === 'object'
+        ? snapshot.history
+        : {};
+      const item = {
+        asset_id: String(snapshot.asset_id || targetId),
+        suite: String(snapshot.suite || record.suite || 'substation'),
+        timestamp_ms: Number.isFinite(Number(snapshot.timestamp_ms))
+          ? Number(snapshot.timestamp_ms)
+          : Date.now(),
+        metrics: { ...rawMetrics },
+        topology,
+        history: { ...rawHistory },
+        asset: assetMetaForRecord(record)
+      };
+      const rated = Number(snapshot.rated_mva);
+      const kv = Number(snapshot.nominal_kv);
+      if (Number.isFinite(rated) && rated > 0) item.rated_mva = rated;
+      if (Number.isFinite(kv) && kv > 0) item.nominal_kv = kv;
+      snapshots.push(item);
+    });
+    return snapshots;
   }
 
   function getDamageState() {
@@ -2068,6 +2219,8 @@
     restoreSelected,
     restoreAll,
     getDamageState,
+    getCitySummary,
+    getActiveTelemetrySnapshots,
     openForSelection,
     closeDock,
     refreshImpact,

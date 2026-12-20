@@ -4103,6 +4103,69 @@
     return buildNumericalSnapshot(state.sim);
   }
 
+  function getLiveSnapshot() {
+    return getCurrentTelemetrySnapshot();
+  }
+
+  function resolveInfoForAssetId(rawId) {
+    const id = String(rawId || '');
+    if (!id) return null;
+    const connector = CONNECTOR();
+    if (connector && typeof connector.getBuildingInfoById === 'function') {
+      try {
+        const buildingInfo = connector.getBuildingInfoById(id);
+        if (buildingInfo) {
+          const info = resolveSelection({ building: buildingInfo });
+          if (info) return info;
+        }
+      } catch (error) {
+        // Fall through to the map asset index.
+      }
+    }
+    const mapApi = window.GRIDMIND_MAP;
+    if (mapApi && typeof mapApi.getAsset === 'function') {
+      try {
+        const asset = mapApi.getAsset(id);
+        if (asset) {
+          const info = resolveSelection({ asset });
+          if (info) return info;
+        }
+      } catch (error) {
+        // Fall through to the topology node index.
+      }
+    }
+    const topo = TOPO();
+    if (topo && typeof topo.getNode === 'function') {
+      try {
+        const node = topo.getNode(id);
+        if (node) {
+          const info = resolveSelection({ asset: node });
+          if (info) return info;
+        }
+      } catch (error) {
+        // Unknown identifiers simply produce no snapshot.
+      }
+    }
+    return null;
+  }
+
+  function getSnapshotForAssetId(rawId) {
+    const id = String(rawId || '');
+    if (!id) return null;
+    // Prefer the open live simulator so charts and the city-wide scan stay in sync.
+    if (state.open && state.sim && String(state.sim.id) === id) {
+      return buildNumericalSnapshot(state.sim);
+    }
+    const info = resolveInfoForAssetId(id);
+    if (!info) return null;
+    try {
+      const sim = createSimFor(info);
+      return buildNumericalSnapshot(sim);
+    } catch (error) {
+      return null;
+    }
+  }
+
   function setMitigation(assetId, effect) {
     const id = String(assetId || '');
     if (!id || !effect || typeof effect !== 'object') return false;
@@ -4166,6 +4229,8 @@
     setOverride,
     clearOverrides,
     getCurrentTelemetrySnapshot,
+    getLiveSnapshot,
+    getSnapshotForAssetId,
     applyMitigation: setMitigation,
     clearMitigation
   };

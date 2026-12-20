@@ -4765,6 +4765,205 @@
     return true;
   }
 
+  function resolveFocusTarget(rawId) {
+    const id = String(rawId || '').trim();
+    if (!id) return null;
+    let buildingInfo = null;
+    if (connector && typeof connector.getBuildingInfoById === 'function') {
+      try {
+        buildingInfo = connector.getBuildingInfoById(id);
+        if (!buildingInfo && typeof connector.getBuildings === 'function') {
+          const listed = connector
+            .getBuildings()
+            .find(
+              (item) =>
+                item && (String(item.id) === id || String(item.buildingId) === id)
+            );
+          if (listed) {
+            buildingInfo =
+              connector.getBuildingInfoById(listed.id) ||
+              connector.getBuildingInfoById(listed.buildingId) ||
+              listed;
+          }
+        }
+      } catch (error) {
+        buildingInfo = null;
+      }
+    }
+    if (buildingInfo) {
+      const rawCoords = Array.isArray(buildingInfo.coordinates)
+        ? buildingInfo.coordinates
+        : [buildingInfo.lng, buildingInfo.lat];
+      const lng = Number(rawCoords && rawCoords[0]);
+      const lat = Number(rawCoords && rawCoords[1]);
+      if (Number.isFinite(lng) && Number.isFinite(lat)) {
+        return {
+          id,
+          kind: 'building',
+          name: buildingInfo.name || buildingInfo.label || id,
+          coordinates: [lng, lat],
+          zoom: 16.2,
+          building: buildingInfo,
+          asset: null
+        };
+      }
+    }
+    let asset = assetById.get(id) || null;
+    if (!asset && typeof topology.getNode === 'function') {
+      const node = topology.getNode(id);
+      if (node) asset = normaliseAsset(node);
+    }
+    if (!asset && topology.ties && typeof topology.ties.get === 'function') {
+      const tie = topology.ties.get(id);
+      if (tie) asset = normaliseAsset(tie);
+    }
+    if (asset) {
+      const coords = Array.isArray(asset.coordinates)
+        ? asset.coordinates
+        : [asset.lng, asset.lat];
+      const lng = Number(coords && coords[0]);
+      const lat = Number(coords && coords[1]);
+      if (Number.isFinite(lng) && Number.isFinite(lat)) {
+        const kind = String(asset.kind || asset.category || asset.nodeType || 'asset');
+        const isStreet = kind === 'street_dt' || asset.category === 'street_dt';
+        const isWard =
+          kind === 'ward_dt' ||
+          kind === 'distribution_33' ||
+          asset.category === 'distribution_xfm';
+        const isSub110 =
+          kind === 'substation_110' ||
+          kind === 'der_solar' ||
+          kind === 'der_wind' ||
+          kind === 'der_bess' ||
+          kind === 'der';
+        const zoom = isStreet ? 16.2 : isWard ? 15.4 : isSub110 ? 14.8 : 14.4;
+        return {
+          id: String(asset.id || id),
+          kind,
+          name: asset.name || asset.label || id,
+          coordinates: [lng, lat],
+          zoom,
+          building: null,
+          asset
+        };
+      }
+    }
+    let edge = null;
+    if (typeof topology.getEdge === 'function') {
+      try {
+        edge = topology.getEdge(id);
+      } catch (error) {
+        edge = null;
+      }
+    }
+    if (!edge && dist && dist.edges && Array.isArray(dist.edges.features)) {
+      const feature = dist.edges.features.find((item) => {
+        const props = (item && item.properties) || {};
+        return String(props.id || (item && item.id) || '') === id;
+      });
+      if (feature) {
+        const props = feature.properties || {};
+        const coords =
+          feature.geometry && Array.isArray(feature.geometry.coordinates)
+            ? feature.geometry.coordinates
+            : [];
+        edge = { ...props, id, coordinates: coords };
+      }
+    }
+    if (edge) {
+      const coords = Array.isArray(edge.coordinates) ? edge.coordinates : [];
+      const mid = coords[Math.floor(coords.length / 2)] || coords[0];
+      const midPoint = Array.isArray(mid) ? mid : null;
+      const lng = midPoint ? Number(midPoint[0]) : NaN;
+      const lat = midPoint ? Number(midPoint[1]) : NaN;
+      if (Number.isFinite(lng) && Number.isFinite(lat)) {
+        return {
+          id,
+          kind: String(edge.kind || 'feeder'),
+          name: edge.name || edge.label || id,
+          coordinates: [lng, lat],
+          zoom: 14.9,
+          building: null,
+          asset: null
+        };
+      }
+    }
+    return null;
+  }
+
+  function focusAssetById(assetId, options) {
+    const id = String(assetId || '').trim();
+    const opts = options && typeof options === 'object' ? options : {};
+    let target = null;
+    try {
+      target = resolveFocusTarget(id);
+    } catch (error) {
+      target = null;
+    }
+    if (!target) {
+      return { ok: false, id, error: 'unknown asset' };
+    }
+    const zoomOverride = Number(opts.zoom);
+    const targetZoom =
+      Number.isFinite(zoomOverride) && zoomOverride > 0 ? zoomOverride : target.zoom;
+    let selected = false;
+    if (opts.select === true) {
+      try {
+        if (target.building) {
+          openBuildingPopup(target.building);
+          selected = true;
+        } else if (target.asset) {
+          selected = Boolean(selectAsset(target.id, { fly: false }));
+        }
+      } catch (error) {
+        selected = false;
+      }
+    }
+    if (map && state.mapReady) {
+      const center = target.coordinates;
+      const currentCenter = map.getCenter();
+      const alreadyFocused =
+        Math.hypot(currentCenter.lng - center[0], currentCenter.lat - center[1]) < 0.00004 &&
+        Math.abs(map.getZoom() - targetZoom) < 0.15;
+      const pitch = Math.max(
+        42,
+        Math.min(58, Number.isFinite(map.getPitch()) ? map.getPitch() : 48)
+      );
+      const bearing = map.getBearing();
+      const durationRaw = Number(opts.duration);
+      const duration = Number.isFinite(durationRaw)
+        ? Math.max(0, durationRaw)
+        : 700;
+      const camera = {
+        center: [center[0], center[1]],
+        zoom: targetZoom,
+        pitch,
+        bearing,
+        essential: true
+      };
+      try {
+        if (alreadyFocused || reduceMotion.matches || duration === 0) {
+          map.jumpTo(camera);
+        } else {
+          map.easeTo({ ...camera, duration });
+        }
+      } catch (error) {
+        // Camera movement is best-effort and never throws into the HUD.
+      }
+    }
+    const result = {
+      ok: true,
+      id: target.id,
+      name: target.name,
+      kind: target.kind,
+      center: target.coordinates,
+      zoom: targetZoom,
+      selected
+    };
+    emit('assetfocus', result);
+    return result;
+  }
+
   function selectAsset(assetId, options) {
     const streetNode =
       topology.streetDts && typeof topology.streetDts.get === 'function'
@@ -5204,6 +5403,7 @@
       ) ||
       null,
     selectAsset,
+    focusAssetById,
     closePopup,
     openBuildingPopup,
     getSelectedAsset,

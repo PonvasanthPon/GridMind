@@ -203,6 +203,26 @@ def _forbidden_key_tokens() -> frozenset[str]:
 
 FORBIDDEN_KEY_TOKENS: Final[frozenset[str]] = _forbidden_key_tokens()
 
+MAX_GRID_BATCH_ASSETS: Final[int] = 32
+KNOWN_EVALUATION_SUITES: Final[frozenset[str]] = frozenset(
+    {"substation", "dt", "der", "plant", "building"}
+)
+EVALUATION_SUITE_ALIASES: Final[dict[str, str]] = {
+    "street_dt": "dt",
+    "ward_dt": "dt",
+    "distribution_33": "dt",
+    "distribution_xfm": "dt",
+    "power_plant": "plant",
+    "eht_gate": "plant",
+    "substation_400": "substation",
+    "substation_230": "substation",
+    "substation_110": "substation",
+    "der_solar": "der",
+    "der_wind": "der",
+    "der_bess": "der",
+    "der": "der",
+}
+
 
 class AntiCheatViolation(ValueError):
     """Raised when a forbidden identifier / category key is present."""
@@ -399,6 +419,104 @@ def parse_evaluation_request(body: dict[str, Any]) -> EvaluationRequest:
         history_v_pu=_history_series(history, "v_pu_60s"),
         history_hotspot_c=_history_series(history, "hotspot_c_60s"),
     )
+
+
+def _batch_item_to_evaluation_body(
+    item: object, index: int
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate one city-wide batch asset and build its single-asset request body."""
+
+    if not isinstance(item, dict):
+        raise PayloadError(f"assets[{index}] must be an object")
+    asset_raw = item.get("asset")
+    if not isinstance(asset_raw, dict):
+        raise PayloadError(f"assets[{index}].asset must be an object")
+    metrics_raw = item.get("metrics")
+    if not isinstance(metrics_raw, dict):
+        raise PayloadError(f"assets[{index}].metrics must be an object")
+    _scan_forbidden_keys(asset_raw)
+    _scan_forbidden_keys(metrics_raw)
+    wrapped_payload: dict[str, Any] | None = None
+    if (
+        isinstance(metrics_raw.get("metrics"), dict)
+        and any(
+            key in metrics_raw
+            for key in ("asset_id", "suite", "topology", "rated_mva", "nominal_kv")
+        )
+    ):
+        wrapped_payload = metrics_raw
+        metrics_raw = wrapped_payload["metrics"]
+
+    asset_id_raw = asset_raw.get("id")
+    if not isinstance(asset_id_raw, str) or not asset_id_raw.strip():
+        raise PayloadError(f"assets[{index}].asset.id must be a non-empty string")
+    asset_id = asset_id_raw.strip()[:80]
+
+    suite_raw: object = item.get("suite")
+    if not isinstance(suite_raw, str) or not suite_raw.strip():
+        suite_raw = asset_raw.get("suite")
+    if (
+        (not isinstance(suite_raw, str) or not suite_raw.strip())
+        and wrapped_payload is not None
+    ):
+        suite_raw = wrapped_payload.get("suite")
+    if not isinstance(suite_raw, str) or not suite_raw.strip():
+        type_raw = asset_raw.get("type")
+        if isinstance(type_raw, str) and type_raw.strip():
+            type_key = type_raw.strip().lower()
+            suite_raw = EVALUATION_SUITE_ALIASES.get(type_key, type_key)
+        else:
+            suite_raw = "substation"
+    if (
+        isinstance(suite_raw, str)
+        and suite_raw.strip().lower() in EVALUATION_SUITE_ALIASES
+    ):
+        suite = EVALUATION_SUITE_ALIASES[suite_raw.strip().lower()]
+    else:
+        suite = str(suite_raw).strip().lower()[:32] or "substation"
+
+    evaluation_body: dict[str, Any] = {
+        "asset_id": asset_id,
+        "suite": suite,
+        "metrics": metrics_raw,
+    }
+    for key in ("rated_mva", "nominal_kv", "timestamp_ms", "topology", "history"):
+        if key in item:
+            evaluation_body[key] = item[key]
+        elif key in asset_raw:
+            evaluation_body[key] = asset_raw[key]
+        elif wrapped_payload is not None and key in wrapped_payload:
+            evaluation_body[key] = wrapped_payload[key]
+
+    asset_meta: dict[str, Any] = dict(asset_raw)
+    asset_meta["id"] = asset_id
+    return evaluation_body, asset_meta
+
+
+def _batch_priority_key(result: dict[str, Any]) -> tuple[int, int, str]:
+    action_raw = result.get("primary_action")
+    action = action_raw if isinstance(action_raw, dict) else {}
+    detected = result.get("detected") is True
+    mode = str(action.get("execution_mode", "")) if action else ""
+    severity = str(result.get("severity", "")).lower()
+    requires_approval = bool(
+        action
+        and (
+            mode == "approval_required"
+            or action.get("requires_operator_approval") is True
+        )
+    )
+    if detected and requires_approval:
+        tier = 0
+    elif detected and mode == "autonomous" and severity == "critical":
+        tier = 1
+    elif detected:
+        tier = 2
+    else:
+        tier = 3
+    raw_homes = result.get("homes_dark", 0)
+    homes_dark = int(raw_homes) if isinstance(raw_homes, (int, float)) else 0
+    return tier, -max(0, homes_dark), str(result.get("asset_id", ""))
 
 
 def _module_result(
@@ -2280,6 +2398,64 @@ class RealGridMindEngine:
             )
         return response
 
+    def evaluate_grid(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Evaluate 1..32 city-wide assets through the real single-asset engine."""
+
+        started = time.perf_counter()
+        _scan_forbidden_keys(body)
+        assets_raw = body.get("assets")
+        if not isinstance(assets_raw, list):
+            raise PayloadError("assets must be a list of batch items")
+        if len(assets_raw) == 0:
+            raise PayloadError("assets must contain between 1 and 32 items")
+        if len(assets_raw) > MAX_GRID_BATCH_ASSETS:
+            raise PayloadError(
+                f"assets exceeds maximum batch size of {MAX_GRID_BATCH_ASSETS}"
+            )
+
+        results: list[dict[str, Any]] = []
+        for index, item in enumerate(assets_raw):
+            _scan_forbidden_keys(item)
+            evaluation_body, asset_meta = _batch_item_to_evaluation_body(item, index)
+            parsed_request = parse_evaluation_request(evaluation_body)
+            result = self.evaluate(evaluation_body)
+            result["asset"] = asset_meta
+            result["homes_dark"] = parsed_request.affected_homes_dark
+            results.append(result)
+
+        results.sort(key=_batch_priority_key)
+        detected_results = [result for result in results if result.get("detected") is True]
+        major_count = sum(
+            1
+            for result in detected_results
+            if _batch_priority_key(result)[0] == 0
+        )
+        autonomous_count = len(detected_results) - major_count
+        total_latency = (time.perf_counter() - started) * 1000.0
+        response: dict[str, Any] = {
+            "ok": True,
+            "evaluated_count": len(results),
+            "detected_count": len(detected_results),
+            "major_count": major_count,
+            "autonomous_count": autonomous_count,
+            "latency_ms": round(total_latency, 3),
+            "results": results,
+        }
+        with self._lock:
+            self._audit_log.append(
+                {
+                    "type": "batch_evaluation",
+                    "timestamp_utc": datetime.now(UTC).isoformat(),
+                    "evaluated_count": len(results),
+                    "detected_count": len(detected_results),
+                    "major_count": major_count,
+                    "autonomous_count": autonomous_count,
+                    "latency_ms": round(total_latency, 3),
+                    "asset_ids": [str(result.get("asset_id", "")) for result in results],
+                }
+            )
+        return response
+
     # ------------------------------------------------------------------ #
     # Governance-guarded operator execution
     # ------------------------------------------------------------------ #
@@ -2708,7 +2884,11 @@ class BridgeHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         path = self._path()
         try:
-            if path in ("/api/gridmind/evaluate", "/api/gridmind/execute"):
+            if path in (
+                "/api/gridmind/evaluate",
+                "/api/gridmind/evaluate-grid",
+                "/api/gridmind/execute",
+            ):
                 self._send_error_json(405, "Method Not Allowed")
                 return
             if path in ("/api/gridmind/health", "/healthz"):
@@ -2759,6 +2939,10 @@ class BridgeHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/gridmind/evaluate":
                 result = self.server.engine.evaluate(body_obj)
+                self._send_json(200, result)
+                return
+            if path == "/api/gridmind/evaluate-grid":
+                result = self.server.engine.evaluate_grid(body_obj)
                 self._send_json(200, result)
                 return
             if path == "/api/gridmind/execute":
