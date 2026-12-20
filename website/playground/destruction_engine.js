@@ -1910,8 +1910,16 @@
       };
       const rated = Number(snapshot.rated_mva);
       const kv = Number(snapshot.nominal_kv);
+      const ratedCurrent = Number(
+        snapshot.rated_current_a !== undefined
+          ? snapshot.rated_current_a
+          : rawMetrics.rated_current_a
+      );
       if (Number.isFinite(rated) && rated > 0) item.rated_mva = rated;
       if (Number.isFinite(kv) && kv > 0) item.nominal_kv = kv;
+      if (Number.isFinite(ratedCurrent) && ratedCurrent > 0) {
+        item.rated_current_a = ratedCurrent;
+      }
       snapshots.push(item);
     });
     return snapshots;

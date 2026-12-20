@@ -3947,10 +3947,20 @@
         Number.isFinite(sim.sanctionedKw) ? sim.sanctionedKw / 1000 / Math.max(0.5, pf) : null],
       Math.max(0.05, sMva || 1)
     );
-    const nominalKv = finiteOr(
-      [sim.hvKv, sim.pccKv, suite === 'dt' ? 0.415 : null, suite === 'building' ? 0.23 : null],
-      11.0
-    );
+    let nominalKv = 11.0;
+    if (suite === 'substation') {
+      nominalKv = finiteOr([sim.lvKv, sim.hvKv], 11.0);
+    } else if (suite === 'plant') {
+      nominalKv = 400;
+    } else if (suite === 'dt') {
+      nominalKv = 0.415;
+    } else if (suite === 'der') {
+      nominalKv = finiteOr([sim.pccKv], 33.0);
+    } else if (suite === 'building') {
+      nominalKv = 0.23;
+    } else {
+      nominalKv = finiteOr([sim.lvKv, sim.hvKv, sim.pccKv], 11.0);
+    }
     const loadingPct = finiteOr(
       [m.loadPct, m.pct, m.dispatchPct, ratedMva > 0 ? (sMva / ratedMva) * 100 : null],
       0
@@ -3965,15 +3975,16 @@
     const explicitNtl = Number.isFinite(Number(rawOverride.ntlPct)) ? Number(rawOverride.ntlPct) : null;
     const ntlPct = finiteOr([explicitNtl, m.ntlLoss], null);
     const soc = finiteOr([m.socPct, sim.soc], null);
-    const currentBaseKv = finiteOr(
-      [suite === 'substation' ? sim.lvKv : null,
-        suite === 'plant' ? 400 : null,
-        suite === 'dt' ? 0.415 : null,
-        suite === 'der' ? sim.pccKv : null,
-        suite === 'building' ? 0.23 : null,
-        sim.lvKv, sim.hvKv, nominalKv],
-      nominalKv
-    );
+    const currentBaseKv = nominalKv;
+    const ratedCurrentA = (() => {
+      if (!(ratedMva > 0) || !(nominalKv > 0)) return null;
+      if (suite === 'building') {
+        return sim.singlePhase
+          ? (ratedMva * 1000) / nominalKv
+          : (ratedMva * 1000) / (Math.sqrt(3) * 0.415);
+      }
+      return (ratedMva * 1000) / (Math.sqrt(3) * nominalKv);
+    })();
     const derMw = suite === 'der'
       ? finiteOr([m.absPowerMw, Number.isFinite(m.powerMw) ? Math.abs(m.powerMw) : null], 0)
       : null;
@@ -4019,6 +4030,7 @@
     if (Number.isFinite(techLoss)) metrics.tech_loss_pct = techLoss;
     if (Number.isFinite(ntlPct)) metrics.ntl_pct = ntlPct;
     if (Number.isFinite(currentBaseKv) && currentBaseKv > 0) metrics.current_base_kv = currentBaseKv;
+    if (Number.isFinite(ratedCurrentA) && ratedCurrentA > 0) metrics.rated_current_a = ratedCurrentA;
     if (Number.isFinite(soc)) metrics.soc_pct = soc;
     if (Number.isFinite(derMw)) metrics.der_output_mw = derMw;
     if (Number.isFinite(curtailMw)) metrics.curtailment_mw = curtailMw;
@@ -4074,7 +4086,7 @@
         ? waveSlice(sim, 'voltLn', (v) => v / 230, 12)
         : waveSlice(sim, 'vR', null, 12);
     const historyHot = waveSlice(sim, 'hotSpotC', null, 12);
-    return {
+    const snapshot = {
       asset_id: String(sim.id),
       suite: String(suite),
       rated_mva: Math.max(0.001, ratedMva),
@@ -4096,6 +4108,10 @@
           : (Number.isFinite(hotspot) ? [hotspot] : [])
       }
     };
+    if (Number.isFinite(ratedCurrentA) && ratedCurrentA > 0) {
+      snapshot.rated_current_a = ratedCurrentA;
+    }
+    return snapshot;
   }
 
   function getCurrentTelemetrySnapshot() {

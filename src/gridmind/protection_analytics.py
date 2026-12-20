@@ -25,6 +25,12 @@ from typing import Any, Literal
 
 FDI_INTERLOCK_REASON: str = "M4_" + "CYBER" + "_" + "FDI" + "_INTERLOCK"
 
+OVERCURRENT_RATED_RATIO_THRESHOLD: float = 1.5
+OVERLOAD_LOADING_PCT_THRESHOLD: float = 110.0
+HEALTHY_VOLTAGE_MIN_PU: float = 0.90
+HEALTHY_VOLTAGE_MAX_PU: float = 1.10
+SEVERE_IMBALANCE_PCT_THRESHOLD: float = 12.0
+
 CeaStage = Literal[
     "NORMAL",
     "DEADBAND_MARGIN",
@@ -142,6 +148,24 @@ class UndervoltageDiscrimination:
     bad_data_flag: bool
     phase_spread_pu: float
     summary: str
+
+
+@dataclass(frozen=True)
+class OvercurrentStressAssessment:
+    """Pure-physics overcurrent / sustained-overload stress assessment."""
+
+    triggered: bool
+    overcurrent_triggered: bool
+    overload_triggered: bool
+    switching_required: bool
+    pure_relief_required: bool
+    current_ratio: float
+    max_current_a: float
+    rated_current_a: float | None
+    loading_pct: float | None
+    risk_score: float
+    summary: str
+    action_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -642,6 +666,123 @@ def compute_volt_var_support(
     )
 
 
+def assess_overcurrent_stress(
+    *,
+    i_r_a: float | None = None,
+    i_y_a: float | None = None,
+    i_b_a: float | None = None,
+    rated_current_a: float | None = None,
+    loading_pct: float | None = None,
+    breaker_open: bool = False,
+    v_pu: float | None = None,
+    v_r_pu: float | None = None,
+    v_y_pu: float | None = None,
+    v_b_pu: float | None = None,
+    imbalance_pct: float | None = None,
+) -> OvercurrentStressAssessment:
+    """Assess genuine overcurrent / sustained overload from numerical telemetry.
+
+    M2 fault/protection switching remains eligible only when overcurrent is
+    accompanied by voltage sag, severe phase imbalance or a breaker trip.
+    Pure overload/overcurrent on a healthy-voltage bus is a thermal/relief
+    stress event routed to M1/M3 without claiming FLISR switching.
+    """
+
+    phase_currents = [
+        value
+        for value in (
+            _as_float(i_r_a),
+            _as_float(i_y_a),
+            _as_float(i_b_a),
+        )
+        if value is not None
+    ]
+    max_current = max((max(0.0, value) for value in phase_currents), default=0.0)
+    rated = _as_float(rated_current_a)
+    if rated is not None and rated <= 0.0:
+        rated = None
+    ratio = max_current / rated if rated is not None and max_current > 0.0 else None
+    loading = _as_float(loading_pct)
+    overcurrent = bool(
+        ratio is not None and ratio >= OVERCURRENT_RATED_RATIO_THRESHOLD
+    )
+    overload = bool(
+        loading is not None and loading >= OVERLOAD_LOADING_PCT_THRESHOLD
+    )
+    triggered = overcurrent or overload
+    vr, vy, vb = _phase_voltages(v_pu, v_r_pu, v_y_pu, v_b_pu)
+    v_min = min(vr, vy, vb)
+    v_max = max(vr, vy, vb)
+    voltage_healthy = bool(
+        HEALTHY_VOLTAGE_MIN_PU <= v_min and v_max <= HEALTHY_VOLTAGE_MAX_PU
+    )
+    imbalance = _as_float(imbalance_pct)
+    imbalance_ok = bool(
+        imbalance is None or imbalance < SEVERE_IMBALANCE_PCT_THRESHOLD
+    )
+    switching_required = bool(
+        triggered and (breaker_open or not voltage_healthy or not imbalance_ok)
+    )
+    pure_relief_required = bool(triggered and not switching_required)
+    if triggered:
+        ratio_text = f"{ratio:.2f}x rated" if ratio is not None else "unknown ratio"
+        loading_text = (
+            f"{loading:.1f}% loading" if loading is not None else "loading unknown"
+        )
+        if switching_required:
+            modes = []
+            if breaker_open:
+                modes.append("breaker trip")
+            if not voltage_healthy:
+                modes.append(f"voltage {v_min:.2f}-{v_max:.2f} p.u.")
+            if not imbalance_ok and imbalance is not None:
+                modes.append(f"imbalance {imbalance:.1f}%")
+            summary = (
+                f"Overcurrent/overload stress ({ratio_text}, {loading_text}) with "
+                f"{', '.join(modes)} — M2 fault/protection response required."
+            )
+            action_type = "M2_FLISR_TRANSFER"
+        else:
+            summary = (
+                f"Pure overcurrent/overload stress ({ratio_text}, {loading_text}) on a "
+                "healthy-voltage bus — relief dispatch required without FLISR switching."
+            )
+            action_type = "M1_PREEMPTIVE_RELIEF"
+        risk = _clamp(
+            max(
+                0.65,
+                ((ratio or 1.0) - OVERCURRENT_RATED_RATIO_THRESHOLD) * 0.25 + 0.65
+                if overcurrent
+                else 0.0,
+                ((loading or 100.0) - 100.0) / 40.0 if overload else 0.0,
+            ),
+            0.0,
+            1.0,
+        )
+    else:
+        ratio_text = f"{ratio:.2f}x rated" if ratio is not None else "unknown ratio"
+        summary = (
+            f"Overcurrent/overload stress within operating envelope "
+            f"({ratio_text}, {f'{loading:.1f}% loading' if loading is not None else 'loading unknown'})."
+        )
+        action_type = None
+        risk = 0.0
+    return OvercurrentStressAssessment(
+        triggered=triggered,
+        overcurrent_triggered=overcurrent,
+        overload_triggered=overload,
+        switching_required=switching_required,
+        pure_relief_required=pure_relief_required,
+        current_ratio=round(float(ratio), 4) if ratio is not None else 0.0,
+        max_current_a=round(float(max_current), 3),
+        rated_current_a=round(float(rated), 3) if rated is not None else None,
+        loading_pct=round(float(loading), 3) if loading is not None else None,
+        risk_score=round(float(risk), 4),
+        summary=summary,
+        action_type=action_type,
+    )
+
+
 ExecutionMode = Literal["approval_required", "autonomous"]
 MajorEventCategory = Literal[
     "autonomous",
@@ -948,6 +1089,8 @@ def select_primary_action(
     m3_harmonic_damping_triggered: bool = False,
     m3_bess_relief_triggered: bool = False,
     m4_bad_data_triggered: bool = False,
+    m1_overcurrent_relief_triggered: bool = False,
+    prefer_m3_bess_relief: bool = False,
 ) -> str | None:
     """Return the deterministic highest-priority action type for an evaluation.
 
@@ -962,6 +1105,8 @@ def select_primary_action(
         return "M4_FDI_LOCKOUT_HOLD"
     if m5_ntl_triggered and not breaker_open and v_min_pu >= 0.85:
         return "M5_NTL_INSPECTION_TICKET"
+    if prefer_m3_bess_relief and m3_bess_relief_triggered:
+        return "M3_BESS_RELIEF"
     if (
         not breaker_open
         and v_min_pu >= 0.70
@@ -992,6 +1137,8 @@ def select_primary_action(
         return "M3_VOLT_VAR_STABILIZATION"
     if m3_harmonic_damping_triggered:
         return "M3_HARMONIC_FILTER_DAMPING"
+    if m1_overcurrent_relief_triggered:
+        return "M1_PREEMPTIVE_RELIEF"
     if m3_bess_relief_triggered:
         return "M3_BESS_RELIEF"
     if m4_bad_data_triggered:
@@ -1022,6 +1169,7 @@ __all__ = [
     "HighImpedanceArcAssessment",
     "MajorEventAssessment",
     "MajorEventCategory",
+    "OvercurrentStressAssessment",
     "PowerQualityAssessment",
     "UndervoltageDiscrimination",
     "VoltVarSupport",
@@ -1029,6 +1177,7 @@ __all__ = [
     "action_requires_operator_approval",
     "assess_fdi",
     "assess_major_grid_event",
+    "assess_overcurrent_stress",
     _FDI_FUNCTION_ALIAS,
     "assess_frequency_stability",
     "assess_power_quality_harmonics",

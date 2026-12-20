@@ -80,11 +80,13 @@ from gridmind.protection_analytics import (  # noqa: E402
     FDI_INTERLOCK_REASON,
     FdiAssessment,
     MajorEventAssessment,
+    OvercurrentStressAssessment,
     action_execution_mode,
     action_requires_operator_approval,
     assess_fdi,
     assess_major_grid_event,
     assess_frequency_stability,
+    assess_overcurrent_stress,
     assess_power_quality_harmonics,
     compute_volt_var_support,
     detect_high_impedance_arc,
@@ -301,6 +303,7 @@ class EvaluationRequest:
     suite: str
     rated_mva: float | None
     nominal_kv: float | None
+    rated_current_a: float | None
     timestamp_ms: float
     metrics: dict[str, float | bool | None]
     downstream_nodes: int
@@ -381,6 +384,19 @@ def parse_evaluation_request(body: dict[str, Any]) -> EvaluationRequest:
             continue
         metrics[key] = _finite(raw_value, f"metrics.{key}")
 
+    rated_current_raw = body.get("rated_current_a")
+    if rated_current_raw is None:
+        metric_rated_current = metrics.get("rated_current_a")
+        if isinstance(metric_rated_current, float):
+            rated_current_raw = metric_rated_current
+    rated_current_a = (
+        _finite(rated_current_raw, "rated_current_a")
+        if rated_current_raw is not None
+        else None
+    )
+    if rated_current_a is not None and rated_current_a <= 0.0:
+        raise PayloadError("rated_current_a must be positive")
+
     topology_raw = body.get("topology")
     topology: dict[str, Any] = topology_raw if isinstance(topology_raw, dict) else {}
     candidate_ties = _string_list(topology.get("candidate_ties"))
@@ -407,6 +423,7 @@ def parse_evaluation_request(body: dict[str, Any]) -> EvaluationRequest:
         suite=suite,
         rated_mva=rated_mva,
         nominal_kv=nominal_kv,
+        rated_current_a=rated_current_a,
         timestamp_ms=timestamp_ms,
         metrics=metrics,
         downstream_nodes=downstream_nodes,
@@ -441,7 +458,14 @@ def _batch_item_to_evaluation_body(
         isinstance(metrics_raw.get("metrics"), dict)
         and any(
             key in metrics_raw
-            for key in ("asset_id", "suite", "topology", "rated_mva", "nominal_kv")
+            for key in (
+                "asset_id",
+                "suite",
+                "topology",
+                "rated_mva",
+                "nominal_kv",
+                "rated_current_a",
+            )
         )
     ):
         wrapped_payload = metrics_raw
@@ -480,7 +504,14 @@ def _batch_item_to_evaluation_body(
         "suite": suite,
         "metrics": metrics_raw,
     }
-    for key in ("rated_mva", "nominal_kv", "timestamp_ms", "topology", "history"):
+    for key in (
+        "rated_mva",
+        "nominal_kv",
+        "rated_current_a",
+        "timestamp_ms",
+        "topology",
+        "history",
+    ):
         if key in item:
             evaluation_body[key] = item[key]
         elif key in asset_raw:
@@ -854,10 +885,13 @@ class RealGridMindEngine:
         p_mw = req.numeric("p_mw")
         nominal_kv = req.nominal_kv or 11.0
         p_pf = req.numeric("pf", 0.95) or 0.95
+        divisor = 1.0 if req.suite == "building" else math.sqrt(3.0)
         if s_mva is not None and s_mva > 0.0:
-            fallback = (s_mva * 1000.0) / (math.sqrt(3.0) * max(0.1, nominal_kv))
+            fallback = (s_mva * 1000.0) / (divisor * max(0.1, nominal_kv))
         elif p_mw is not None and abs(p_mw) > 0.0:
-            fallback = (abs(p_mw) * 1000.0) / (math.sqrt(3.0) * max(0.1, nominal_kv) * p_pf)
+            fallback = (abs(p_mw) * 1000.0) / (
+                divisor * max(0.1, nominal_kv) * p_pf
+            )
         else:
             fallback = 0.0
         i_r = req.numeric("i_r_a", fallback) or 0.0
@@ -869,6 +903,47 @@ class RealGridMindEngine:
             _clamp(i_y, 0.0, 1.0e6),
             _clamp(i_b, 0.0, 1.0e6),
             _clamp(i_n, 0.0, 1.0e6),
+        )
+
+    @staticmethod
+    def _rated_current_for(req: EvaluationRequest) -> float | None:
+        explicit = req.rated_current_a
+        if explicit is None:
+            metric_explicit = req.numeric("rated_current_a")
+            if metric_explicit is not None and metric_explicit > 0.0:
+                explicit = metric_explicit
+        if explicit is not None and explicit > 0.0:
+            return explicit
+        if req.rated_mva is None or req.nominal_kv is None:
+            return None
+        if req.rated_mva <= 0.0 or req.nominal_kv <= 0.0:
+            return None
+        if req.suite == "building":
+            return (req.rated_mva * 1000.0) / max(0.01, req.nominal_kv)
+        return (req.rated_mva * 1000.0) / (
+            math.sqrt(3.0) * max(0.01, req.nominal_kv)
+        )
+
+    @classmethod
+    def _overcurrent_stress(
+        cls, req: EvaluationRequest
+    ) -> OvercurrentStressAssessment:
+        i_r, i_y, i_b, _ = cls._phase_currents(req)
+        v_r, v_y, v_b = cls._voltage_triplet(req)
+        v_pu = req.numeric("v_pu")
+        v_avg = v_pu if v_pu is not None else (v_r + v_y + v_b) / 3.0
+        return assess_overcurrent_stress(
+            i_r_a=i_r,
+            i_y_a=i_y,
+            i_b_a=i_b,
+            rated_current_a=cls._rated_current_for(req),
+            loading_pct=req.numeric("loading_pct"),
+            breaker_open=req.breaker_open,
+            v_pu=v_avg,
+            v_r_pu=v_r,
+            v_y_pu=v_y,
+            v_b_pu=v_b,
+            imbalance_pct=req.numeric("imbalance_pct"),
         )
 
     # ------------------------------------------------------------------ #
@@ -909,7 +984,8 @@ class RealGridMindEngine:
             add(f"thermal_hotspot_high ({hotspot:.1f} C)")
         if oil is not None and oil >= 85.0:
             add(f"thermal_oil_high ({oil:.1f} C)")
-        if loading is not None and loading >= 115.0:
+        stress = self._overcurrent_stress(req)
+        if stress.overload_triggered and loading is not None:
             add(f"thermal_overload ({loading:.1f}%)")
 
         freq = req.numeric("freq_hz")
@@ -935,14 +1011,8 @@ class RealGridMindEngine:
         if ntl_pct is not None and ntl_pct >= 8.0:
             add(f"ntl_loss_elevated ({ntl_pct:.1f}%)")
 
-        i_r, i_y, i_b, _ = self._phase_currents(req)
-        max_current = max(i_r, i_y, i_b)
-        if max_current > 0.0 and req.rated_mva is not None and req.nominal_kv is not None:
-            rated_current = (req.rated_mva * 1000.0) / (
-                math.sqrt(3.0) * max(0.1, req.nominal_kv)
-            )
-            if max_current > max(100.0, 1.5 * rated_current):
-                add(f"overcurrent ({max_current:.0f} A)")
+        if stress.overcurrent_triggered:
+            add(f"overcurrent ({stress.max_current_a:.0f} A)")
 
         abnormal = bool(anomalies) or req.breaker_open or req.affected_homes_dark > 0
         return anomalies, abnormal
@@ -988,7 +1058,11 @@ class RealGridMindEngine:
             aging_factor_faa=_arrhenius_aging_factor(hot_spot_c),
         )
 
-    def _run_m1(self, req: EvaluationRequest) -> dict[str, Any]:
+    def _run_m1(
+        self,
+        req: EvaluationRequest,
+        stress: OvercurrentStressAssessment | None = None,
+    ) -> dict[str, Any]:
         started = time.perf_counter()
         try:
             with self._lock:
@@ -1111,7 +1185,12 @@ class RealGridMindEngine:
                     and pred60 >= thresholds.elevated_hotspot_c
                     and not sensor_mode
                 )
-                triggered = bool(thermal_risk or early_warning)
+                base_thermal_triggered = bool(thermal_risk or early_warning)
+                triggered = base_thermal_triggered
+                stress = stress if stress is not None else self._overcurrent_stress(req)
+                overcurrent_relief = bool(stress.pure_relief_required)
+                if overcurrent_relief:
+                    triggered = True
                 mapping = {
                     "NORMAL": 0.0,
                     "ELEVATED": 0.5,
@@ -1123,11 +1202,15 @@ class RealGridMindEngine:
                     if triggered
                     else min(0.25, float(event.anomaly_score))
                 )
+                if overcurrent_relief:
+                    score = max(score, float(stress.risk_score))
                 latency = (time.perf_counter() - started) * 1000.0
                 summary = (
                     f"Hot-spot {event.hot_spot_c:.1f} C, top-oil {event.top_oil_c:.1f} C, "
                     f"risk {risk_value}, mode {fault_value}"
                 )
+                if overcurrent_relief:
+                    summary = f"{summary}; {stress.summary}"
                 raw: dict[str, Any] = {
                     "hotspot_c": round(float(event.hot_spot_c), 2),
                     "top_oil_c": round(float(event.top_oil_c), 2),
@@ -1149,6 +1232,10 @@ class RealGridMindEngine:
                     "anomaly_score": round(float(event.anomaly_score), 4),
                     "thermal_residual_c": round(float(event.thermal_residual_c), 2),
                     "load_factor_k": round(float(event.load_factor_k), 4),
+                    "overcurrent_ratio": float(stress.current_ratio),
+                    "overcurrent_relief_required": overcurrent_relief,
+                    "overload_pct": stress.loading_pct,
+                    "base_thermal_triggered": base_thermal_triggered,
                 }
                 return _module_result(
                     executed=True,
@@ -1188,6 +1275,7 @@ class RealGridMindEngine:
         req: EvaluationRequest,
         fdi: FdiAssessment,
         major_event: MajorEventAssessment,
+        stress: OvercurrentStressAssessment | None = None,
     ) -> dict[str, Any]:
         started = time.perf_counter()
         tie_id = self._select_tie(req)
@@ -1201,13 +1289,14 @@ class RealGridMindEngine:
                 s_mva = req.numeric("s_mva")
                 p_mw_m2 = req.numeric("p_mw")
                 pf_m2 = _clamp(req.numeric("pf", 0.95) or 0.95, 0.2, 1.0)
+                current_divisor = 1.0 if req.suite == "building" else math.sqrt(3.0)
                 if s_mva is not None and s_mva > 1e-6:
                     expected_current = (s_mva * 1000.0) / (
-                        math.sqrt(3.0) * max(0.01, base_kv)
+                        current_divisor * max(0.01, base_kv)
                     )
                 elif p_mw_m2 is not None and abs(p_mw_m2) > 1e-6:
                     expected_current = (abs(p_mw_m2) * 1000.0) / (
-                        math.sqrt(3.0) * max(0.01, base_kv) * pf_m2
+                        current_divisor * max(0.01, base_kv) * pf_m2
                     )
                 else:
                     expected_current = 0.0
@@ -1223,7 +1312,7 @@ class RealGridMindEngine:
                         1.0,
                         (req.rated_mva or 1.0)
                         * 1000.0
-                        / (math.sqrt(3.0) * max(0.01, base_kv)),
+                        / (current_divisor * max(0.01, base_kv)),
                     )
                     scale_fallback = max(branch_base) / rated_i
                     i_r = max(0.0, raw_i_r * scale_fallback)
@@ -1267,10 +1356,7 @@ class RealGridMindEngine:
                 classifier = self.m2_detector.last_classification
                 label = str(classifier.label) if classifier is not None else "HEALTHY"
                 onnx_conf = detection.onnx_fault_confidence
-                detected_fault = bool(detection.fault_detected)
-                fdi_interlock = enforce_flisr_fdi_interlock(
-                    fdi, m2_triggered=detected_fault, breaker_open=req.breaker_open
-                )
+                detected_fault_raw = bool(detection.fault_detected)
                 arc = detect_high_impedance_arc(
                     breaker_open=req.breaker_open,
                     v_pu=req.numeric("v_pu"),
@@ -1285,6 +1371,16 @@ class RealGridMindEngine:
                     i_y_a=req.numeric("i_y_a"),
                     i_b_a=req.numeric("i_b_a"),
                     fdi_assessment=fdi,
+                )
+                stress = stress if stress is not None else self._overcurrent_stress(req)
+                pure_overload_suppressed = bool(
+                    stress.pure_relief_required
+                    and detected_fault_raw
+                    and not arc.triggered
+                )
+                detected_fault = bool(detected_fault_raw and not pure_overload_suppressed)
+                fdi_interlock = enforce_flisr_fdi_interlock(
+                    fdi, m2_triggered=detected_fault, breaker_open=req.breaker_open
                 )
                 triggered = bool(detected_fault or arc.triggered)
                 switching_blocked = bool(fdi_interlock.switching_blocked)
@@ -1382,6 +1478,7 @@ class RealGridMindEngine:
                         if arc.estimated_arc_current_a is not None
                         else None
                     ),
+                    "pure_overload_relief_suppressed": pure_overload_suppressed,
                 }
                 return _module_result(
                     executed=True,
@@ -1408,7 +1505,11 @@ class RealGridMindEngine:
     # M3 - Renewable EMS / BESS MILP optimizer (real HiGHS solve)
     # ------------------------------------------------------------------ #
     def _run_m3(
-        self, req: EvaluationRequest, abnormal: bool, fdi: FdiAssessment
+        self,
+        req: EvaluationRequest,
+        abnormal: bool,
+        fdi: FdiAssessment,
+        stress: OvercurrentStressAssessment | None = None,
     ) -> dict[str, Any]:
         started = time.perf_counter()
         cfg = self._ems_config
@@ -1592,6 +1693,8 @@ class RealGridMindEngine:
                 freq_triggered = bool(freq_assess.triggered and not fdi_freq_blocked)
                 volt_var_triggered = bool(volt_var.triggered)
                 pq_triggered = bool(pq_assess.triggered)
+                stress = stress if stress is not None else self._overcurrent_stress(req)
+                pure_overload_relief = bool(stress.pure_relief_required)
                 if freq_triggered:
                     m3_action_type: str | None = "M3_FAST_FREQ_RESPONSE"
                 elif volt_var_triggered:
@@ -1600,10 +1703,14 @@ class RealGridMindEngine:
                     m3_action_type = "M3_HARMONIC_FILTER_DAMPING"
                 elif solver_triggered:
                     m3_action_type = "M3_BESS_RELIEF"
+                elif pure_overload_relief:
+                    m3_action_type = "M3_BESS_RELIEF"
                 else:
                     m3_action_type = None
                 triggered = bool(m3_action_type is not None)
                 risk_candidates: list[float] = [solver_risk if solver_triggered else 0.0]
+                if pure_overload_relief:
+                    risk_candidates.append(float(stress.risk_score))
                 if freq_triggered:
                     risk_candidates.append(freq_assess.freq_risk_score)
                 if volt_var_triggered:
@@ -1625,6 +1732,8 @@ class RealGridMindEngine:
                     summary = f"{volt_var.summary} {milp_summary}"
                 elif m3_action_type == "M3_HARMONIC_FILTER_DAMPING":
                     summary = f"{pq_assess.summary} {milp_summary}"
+                elif m3_action_type == "M3_BESS_RELIEF" and pure_overload_relief:
+                    summary = f"{stress.summary} {milp_summary}"
                 else:
                     summary = milp_summary
                 raw: dict[str, Any] = {
@@ -1669,6 +1778,9 @@ class RealGridMindEngine:
                     "thd_i_pct": round(float(pq_assess.thd_i_pct), 2),
                     "pq_risk_score": round(float(pq_assess.pq_risk_score), 4),
                     "k_factor_est": float(pq_assess.k_factor_est),
+                    "overcurrent_ratio": float(stress.current_ratio),
+                    "overcurrent_relief_required": pure_overload_relief,
+                    "overload_pct": stress.loading_pct,
                     "execution_mode": "autonomous",
                     "requires_operator_approval": False,
                 }
@@ -1723,8 +1835,14 @@ class RealGridMindEngine:
                 nominal_kv = req.nominal_kv or 11.0
                 current_kv = req.numeric("current_base_kv") or nominal_kv
                 rated_mva = req.rated_mva or 1.0
+                computed_rated_current = (
+                    (rated_mva * 1000.0) / max(0.1, current_kv)
+                    if req.suite == "building"
+                    else (rated_mva * 1000.0)
+                    / (math.sqrt(3.0) * max(0.1, current_kv))
+                )
                 rated_current = max(
-                    1.0, (rated_mva * 1000.0) / (math.sqrt(3.0) * max(0.1, current_kv))
+                    1.0, self._rated_current_for(req) or computed_rated_current
                 )
                 current_scale = self._m4_line_norm_amps / rated_current
                 i_r = _clamp(raw_i_r * current_scale, 0.0, 1.0e6)
@@ -2219,6 +2337,7 @@ class RealGridMindEngine:
             eval_num = self._eval_counter
         evaluation_id = f"eval-{eval_num:06d}"
         anomalies, abnormal = self._assess_abnormality(req)
+        stress = self._overcurrent_stress(req)
         major_event = self._assess_major_governance(req)
         m4_result = self._run_m4(req)
         m4_raw = m4_result["raw_metrics"]
@@ -2232,9 +2351,9 @@ class RealGridMindEngine:
             summary=str(m4_raw.get("fdi_summary", "")),
         )
         modules = {
-            "M1": self._run_m1(req),
-            "M2": self._run_m2(req, fdi, major_event),
-            "M3": self._run_m3(req, abnormal, fdi),
+            "M1": self._run_m1(req, stress),
+            "M2": self._run_m2(req, fdi, major_event, stress),
+            "M3": self._run_m3(req, abnormal, fdi, stress),
             "M4": m4_result,
             "M5": self._run_m5(req),
         }
@@ -2270,12 +2389,21 @@ class RealGridMindEngine:
             thd_v_pct=req.numeric("thd_v_pct"),
             m2_flisr_triggered="M2_FLISR_TRANSFER" in action_types,
             m2_hif_arc_triggered="M2_HIF_ARC_ISOLATION" in action_types,
-            m1_thermal_triggered="M1_PREEMPTIVE_RELIEF" in action_types,
+            m1_thermal_triggered=bool(
+                modules["M1"]["raw_metrics"].get("base_thermal_triggered", False)
+            ),
             m3_fast_freq_triggered=m3_action == "M3_FAST_FREQ_RESPONSE",
             m3_volt_var_triggered=m3_action == "M3_VOLT_VAR_STABILIZATION",
             m3_harmonic_damping_triggered=m3_action == "M3_HARMONIC_FILTER_DAMPING",
             m3_bess_relief_triggered=m3_action == "M3_BESS_RELIEF",
             m4_bad_data_triggered="M4_BAD_DATA_ISOLATE_ADVISORY" in action_types,
+            m1_overcurrent_relief_triggered=bool(
+                stress.pure_relief_required
+                and "M1_PREEMPTIVE_RELIEF" in action_types
+            ),
+            prefer_m3_bess_relief=bool(
+                stress.pure_relief_required and req.suite == "der"
+            ),
         )
         primary_module = next(
             (

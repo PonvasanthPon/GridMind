@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import sys
 import threading
 import time
@@ -32,6 +33,7 @@ from gridmind.protection_analytics import (
     assess_fdi,
     assess_frequency_stability,
     assess_major_grid_event,
+    assess_overcurrent_stress,
     assess_power_quality_harmonics,
     compute_volt_var_support,
     detect_high_impedance_arc,
@@ -1966,6 +1968,371 @@ def test_evaluate_grid_validation_empty_non_list_and_oversize(
         )
         assert code == 422
         assert "VALIDATION_ERROR" in result["error"]
+
+
+def _healthy_archetype_payload(
+    asset_id: str,
+    suite: str,
+    rated_mva: float,
+    nominal_kv: float,
+    *,
+    loading_pct: float,
+    current_side_kv: float | None = None,
+    single_phase_building: bool = False,
+    rated_current_override_a: float | None = None,
+) -> dict[str, Any]:
+    side_kv = current_side_kv if current_side_kv is not None else nominal_kv
+    s_mva = rated_mva * loading_pct / 100.0
+    pf = 0.95
+    p_mw = s_mva * pf
+    q_mvar = math.sqrt(max(0.0, s_mva * s_mva - p_mw * p_mw))
+    if suite == "building":
+        if single_phase_building:
+            current_a = (s_mva * 1000.0) / max(0.01, side_kv)
+        else:
+            current_a = (s_mva * 1000.0) / (math.sqrt(3.0) * 0.415)
+    else:
+        current_a = (s_mva * 1000.0) / (math.sqrt(3.0) * max(0.01, side_kv))
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 0.99,
+            "v_r_pu": 0.995,
+            "v_y_pu": 0.99,
+            "v_b_pu": 0.985,
+            "i_r_a": current_a * 1.01,
+            "i_y_a": current_a * 0.995,
+            "i_b_a": current_a * 0.985,
+            "i_n_a": max(1.0, current_a * 0.03),
+            "p_mw": p_mw,
+            "q_mvar": q_mvar,
+            "s_mva": s_mva,
+            "loading_pct": loading_pct,
+            "pf": pf,
+            "freq_hz": 50.0,
+            "thd_v_pct": 2.0,
+            "thd_i_pct": 4.0,
+            "imbalance_pct": 2.0,
+            "hotspot_c": 58.0,
+            "oil_c": 46.0,
+            "ambient_c": 34.0,
+            "tech_loss_pct": 3.2,
+            "ntl_pct": 1.2,
+            "breaker_open": False,
+            "current_base_kv": side_kv,
+        }
+    )
+    if rated_current_override_a is not None:
+        metrics["rated_current_a"] = rated_current_override_a
+    return _payload(asset_id, suite, rated_mva, nominal_kv, metrics)
+
+
+def _healthy_chennai_archetypes() -> list[tuple[str, dict[str, Any]]]:
+    return [
+        (
+            "400kV-substation",
+            _healthy_archetype_payload(
+                "GM-400-01", "substation", 630.0, 230.0, loading_pct=62.5
+            ),
+        ),
+        (
+            "230kV-substation",
+            _healthy_archetype_payload(
+                "GM-230-01", "substation", 315.0, 110.0, loading_pct=65.0
+            ),
+        ),
+        (
+            "110kV-substation-465A",
+            _healthy_archetype_payload(
+                "GM-110-01", "substation", 33.0, 33.0, loading_pct=78.0
+            ),
+        ),
+        (
+            "110kV-substation-348A",
+            _healthy_archetype_payload(
+                "GM-110-02", "substation", 25.0, 33.0, loading_pct=78.0
+            ),
+        ),
+        (
+            "33kV-distribution",
+            _healthy_archetype_payload(
+                "GM-DS-01", "substation", 16.0, 11.0, loading_pct=65.0
+            ),
+        ),
+        (
+            "11kV-street-dt",
+            _healthy_archetype_payload(
+                "DT-ST-13083-80203", "dt", 0.25, 0.415, loading_pct=65.0
+            ),
+        ),
+        (
+            "MWh-bess-alandur",
+            _healthy_archetype_payload(
+                "GM-ESS-02", "der", 6.0, 33.0, loading_pct=75.0
+            ),
+        ),
+        (
+            "solar-der",
+            _healthy_archetype_payload(
+                "GM-SOL-01", "der", 8.5, 33.0, loading_pct=70.0
+            ),
+        ),
+        (
+            "thermal-plant",
+            _healthy_archetype_payload(
+                "GM-PL-01", "plant", 1000.0, 400.0, loading_pct=70.0
+            ),
+        ),
+        (
+            "residential-building-1ph",
+            _healthy_archetype_payload(
+                "BLD-RES-01",
+                "building",
+                0.01257,
+                0.23,
+                loading_pct=42.0,
+                single_phase_building=True,
+            ),
+        ),
+        (
+            "commercial-building-350A",
+            _healthy_archetype_payload(
+                "BLD-COM-01",
+                "building",
+                0.315,
+                0.23,
+                loading_pct=80.0,
+                current_side_kv=0.23,
+            ),
+        ),
+    ]
+
+
+def test_overcurrent_stress_physics_assessment() -> None:
+    healthy = assess_overcurrent_stress(
+        i_r_a=50.0,
+        i_y_a=49.0,
+        i_b_a=48.0,
+        rated_current_a=100.0,
+        loading_pct=60.0,
+        v_pu=1.0,
+        v_r_pu=1.0,
+        v_y_pu=1.0,
+        v_b_pu=1.0,
+        imbalance_pct=2.0,
+    )
+    assert healthy.triggered is False
+    assert healthy.overcurrent_triggered is False
+    assert healthy.overload_triggered is False
+    assert healthy.pure_relief_required is False
+
+    overcurrent = assess_overcurrent_stress(
+        i_r_a=160.3716,
+        i_y_a=155.0,
+        i_b_a=150.0,
+        rated_current_a=100.0,
+        loading_pct=70.0,
+        v_pu=1.0,
+        v_r_pu=1.0,
+        v_y_pu=1.0,
+        v_b_pu=1.0,
+        imbalance_pct=2.0,
+    )
+    assert overcurrent.triggered is True
+    assert overcurrent.overcurrent_triggered is True
+    assert overcurrent.overload_triggered is False
+    assert overcurrent.switching_required is False
+    assert overcurrent.pure_relief_required is True
+    assert overcurrent.action_type == "M1_PREEMPTIVE_RELIEF"
+
+    overload = assess_overcurrent_stress(
+        i_r_a=60.0,
+        rated_current_a=100.0,
+        loading_pct=112.0,
+        v_pu=0.99,
+        v_r_pu=0.99,
+        v_y_pu=0.99,
+        v_b_pu=0.99,
+    )
+    assert overload.triggered is True
+    assert overload.overload_triggered is True
+    assert overload.pure_relief_required is True
+
+    sag = assess_overcurrent_stress(
+        i_r_a=170.0,
+        rated_current_a=100.0,
+        loading_pct=70.0,
+        v_pu=0.55,
+        v_r_pu=0.55,
+        v_y_pu=0.55,
+        v_b_pu=0.55,
+    )
+    assert sag.triggered is True
+    assert sag.switching_required is True
+    assert sag.pure_relief_required is False
+    assert sag.action_type == "M2_FLISR_TRANSFER"
+    assert (
+        select_primary_action(
+            m1_overcurrent_relief_triggered=True,
+            m3_bess_relief_triggered=True,
+        )
+        == "M1_PREEMPTIVE_RELIEF"
+    )
+    assert (
+        select_primary_action(
+            m1_overcurrent_relief_triggered=True,
+            m3_bess_relief_triggered=True,
+            prefer_m3_bess_relief=True,
+        )
+        == "M3_BESS_RELIEF"
+    )
+
+
+def test_healthy_chennai_archetypes_zero_false_positives_and_rated_current(
+    bridge_server: str,
+) -> None:
+    archetypes = _healthy_chennai_archetypes()
+    items = []
+    for label, payload in archetypes:
+        code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+        assert code == 200, label
+        assert result["detected"] is False, label
+        assert result["triggered_modules"] == [], label
+        assert result["primary_action"] is None, label
+        assert result["gap_diagnostic"]["unhandled_gap"] is False, label
+        assert result["gap_diagnostic"]["physical_anomalies"] == [], label
+        assert result["fdi_lockout_active"] is False, label
+        metrics = cast(dict[str, Any], payload["metrics"])
+        max_current = max(
+            float(metrics["i_r_a"]),
+            float(metrics["i_y_a"]),
+            float(metrics["i_b_a"]),
+        )
+        rated = float(payload["rated_mva"]) * 1000.0 / float(payload["nominal_kv"])
+        if payload["suite"] != "building":
+            rated = float(payload["rated_mva"]) * 1000.0 / (
+                math.sqrt(3.0) * float(payload["nominal_kv"])
+            )
+        assert max_current <= 1.05 * rated, (label, max_current, rated)
+        if label in ("110kV-substation-465A", "110kV-substation-348A"):
+            assert 300.0 <= max_current <= 500.0, (label, max_current)
+        items.append(_batch_item(payload, name=label))
+    code, batch_result = _request_json(
+        bridge_server, "/api/gridmind/evaluate-grid", {"assets": items}
+    )
+    assert code == 200
+    assert batch_result["evaluated_count"] == len(archetypes)
+    assert batch_result["detected_count"] == 0
+    assert batch_result["major_count"] == 0
+    assert batch_result["autonomous_count"] == 0
+    for item in cast(list[dict[str, Any]], batch_result["results"]):
+        assert item["detected"] is False
+        assert item["gap_diagnostic"]["unhandled_gap"] is False
+        assert item["gap_diagnostic"]["physical_anomalies"] == []
+
+
+def test_rated_current_override_prevents_voltage_side_false_overcurrent(
+    bridge_server: str,
+) -> None:
+    payload = _healthy_archetype_payload(
+        "GM-110-01",
+        "substation",
+        33.0,
+        110.0,
+        loading_pct=78.0,
+        current_side_kv=33.0,
+        rated_current_override_a=577.35,
+    )
+    code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+    assert code == 200
+    assert result["detected"] is False
+    assert result["gap_diagnostic"]["unhandled_gap"] is False
+    assert result["gap_diagnostic"]["physical_anomalies"] == []
+    assert result["triggered_modules"] == []
+
+
+def test_genuine_overcurrent_and_overload_close_gaps_all_suites(
+    bridge_server: str,
+) -> None:
+    nominal = _nominal_payloads()
+    for suite, base in nominal.items():
+        payload = cast(dict[str, Any], json.loads(json.dumps(base)))
+        rated_current = float(payload["rated_mva"]) * 1000.0 / float(
+            payload["nominal_kv"]
+        )
+        if suite != "building":
+            rated_current = float(payload["rated_mva"]) * 1000.0 / (
+                math.sqrt(3.0) * float(payload["nominal_kv"])
+            )
+        metrics = cast(dict[str, Any], payload["metrics"])
+        metrics.update(
+            {
+                "i_r_a": 1.6 * rated_current,
+                "i_y_a": 1.55 * rated_current,
+                "i_b_a": 1.5 * rated_current,
+            }
+        )
+        code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+        assert code == 200, suite
+        assert result["detected"] is True, suite
+        assert result["gap_diagnostic"]["unhandled_gap"] is False, suite
+        anomalies = cast(list[str], result["gap_diagnostic"]["physical_anomalies"])
+        assert any(a.startswith("overcurrent") for a in anomalies), (suite, anomalies)
+        primary = cast(dict[str, Any], result["primary_action"])
+        expected_action = "M3_BESS_RELIEF" if suite == "der" else "M1_PREEMPTIVE_RELIEF"
+        assert primary["action_type"] == expected_action, (suite, primary)
+        assert primary["execution_mode"] == "autonomous", suite
+        assert primary["requires_operator_approval"] is False, suite
+        assert len(cast(list[str], primary["execution_steps"])) == 3, suite
+        assert "M2" not in cast(list[str], result["triggered_modules"]), suite
+
+        overload_payload = cast(dict[str, Any], json.loads(json.dumps(base)))
+        cast(dict[str, Any], overload_payload["metrics"])["loading_pct"] = 112.0
+        code2, overload_result = _request_json(
+            bridge_server, "/api/gridmind/evaluate", overload_payload
+        )
+        assert code2 == 200, suite
+        assert overload_result["detected"] is True, suite
+        assert overload_result["gap_diagnostic"]["unhandled_gap"] is False, suite
+        overload_anomalies = cast(
+            list[str], overload_result["gap_diagnostic"]["physical_anomalies"]
+        )
+        assert any(a.startswith("thermal_overload") for a in overload_anomalies), (
+            suite,
+            overload_anomalies,
+        )
+        overload_primary = cast(dict[str, Any], overload_result["primary_action"])
+        assert overload_primary["action_type"] == expected_action, (
+            suite,
+            overload_primary,
+        )
+        assert len(cast(list[str], overload_primary["execution_steps"])) == 3, suite
+        assert overload_primary["execution_mode"] == "autonomous", suite
+
+        sag_payload = cast(dict[str, Any], json.loads(json.dumps(base)))
+        sag_metrics = cast(dict[str, Any], sag_payload["metrics"])
+        sag_metrics.update(
+            {
+                "i_r_a": 1.7 * rated_current,
+                "i_y_a": 1.65 * rated_current,
+                "i_b_a": 1.6 * rated_current,
+                "v_pu": 0.55,
+                "v_r_pu": 0.55,
+                "v_y_pu": 0.55,
+                "v_b_pu": 0.55,
+            }
+        )
+        code3, sag_result = _request_json(
+            bridge_server, "/api/gridmind/evaluate", sag_payload
+        )
+        assert code3 == 200, suite
+        assert sag_result["detected"] is True, suite
+        assert sag_result["gap_diagnostic"]["unhandled_gap"] is False, suite
+        sag_primary = cast(dict[str, Any], sag_result["primary_action"])
+        assert str(sag_primary["action_type"]).startswith("M2_"), (suite, sag_primary)
+        assert sag_primary["execution_mode"] == "autonomous", suite
+        assert sag_primary["requires_operator_approval"] is False, suite
+        assert len(cast(list[str], sag_primary["execution_steps"])) == 3, suite
 
 
 def test_governance_and_anti_cheat(bridge_server: str) -> None:
