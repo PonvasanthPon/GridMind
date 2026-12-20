@@ -338,6 +338,102 @@ def _ntl_payload() -> dict[str, Any]:
     return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
 
 
+def _surge_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 0.84,
+            "v_r_pu": 0.84,
+            "v_y_pu": 0.84,
+            "v_b_pu": 0.84,
+            "i_r_a": 4626.4,
+            "i_y_a": 4383.6,
+            "i_b_a": 4331.6,
+            "i_n_a": 313.9,
+            "p_mw": 400.9,
+            "q_mvar": 137.0,
+            "s_mva": 423.7,
+            "loading_pct": 80.0,
+            "pf": 0.9463,
+            "freq_hz": 49.98,
+            "thd_v_pct": 5.2,
+            "thd_i_pct": 8.5,
+            "imbalance_pct": 6.5,
+            "ambient_c": 34.0,
+            "tap_pos": 4.0,
+            "breaker_open": False,
+            "hotspot_c": 99.0,
+            "oil_c": 82.0,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
+def _lightning_surge_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 1.48,
+            "v_r_pu": 1.48,
+            "v_y_pu": 1.48,
+            "v_b_pu": 1.48,
+            "i_r_a": 8547.3,
+            "i_y_a": 8199.1,
+            "i_b_a": 8124.5,
+            "i_n_a": 450.1,
+            "p_mw": 230.0,
+            "q_mvar": 78.6,
+            "s_mva": 243.0,
+            "loading_pct": 77.1,
+            "pf": 0.9463,
+            "freq_hz": 49.98,
+            "thd_v_pct": 28.0,
+            "thd_i_pct": 28.0,
+            "imbalance_pct": 5.0,
+            "ambient_c": 34.0,
+            "tap_pos": -6.0,
+            "breaker_open": False,
+            "hotspot_c": 72.0,
+            "oil_c": 47.7,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
+def _ferroresonance_payload() -> dict[str, Any]:
+    metrics = _base_metrics()
+    metrics.update(
+        {
+            "v_pu": 1.3533,
+            "v_r_pu": 1.86,
+            "v_y_pu": 1.52,
+            "v_b_pu": 0.68,
+            "i_r_a": 1919.3,
+            "i_y_a": 1342.3,
+            "i_b_a": 1218.6,
+            "i_n_a": 746.0,
+            "p_mw": 191.2,
+            "q_mvar": 113.4,
+            "s_mva": 222.3,
+            "loading_pct": 70.6,
+            "pf": 0.86,
+            "freq_hz": 49.98,
+            "thd_v_pct": 25.5,
+            "thd_i_pct": 21.5,
+            "imbalance_pct": 46.0,
+            "ambient_c": 34.0,
+            "tap_pos": -6.0,
+            "breaker_open": False,
+            "hotspot_c": 106.0,
+            "oil_c": 78.0,
+            "current_base_kv": 110.0,
+        }
+    )
+    return _payload("GM-230-03", "substation", 315.0, 230.0, metrics)
+
+
 def _cyber_payload() -> dict[str, Any]:
     metrics = _base_metrics()
     metrics.update(
@@ -965,6 +1061,139 @@ def test_m1_m5_autonomous_governance_split(bridge_server: str) -> None:
         assert exec_result["map_effect"]["mode"] == expected_mode
         assert exec_result["execution_steps"] == primary["execution_steps"]
         assert exec_result["work_order_id"].startswith("GM-WO-")
+
+
+def test_autonomy_routing_prioritizes_m1_and_m3_over_m2(
+    bridge_server: str,
+) -> None:
+    cases = (
+        (_surge_payload(), "M1_PREEMPTIVE_RELIEF"),
+        (_lightning_surge_payload(), "M3_HARMONIC_FILTER_DAMPING"),
+        (_ferroresonance_payload(), "M3_HARMONIC_FILTER_DAMPING"),
+    )
+    for payload, expected_action in cases:
+        code, result = _request_json(bridge_server, "/api/gridmind/evaluate", payload)
+        assert code == 200
+        assert result["detected"] is True
+        assert result["gap_diagnostic"]["unhandled_gap"] is False
+        primary = result["primary_action"]
+        assert primary is not None
+        assert primary["action_type"] == expected_action, (
+            result["triggered_modules"],
+            result["modules"]["M1"]["raw_metrics"],
+            result["modules"]["M2"]["raw_metrics"],
+            result["modules"]["M3"]["raw_metrics"].get("action_type"),
+        )
+        assert primary["execution_mode"] == "autonomous"
+        assert primary["requires_operator_approval"] is False
+        assert result["governance"]["execution_mode"] == "autonomous"
+        assert "M2" in result["triggered_modules"]
+
+
+def test_autonomy_routing_physics_boundaries() -> None:
+    # Thermal / overload priority before non-switching M2 FLISR claim.
+    assert (
+        select_primary_action(
+            m2_flisr_triggered=True,
+            m1_thermal_triggered=True,
+            v_min_pu=0.93,
+            hotspot_c=132.0,
+        )
+        == "M1_PREEMPTIVE_RELIEF"
+    )
+    assert (
+        select_primary_action(
+            m2_flisr_triggered=True,
+            m1_thermal_triggered=True,
+            v_min_pu=0.84,
+            hotspot_c=99.0,
+        )
+        == "M1_PREEMPTIVE_RELIEF"
+    )
+    # Severe phase loss / outage / breaker open remains M2 approval-required.
+    assert (
+        select_primary_action(
+            m2_flisr_triggered=True,
+            m1_thermal_triggered=True,
+            v_min_pu=0.62,
+            hotspot_c=112.0,
+        )
+        == "M2_FLISR_TRANSFER"
+    )
+    assert (
+        select_primary_action(
+            m2_flisr_triggered=True,
+            breaker_open=True,
+            v_min_pu=0.0,
+            hotspot_c=132.0,
+        )
+        == "M2_FLISR_TRANSFER"
+    )
+    # Overvoltage + extreme THD resonance routes to M3 harmonic damping.
+    assert (
+        select_primary_action(
+            m2_flisr_triggered=True,
+            m1_thermal_triggered=True,
+            m3_harmonic_damping_triggered=True,
+            v_min_pu=0.68,
+            v_max_pu=1.86,
+            hotspot_c=106.0,
+            thd_v_pct=25.5,
+        )
+        == "M3_HARMONIC_FILTER_DAMPING"
+    )
+    assert (
+        select_primary_action(
+            m2_flisr_triggered=True,
+            m3_harmonic_damping_triggered=True,
+            v_min_pu=1.48,
+            v_max_pu=1.48,
+            thd_v_pct=28.0,
+        )
+        == "M3_HARMONIC_FILTER_DAMPING"
+    )
+    # Just below numerical thresholds still requires M2 switching approval.
+    assert (
+        select_primary_action(
+            m2_flisr_triggered=True,
+            m1_thermal_triggered=True,
+            v_min_pu=0.9,
+            v_max_pu=1.40,
+            thd_v_pct=19.9,
+        )
+        == "M2_FLISR_TRANSFER"
+    )
+    assert (
+        select_primary_action(
+            m2_flisr_triggered=True,
+            m3_harmonic_damping_triggered=True,
+            v_min_pu=0.64,
+            v_max_pu=1.50,
+            thd_v_pct=25.0,
+        )
+        == "M2_FLISR_TRANSFER"
+    )
+    # FDI and NTL keep priority over thermal/harmonic routing.
+    assert (
+        select_primary_action(
+            fdi_lockout_active=True,
+            m2_flisr_triggered=True,
+            m1_thermal_triggered=True,
+            hotspot_c=132.0,
+            v_min_pu=0.95,
+        )
+        == "M4_FDI_LOCKOUT_HOLD"
+    )
+    assert (
+        select_primary_action(
+            m5_ntl_triggered=True,
+            m1_thermal_triggered=True,
+            hotspot_c=132.0,
+            v_min_pu=0.955,
+        )
+        == "M5_NTL_INSPECTION_TICKET"
+    )
+    assert select_primary_action() is None
 
 
 def test_execution_mode_mapping_only_m2_requires_approval() -> None:

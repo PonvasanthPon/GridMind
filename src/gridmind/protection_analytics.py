@@ -690,6 +690,9 @@ def select_primary_action(
     m5_ntl_triggered: bool = False,
     breaker_open: bool = False,
     v_min_pu: float = 1.0,
+    v_max_pu: float | None = None,
+    hotspot_c: float | None = None,
+    thd_v_pct: float | None = None,
     m2_flisr_triggered: bool = False,
     m2_hif_arc_triggered: bool = False,
     m1_thermal_triggered: bool = False,
@@ -699,13 +702,37 @@ def select_primary_action(
     m3_bess_relief_triggered: bool = False,
     m4_bad_data_triggered: bool = False,
 ) -> str | None:
-    """Return the deterministic highest-priority action type for an evaluation."""
+    """Return the deterministic highest-priority action type for an evaluation.
+
+    Pure numerical routing reserves M2 switching approval for true outage,
+    phase-fault, open-neutral, severe undervoltage and high-impedance arc
+    conditions. Non-outage thermal overload and overvoltage/harmonic surges
+    route to autonomous M1/M3 relief before M2 FLISR switching can claim them.
+    """
 
     lockout = bool(fdi_lockout_active or fdi_lockout)
     if lockout:
         return "M4_FDI_LOCKOUT_HOLD"
     if m5_ntl_triggered and not breaker_open and v_min_pu >= 0.85:
         return "M5_NTL_INSPECTION_TICKET"
+    if (
+        not breaker_open
+        and v_min_pu >= 0.70
+        and m1_thermal_triggered
+        and hotspot_c is not None
+        and float(hotspot_c) >= 98.0
+    ):
+        return "M1_PREEMPTIVE_RELIEF"
+    if (
+        not breaker_open
+        and v_min_pu >= 0.65
+        and m3_harmonic_damping_triggered
+        and v_max_pu is not None
+        and float(v_max_pu) >= 1.35
+        and thd_v_pct is not None
+        and float(thd_v_pct) >= 20.0
+    ):
+        return "M3_HARMONIC_FILTER_DAMPING"
     if m2_flisr_triggered:
         return "M2_FLISR_TRANSFER"
     if m2_hif_arc_triggered:

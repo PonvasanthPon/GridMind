@@ -214,11 +214,16 @@
   }
 
   // ───────────────────────────────────────────────────────────────────────────
-  // Web Audio · subtle synthesized SCADA tones (no external audio files)
+  // Web Audio · audible synthesized SCADA alert suite (no external files)
   // ───────────────────────────────────────────────────────────────────────────
-  function audioContext() {
-    if (state.muted) return null;
-    const Ctor = window.AudioContext || window.webkitAudioContext;
+  let audioGestureListenersInstalled = false;
+
+  function audioConstructor() {
+    return window.AudioContext || window.webkitAudioContext || null;
+  }
+
+  function ensureAudioContext() {
+    const Ctor = audioConstructor();
     if (!Ctor) return null;
     if (!state.audioCtx) {
       try {
@@ -242,48 +247,161 @@
 
   function unlockAudio() {
     state.audioUnlocked = true;
-    if (!state.muted) audioContext();
+    return ensureAudioContext();
   }
 
-  function playTone(frequency, delaySeconds, durationSeconds, peak, type) {
-    if (state.muted || !state.audioUnlocked) return;
-    const ctx = audioContext();
-    if (!ctx) return;
+  function installAudioGestureUnlock() {
+    if (audioGestureListenersInstalled) return;
+    audioGestureListenersInstalled = true;
+    const unlockHandler = () => {
+      unlockAudio();
+    };
+    try {
+      document.addEventListener('pointerdown', unlockHandler, { capture: true, passive: true });
+      document.addEventListener('keydown', unlockHandler, { capture: true, passive: true });
+    } catch (error) {
+      document.addEventListener('pointerdown', unlockHandler, true);
+      document.addEventListener('keydown', unlockHandler, true);
+    }
+  }
+
+  function scheduleTone(ctx, frequency, delaySeconds, durationSeconds, peak, type, options) {
+    if (state.muted) return false;
+    const opts = options && typeof options === 'object' ? options : {};
     try {
       const start = ctx.currentTime + Math.max(0, delaySeconds);
+      const safePeak = Math.max(0.0001, Math.min(1, Number(peak) || 0));
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type || 'sine';
       osc.frequency.setValueAtTime(Math.max(40, frequency), start);
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak), start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(safePeak, start + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + Math.max(0.03, durationSeconds));
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      if (opts.lowpass && typeof ctx.createBiquadFilter === 'function') {
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(Math.max(200, Number(opts.lowpass) || 2400), start);
+        if (filter.Q && typeof filter.Q.setValueAtTime === 'function') {
+          filter.Q.setValueAtTime(Number(opts.q) || 0.7, start);
+        }
+        gain.connect(filter);
+        filter.connect(ctx.destination);
+      } else {
+        gain.connect(ctx.destination);
+      }
       osc.start(start);
       osc.stop(start + Math.max(0.05, durationSeconds) + 0.035);
+      if (opts.harmonic) {
+        const harmonic = ctx.createOscillator();
+        const harmonicGain = ctx.createGain();
+        harmonic.type = 'sine';
+        harmonic.frequency.setValueAtTime(Math.max(40, frequency * 2), start);
+        const harmonicPeak = Math.max(0.0001, safePeak * (Number(opts.harmonic) || 0.18));
+        harmonicGain.gain.setValueAtTime(0.0001, start);
+        harmonicGain.gain.exponentialRampToValueAtTime(harmonicPeak, start + 0.015);
+        harmonicGain.gain.exponentialRampToValueAtTime(0.0001, start + Math.max(0.03, durationSeconds));
+        harmonic.connect(harmonicGain);
+        harmonicGain.connect(ctx.destination);
+        harmonic.start(start);
+        harmonic.stop(start + Math.max(0.05, durationSeconds) + 0.035);
+      }
+      return true;
     } catch (error) {
       // Audio is strictly best-effort; it must never break the control room UI.
+      return false;
     }
+  }
+
+  function playTone(frequency, delaySeconds, durationSeconds, peak, type, options) {
+    if (state.muted || !state.audioUnlocked) return Promise.resolve(false);
+    const ctx = ensureAudioContext();
+    if (!ctx) return Promise.resolve(false);
+    const schedule = () => {
+      if (state.muted || !state.audioUnlocked) return false;
+      return scheduleTone(ctx, frequency, delaySeconds, durationSeconds, peak, type, options);
+    };
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      try {
+        const resumed = ctx.resume();
+        if (resumed && typeof resumed.then === 'function') {
+          return resumed.then(() => schedule(), () => false).catch(() => false);
+        }
+      } catch (error) {
+        return Promise.resolve(false);
+      }
+    }
+    try {
+      return Promise.resolve(schedule());
+    } catch (error) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function playCriticalAlert() {
+    // Urgent 3-pulse SCADA alarm · triangle · peak 0.24.
+    playTone(880, 0.0, 0.13, 0.24, 'triangle');
+    playTone(660, 0.16, 0.13, 0.24, 'triangle');
+    playTone(880, 0.32, 0.18, 0.24, 'triangle');
+  }
+
+  function playCyberFdiAlert() {
+    // Sharp security double-chirp · filtered sawtooth · peak 0.22.
+    playTone(1046, 0.0, 0.1, 0.22, 'sawtooth', { lowpass: 2800, q: 0.7 });
+    playTone(784, 0.13, 0.1, 0.22, 'sawtooth', { lowpass: 2400, q: 0.7 });
+    playTone(1046, 0.26, 0.14, 0.22, 'sawtooth', { lowpass: 2800, q: 0.7 });
+  }
+
+  function playWarningAlert() {
+    // Crisp 2-tone warning · sine with soft harmonic · peak 0.20.
+    playTone(740, 0.0, 0.12, 0.2, 'sine', { harmonic: 0.18 });
+    playTone(587, 0.16, 0.16, 0.2, 'sine', { harmonic: 0.18 });
   }
 
   function playAlertSound(action) {
     if (state.muted || !state.audioUnlocked) return;
     const type = String(action && action.action_type ? action.action_type : '');
     if (type === 'M4_FDI_LOCKOUT_HOLD') {
-      playTone(660, 0, 0.085, 0.028, 'square');
-      playTone(660, 0.14, 0.085, 0.028, 'square');
+      playCyberFdiAlert();
       return;
     }
-    playTone(880, 0, 0.11, 0.03, 'sine');
-    playTone(660, 0.13, 0.16, 0.028, 'sine');
+    if (type === 'M2_FLISR_TRANSFER' || type === 'M2_HIF_ARC_ISOLATION') {
+      playCriticalAlert();
+      return;
+    }
+    playWarningAlert();
   }
 
-  function playConfirmSound() {
-    if (state.muted || !state.audioUnlocked) return;
-    playTone(523.25, 0, 0.11, 0.028, 'sine');
-    playTone(659.25, 0.1, 0.12, 0.03, 'sine');
-    playTone(783.99, 0.22, 0.18, 0.03, 'sine');
+  function playSuccessSound() {
+    // Warm rising confirmation triad · peak 0.18.
+    playTone(523.25, 0.0, 0.14, 0.18, 'sine');
+    playTone(659.25, 0.15, 0.14, 0.18, 'sine');
+    playTone(783.99, 0.3, 0.22, 0.18, 'sine');
+  }
+
+  function playUnmuteTick() {
+    playTone(660, 0.0, 0.1, 0.16, 'sine');
+  }
+
+  function playTestChime() {
+    playTone(660, 0.0, 0.1, 0.2, 'sine');
+    playTone(880, 0.12, 0.12, 0.2, 'sine');
+    playTone(1046, 0.26, 0.16, 0.2, 'sine');
+  }
+
+  function testAudio() {
+    unlockAudio();
+    if (!state.muted) playTestChime();
+    return new Promise((resolve) => {
+      window.setTimeout(() => {
+        resolve({
+          ok: Boolean(state.audioCtx) && !state.muted,
+          muted: state.muted,
+          state: state.audioCtx ? state.audioCtx.state : 'unavailable'
+        });
+      }, 140);
+    });
   }
 
   function updateAudioButton() {
@@ -1661,7 +1779,7 @@
     clearBodyContent();
     updateIslandHeader();
     flushIslandLayout();
-    playConfirmSound();
+    playSuccessSound();
   }
 
   function showExecutionError(token, action, result, responseData) {
@@ -1861,6 +1979,7 @@
   // Events
   // ───────────────────────────────────────────────────────────────────────────
   function bindEvents() {
+    installAudioGestureUnlock();
     if (dom.pill) {
       dom.pill.addEventListener('click', () => {
         unlockAudio();
@@ -1882,6 +2001,7 @@
         event.preventDefault();
         if (state.muted) {
           setMuted(false);
+          playUnmuteTick();
         } else {
           unlockAudio();
           setMuted(true);
@@ -2097,6 +2217,7 @@
     getLastResult,
     getHealth,
     setMuted,
-    isMuted
+    isMuted,
+    testAudio
   };
 })();
