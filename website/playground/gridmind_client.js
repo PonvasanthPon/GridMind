@@ -60,6 +60,7 @@
     evalTimer: 0,
     evalController: null,
     healthController: null,
+    execController: null,
     cityPollTimer: 0,
     pendingResolvers: [],
     muted: false,
@@ -508,35 +509,28 @@
           dom.pillBadge.hidden = true;
         }
       }
-      dom.pill.setAttribute('aria-pressed', status === 'live' ? 'true' : 'false');
-      dom.pill.title =
-        status === 'live'
-          ? 'GRIDMIND real engine live (click to disconnect)'
-          : status === 'offline'
-            ? 'Local bridge offline (click to retry)'
-            : status === 'connecting'
-              ? 'Connecting to GRIDMIND bridge'
-              : status === 'waking'
-                ? 'Waking cloud GRIDMIND bridge'
-                : 'GRIDMIND real engine bridge off (click to connect)';
+      const enabled = Boolean(state.enabled);
+      dom.pill.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+      dom.pill.setAttribute('aria-label', enabled ? 'Turn GRIDMIND off' : 'Turn GRIDMIND on');
+      dom.pill.title = enabled
+        ? 'Click to turn GRIDMIND OFF'
+        : 'Click to turn GRIDMIND ON';
     }
 
     const activeMode = Boolean(state.activeStatus) && state.islandState === 'active_mitigation';
     if (activeMode && state.activeStatus) {
-      if (dom.pillBrand) dom.pillBrand.hidden = true;
-      if (dom.pillState) dom.pillState.hidden = true;
-      if (dom.pillBadge) dom.pillBadge.hidden = true;
+      if (dom.pillBrand) dom.pillBrand.hidden = false;
+      if (dom.pillState) dom.pillState.hidden = false;
+      if (dom.pillBadge) dom.pillBadge.hidden = state.status !== 'live';
       if (dom.pillActive) {
         dom.pillActive.hidden = false;
         dom.pillActive.textContent = state.activeStatus.label;
+        dom.pillActive.title = 'Toggle work order details';
       }
       if (dom.expandBtn) {
         dom.expandBtn.hidden = false;
         dom.expandBtn.setAttribute('aria-expanded', state.islandExpanded ? 'true' : 'false');
         dom.expandBtn.dataset.expanded = state.islandExpanded ? 'true' : 'false';
-      }
-      if (dom.pill) {
-        dom.pill.setAttribute('aria-label', `GRIDMIND mitigation active: ${state.activeStatus.label}`);
       }
     } else {
       if (dom.pillBrand) dom.pillBrand.hidden = false;
@@ -545,6 +539,7 @@
       if (dom.pillActive) {
         dom.pillActive.hidden = true;
         dom.pillActive.textContent = '';
+        dom.pillActive.title = '';
       }
       if (dom.expandBtn) {
         dom.expandBtn.hidden = true;
@@ -761,7 +756,7 @@
       state.phase = 'OFFLINE';
       state.tone = 'neutral';
     } else {
-      state.islandState = 'off';
+      state.islandState = 'idle';
       state.phase = 'IDLE';
       state.tone = 'neutral';
     }
@@ -772,14 +767,25 @@
     flushIslandLayout();
   }
 
+  function abortInFlightController(controller) {
+    if (!controller) return;
+    try { controller.abort(); } catch (error) {}
+  }
+
   async function setEnabled(enabled) {
     const want = Boolean(enabled);
     if (!want) {
+      stopCityPolling();
       state.enabled = false;
       state.connectSeq += 1;
-      stopCityPolling();
-      state.status = 'off';
       state.evalSeq += 1;
+      state.status = 'off';
+      state.health = null;
+      state.lastResult = null;
+      state.lastEvaluation = null;
+      state.lastExecution = null;
+      state.lastBatchResult = null;
+      state.cardSuppressed = false;
       state.majorQueue = [];
       state.majorIndex = 0;
       state.autoQueue = [];
@@ -789,23 +795,39 @@
       state.majorBatch = null;
       state.majorRenderSig = '';
       state.majorPendingAlarm = false;
-      if (state.healthController) {
-        try { state.healthController.abort(); } catch (error) {}
-        state.healthController = null;
-      }
+      state.activeStatus = null;
+      state.detailsOpen = false;
+      state.islandExpanded = false;
+      state.islandState = 'idle';
+      state.phase = 'IDLE';
+      state.tone = 'neutral';
+
+      cancelActiveWork({ clearActive: true, collapse: true });
+      clearAutoTimer();
+      clearTimelineTimers();
       if (state.evalTimer) {
         window.clearTimeout(state.evalTimer);
         state.evalTimer = 0;
       }
-      if (state.evalController) {
-        try { state.evalController.abort(); } catch (error) {}
-        state.evalController = null;
+      if (offlineCopyTimer) {
+        window.clearTimeout(offlineCopyTimer);
+        offlineCopyTimer = 0;
       }
+      if (dom.copyBtn) dom.copyBtn.textContent = 'Copy';
+
+      abortInFlightController(state.healthController);
+      state.healthController = null;
+      abortInFlightController(state.evalController);
+      state.evalController = null;
+      abortInFlightController(state.execController);
+      state.execController = null;
       resolvePending(null);
+
       setOfflinePopoverVisible(false);
       clearVignette();
-      cancelActiveWork({ clearActive: true });
-      resetToCompactForStatus();
+      clearBodyContent();
+      updateIslandHeader();
+      flushIslandLayout();
       return { enabled: false, status: state.status, health: state.health };
     }
     if (state.status === 'connecting' || state.status === 'waking') {
@@ -864,6 +886,7 @@
       markLive(activeUrl, probe.health);
     } else {
       state.bridgeUrl = activeUrl;
+      state.enabled = false;
       state.health = null;
       state.status = 'offline';
       state.islandState = 'offline';
@@ -920,6 +943,7 @@
       return probe.health;
     }
     state.bridgeUrl = normalized;
+    state.enabled = false;
     state.health = null;
     state.status = 'offline';
     state.islandState = 'offline';
@@ -2471,6 +2495,8 @@
       operator: approved ? 'Control Room Operator' : 'GRIDMIND Autonomous Controller',
       execution_mode: normalizeExecutionMode(action)
     };
+    const controller = new AbortController();
+    state.execController = controller;
     try {
       return await fetchJson(
         `${state.bridgeUrl}/api/gridmind/execute`,
@@ -2480,11 +2506,13 @@
           body: JSON.stringify(payload)
         },
         EVAL_TIMEOUT_MS,
-        new AbortController(),
+        controller,
         null
       );
     } catch (error) {
       return null;
+    } finally {
+      if (state.execController === controller) state.execController = null;
     }
   }
 
@@ -2969,19 +2997,22 @@
     updateHudCenter();
     window.addEventListener('resize', updateHudCenter);
     if (dom.pill) {
-      dom.pill.addEventListener('click', () => {
+      dom.pill.addEventListener('click', (event) => {
+        if (event) event.preventDefault();
         unlockAudio();
-        if (state.activeStatus && state.islandState === 'active_mitigation') {
-          toggleActiveDetails();
-          return;
-        }
-        if (state.status === 'off' || state.status === 'offline') {
+        if (state.enabled) {
+          setEnabled(false);
+        } else {
           setEnabled(true);
-        } else if (state.status === 'live') {
-          setEnabled(false);
-        } else if (state.status === 'connecting' || state.status === 'waking') {
-          setEnabled(false);
         }
+      });
+    }
+    if (dom.pillActive) {
+      dom.pillActive.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        unlockAudio();
+        toggleActiveDetails();
       });
     }
     if (dom.audioBtn) {
