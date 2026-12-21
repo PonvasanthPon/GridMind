@@ -1,74 +1,499 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="0; url=./playground/">
-  <meta name="theme-color" content="#050608">
-  <title>GRIDMIND · Greater Chennai 6-Tier Power Grid</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20x='1'%20y='1'%20width='30'%20height='30'%20rx='6'%20fill='%230b0c0f'/%3E%3Cpath%20d='M7%2011h18M7%2016h18M7%2021h18M11.5%207v18M16%207v18M20.5%207v18'%20stroke='%2356cdd3'%20stroke-width='1.3'%20fill='none'/%3E%3Cpath%20d='M17.5%206.5%2011%2017h4.8l-1.2%208.5L21.5%2014h-5z'%20fill='%23f0b54a'/%3E%3C/svg%3E">
-  <meta name="description" content="GRIDMIND Greater Chennai 6-tier power grid playground — launching the interactive 3D map.">
-  <style>
-    :root { color-scheme: dark; }
-    * { box-sizing: border-box; }
-    html, body { height: 100%; margin: 0; }
-    body {
-      display: grid;
-      place-items: center;
-      padding: 24px;
-      background: radial-gradient(circle at 50% 28%, #11141b 0%, #080a0d 52%, #050608 100%);
-      color: #e9edf2;
-      font-family: "Barlow", "Helvetica Neue", Arial, sans-serif;
-      -webkit-font-smoothing: antialiased;
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GRIDMIND × Ecrio · Edge AI Digital Twin for Power Distribution</title>
+  <meta name="description" content="Executive technical and market briefing for Ecrio Inc.: GRIDMIND software-only ONNX Edge AI Digital Twin on FlexEDGE™ and Private 5G.">
+  <meta name="theme-color" content="#0E0E10">
+  <meta property="og:title" content="GRIDMIND × Ecrio · Edge AI Digital Twin for Power Distribution">
+  <meta property="og:description" content="Executive technical and market briefing for Ecrio Inc.: GRIDMIND software-only ONNX Edge AI Digital Twin on FlexEDGE™ and Private 5G.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="./playground/favicon.svg">
+  <link rel="apple-touch-icon" href="./playground/icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles/showcase.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://esm.sh/three@0.170.0",
+      "three/addons/": "https://esm.sh/three@0.170.0/examples/jsm/"
     }
-    .redirect-card {
-      width: min(460px, 100%);
-      padding: 28px 26px 24px;
-      border: 1px solid #22252c;
-      border-radius: 12px;
-      background: rgba(11, 12, 15, 0.94);
-      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.4);
-    }
-    .kicker {
-      margin: 0 0 10px;
-      color: #868d98;
-      font: 500 10px/1.3 "IBM Plex Mono", ui-monospace, monospace;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-    }
-    h1 {
-      margin: 0 0 10px;
-      font-size: clamp(24px, 5vw, 30px);
-      line-height: 1.08;
-      letter-spacing: -0.02em;
-    }
-    p { margin: 0 0 16px; color: #bdc3cc; font-size: 14px; line-height: 1.5; }
-    .cta {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 14px;
-      padding: 10px 14px;
-      border-radius: 6px;
-      background: #dfe4ec;
-      color: #0b0c0f;
-      font: 600 12px/1 "Barlow", "Helvetica Neue", Arial, sans-serif;
-      letter-spacing: 0.04em;
-      text-decoration: none;
-      text-transform: uppercase;
-    }
-    .cta:hover { background: #f4f6f9; }
-    .hint { margin: 0; color: #868d98; font-size: 12px; }
-  </style>
+  }
+  </script>
 </head>
 <body>
-  <main class="redirect-card">
-    <p class="kicker">GRIDMIND · v6.2 · Greater Chennai Power Grid Atlas</p>
-    <h1>Greater Chennai 6-Tier Power Grid Playground</h1>
-    <p>Opening the interactive 3D map — 400 kV generation to every 415 V home, live current flow, street transformers and Plant-to-Home tracing.</p>
-    <a class="cta" href="./playground/">Open Playground →</a>
-    <p class="hint">If the redirect does not start automatically, use the link above.</p>
+  <canvas id="gm-webgl-canvas" aria-hidden="true"></canvas>
+
+  <header id="top-nav">
+    <div class="nav-inner">
+      <a class="nav-brand" href="#act-problem" aria-label="GRIDMIND Executive Briefing · Ecrio Inc.">
+        <svg id="brand-mark" viewBox="0 0 512 512" role="img" aria-label="GRIDMIND Concept B FLISR Split-Bolt mark">
+          <rect width="512" height="512" rx="116" fill="#252525"/>
+          <rect x="10" y="10" width="492" height="492" rx="106" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="4"/>
+          <path d="M294 94 L142 266 L246 266 L218 418 L370 246 L266 246 Z" fill="#FFFFFF"/>
+          <circle cx="256" cy="256" r="34" fill="#252525"/>
+          <circle cx="256" cy="256" r="19" fill="#10B981"/>
+        </svg>
+        <span class="brand-word">GRIDMIND</span>
+        <span class="brand-badge">
+          <span class="brand-badge-long">Executive Briefing · Ecrio Inc.</span>
+          <span class="brand-badge-short">× Ecrio Briefing</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" aria-label="Five-act briefing navigation">
+        <a href="#act-problem" data-nav-link="act-problem" class="is-active" aria-current="location">01 Problem</a>
+        <a href="#act-stakes" data-nav-link="act-stakes">02 Stakes</a>
+        <a href="#act-gridmind" data-nav-link="act-gridmind">03 GRIDMIND</a>
+        <a href="#act-architecture" data-nav-link="act-architecture">04 Architecture</a>
+        <a href="#act-ecrio" data-nav-link="act-ecrio">05 Why Ecrio</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="btn-open-sources" class="btn btn-ghost btn-compact" type="button" data-open-sources>Sources (20)</button>
+        <a class="btn btn-primary btn-compact" data-cta="playground" href="./playground/">
+          <span class="nav-cta-long">Launch Live Playground ↗</span>
+          <span class="nav-cta-short">Playground ↗</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ================= ACT 1 · THE PROBLEM ================= -->
+    <section id="act-problem" class="act-section act-hero" aria-labelledby="act-problem-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <span class="eyebrow">EXECUTIVE BRIEFING · PREPARED FOR ECRIO INC.</span>
+          <h1 id="act-problem-title">Power grids still wait for things to break before reacting.</h1>
+          <p class="lead">Today's distribution networks run on <strong>Reactive Distribution Grid Management (RDGM)</strong>—operating blind below high-voltage substations until transformers burn out, feeders trip, or customers call a helpline. By the time crews locate a fault, outages have cascaded, revenue has leaked, and equipment is destroyed.</p>
+
+          <div class="segmented" role="group" aria-label="Compare RDGM reactive failure with GRIDMIND autonomous healing">
+            <button type="button" class="seg-btn is-active-fault" data-act1-mode="rdgm" aria-pressed="true">RDGM · Reactive Failure</button>
+            <button type="button" class="seg-btn" data-act1-mode="gridmind" aria-pressed="false">GRIDMIND · Autonomous Healing</button>
+          </div>
+
+          <div id="act1-metrics" class="metric-strip" aria-live="polite">
+            <div class="metric-chip">
+              <span class="metric-label">Detection</span>
+              <strong class="metric-value" data-act1-metric="detection">Post-Outage Call</strong>
+            </div>
+            <div class="metric-chip">
+              <span class="metric-label">Restoration</span>
+              <strong class="metric-value" data-act1-metric="restoration">45–120 min (Manual)</strong>
+            </div>
+            <div class="metric-chip">
+              <span class="metric-label">Thermal Fate</span>
+              <strong class="metric-value" data-act1-metric="thermal">Asset Burnout</strong>
+            </div>
+          </div>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#act-stakes">Explore the Stakes ↓</a>
+            <a class="btn btn-secondary" href="./playground/">Open Live Chennai Playground ↗</a>
+          </div>
+        </div>
+
+        <div id="stage-act1" class="stage-viewport hero-stage" data-stage="act1" role="group" aria-label="Interactive 3D distribution feeder: toggle between RDGM thermal failure and GRIDMIND autonomous healing">
+          <div class="stage-hud-top">
+            <span class="stage-hud-pill is-fault" id="act1-hud-mode">● RDGM · REACTIVE FAILURE</span>
+            <span class="stage-hud-pill stage-hud-hint">Live 11 kV Distribution Feeder</span>
+          </div>
+          <div class="act1-inspector" id="act1-inspector" hidden>
+            <div class="inspector-head">
+              <span class="inspector-title" id="act1-inspector-title">TRANSFORMER TELEMETRY</span>
+              <button type="button" class="inspector-close" id="btn-close-act1-inspector" aria-label="Close asset inspector">×</button>
+            </div>
+            <p class="inspector-body" id="act1-inspector-body"></p>
+          </div>
+          <div class="stage-hud-bottom">
+            <span class="stage-hud-legend">Drag to orbit · Click transformer to inspect · Toggle RDGM / GRIDMIND</span>
+            <div class="stage-view-controls" role="group" aria-label="Act 1 camera controls">
+              <button type="button" class="stage-view-btn" data-stage="act1" data-stage-control="zoom-in" aria-label="Zoom in on Act 1 scene">+</button>
+              <button type="button" class="stage-view-btn" data-stage="act1" data-stage-control="zoom-out" aria-label="Zoom out on Act 1 scene">−</button>
+              <button type="button" class="stage-view-btn" data-stage="act1" data-stage-control="reset" aria-label="Reset Act 1 camera">↺</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="wrap fronts-strip">
+        <div class="fronts-heading">
+          <h2>Why RDGM Fails on Four Fronts</h2>
+          <span>Audited Indian distribution baseline · FY24–25 / May 2026</span>
+        </div>
+        <div id="rdgm-fronts-grid" class="fronts-grid"></div>
+      </div>
+    </section>
+
+    <!-- ================= ACT 2 · THE STAKES ================= -->
+    <section id="act-stakes" class="act-section" aria-labelledby="act-stakes-title">
+      <div class="wrap">
+        <header class="section-head">
+          <span class="eyebrow">02 · THE STAKES &amp; MARKET VALUE</span>
+          <h2 id="act-stakes-title">Four levels of reactive grid losses—from ₹17.1 lakh Cr globally to ₹2,640 Cr in Chennai.</h2>
+          <p class="section-lead">The market is already spending at national-grid scale: $550B/yr in global grid capex, a $4.31B → $10.53B ADMS software market, and ₹3,03,758 Cr under India's RDSS. Select a geography to inspect the audited loss, investment, and explicitly modeled software leverage.</p>
+        </header>
+
+        <div class="act2-layout">
+          <div class="act2-side">
+            <div class="segmented" role="group" aria-label="Select analysis level for Act 2">
+              <button type="button" class="seg-btn is-active" data-act2-level="global" aria-pressed="true">Global</button>
+              <button type="button" class="seg-btn" data-act2-level="india" aria-pressed="false">National · India</button>
+              <button type="button" class="seg-btn" data-act2-level="tamilnadu" aria-pressed="false">State · Tamil Nadu</button>
+              <button type="button" class="seg-btn" data-act2-level="chennai" aria-pressed="false">City · Chennai</button>
+            </div>
+
+            <div class="insight-card" aria-live="polite">
+              <span class="insight-kicker">Why software leverage scales up here</span>
+              <h3 id="act2-insight-title">Global · ~21.5% modeled reduction</h3>
+              <p id="act2-insight">Diluted across mature US/EU/Japan grids already running legacy ADMS and emerging rural grids lacking field sensors.</p>
+              <p class="insight-detail" id="act2-detail-loss"></p>
+              <p class="insight-detail" id="act2-detail-invest"></p>
+            </div>
+          </div>
+
+          <div id="stage-act2" class="stage-viewport act2-stage" data-stage="act2" role="group" aria-label="Interactive 3D four-level scale sculpture comparing RDGM losses, investment, and modeled GRIDMIND savings">
+            <div class="stage-hud-top">
+              <span class="stage-hud-pill" id="act2-hud-level">Global · ~₹17.1 lakh Cr/yr</span>
+              <span class="stage-hud-pill stage-hud-hint">Drag to orbit · Select level to rescale</span>
+            </div>
+            <div class="act2-hud-values" aria-live="polite">
+              <span class="value-chip loss">Loss <strong id="act2-hud-loss">~₹17.1 lakh Cr/yr</strong></span>
+              <span class="value-chip invest">Invest <strong id="act2-hud-invest">₹50.82 lakh Cr/yr</strong></span>
+              <span class="value-chip savings">Savings* <strong id="act2-hud-savings">~₹3.68 lakh Cr/yr</strong></span>
+            </div>
+            <div class="stage-hud-bottom">
+              <span class="stage-hud-legend">Annual RDGM losses · investment to solve · projected GRIDMIND savings*</span>
+              <div class="stage-view-controls" role="group" aria-label="Act 2 camera controls">
+                <button type="button" class="stage-view-btn" data-stage="act2" data-stage-control="zoom-in" aria-label="Zoom in on Act 2 scene">+</button>
+                <button type="button" class="stage-view-btn" data-stage="act2" data-stage-control="zoom-out" aria-label="Zoom out on Act 2 scene">−</button>
+                <button type="button" class="stage-view-btn" data-stage="act2" data-stage-control="reset" aria-label="Reset Act 2 camera">↺</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap act2-table-wrap">
+          <table class="data-table act2-table" aria-label="Audited four-level RDGM losses, investment, and projected GRIDMIND savings">
+            <thead>
+              <tr>
+                <th scope="col">Analysis Level</th>
+                <th scope="col">Annual RDGM Losses (INR)</th>
+                <th scope="col">Investment to Solve (INR)</th>
+                <th scope="col">Projected GRIDMIND Reduction (%)*</th>
+                <th scope="col">Projected Annual Savings (INR)*</th>
+              </tr>
+            </thead>
+            <tbody id="act2-table-body"></tbody>
+          </table>
+        </div>
+        <p class="table-footnote">*Modeled projections anchored to industry ADMS benchmarks and GRIDMIND simulation metrics; FX ₹92.40/USD (Dec 21, 2026). Primary inputs: World Bank GFDRR, IEA WEI 2026, Mordor Intelligence, PFC FY24–25, MoP RDSS, ICRA TNPDCL Jun 2026, PRS TN Budget 2026–27.</p>
+        <p class="table-footnote">†Chennai figures modeled at 20% of TNPDCL based on verified 17.5–23.1% load share (TNPDCL does not publish city-only P&amp;L).</p>
+
+        <div class="velocity-grid">
+          <article class="velocity-card">
+            <div class="velocity-kpi is-fault">2.34%</div>
+            <h3>The 2.34% Software Bottleneck in India RDSS</h3>
+            <p>Out of ₹2,83,671 Cr sanctioned under RDSS (₹1.53L Cr loss reduction + ₹1.31L Cr smart metering), pure IT/OT (₹3,999 Cr) + SCADA/DMS (₹2,627 Cr) is just <strong>2.34%</strong>—and Tamil Nadu has <strong>0 SCADA/DMS towns</strong> and only <strong>₹3 Cr IT/OT</strong> sanctioned.</p>
+          </article>
+          <article class="velocity-card">
+            <div class="velocity-kpi is-fault">$5M–$50M</div>
+            <h3>Legacy ADMS CAPEX &amp; Time Wall</h3>
+            <p>Top 5 incumbents (GE Vernova, Siemens, Schneider, Hitachi Energy, Oracle) hold <strong>67% market share</strong>, yet full deployments cost <strong>$5M–$50M</strong> (Forrester TEI: <strong>$21.8M 5-yr TCO</strong>, with <strong>39% / $8.5M</strong> spent just on SI, commissioning, and training) and take <strong>12–18+ months</strong>.</p>
+          </article>
+          <article class="velocity-card">
+            <div class="velocity-kpi">22.60% CAGR</div>
+            <h3>The 22.60% CAGR Non-Utility Breakout</h3>
+            <p>IT, telecom, and hyperscale data centers are the fastest-growing ADMS vertical (<strong>22.60% CAGR</strong>), with APAC DERMS &amp; Edge Control surging at <strong>24.3% CAGR</strong> ($789.8M → $2.38B by 2031) and India the fastest-growing DERMS country globally (<strong>23.9% CAGR</strong>).</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ACT 3 · ENTER GRIDMIND ================= -->
+    <section id="act-gridmind" class="act-section" aria-labelledby="act-gridmind-title">
+      <div class="wrap">
+        <header class="section-head">
+          <span class="eyebrow">03 · ENTER GRIDMIND</span>
+          <h2 id="act-gridmind-title">GRIDMIND replaces reactive outages with five verified ONNX edge modules.</h2>
+          <p class="section-lead">An Edge AI Digital Twin that turns distribution networks from reactive to self-healing—proven on real AC power-flow physics and SHA-256-verified models, with zero hardware lock-in.</p>
+        </header>
+
+        <div class="definition-box">
+          <p><strong>GRIDMIND</strong> is a 100% software-only, open-API Edge AI ADMS + DERMS engine combining real AC power-flow physics (<strong>OpenDSS</strong>) with <strong>8/8 SHA-256-verified ONNX models</strong> across five real-time operational modules—delivering sub-second edge intelligence without proprietary hardware lock-in or multi-year SI overhauls.</p>
+        </div>
+
+        <div class="act3-layout">
+          <div class="act3-stage-col">
+            <div class="segmented act3-pills" role="group" aria-label="Select GRIDMIND ONNX module layer">
+              <button type="button" class="seg-btn is-active" data-act3-module="M1" aria-pressed="true">M1 Thermal</button>
+              <button type="button" class="seg-btn" data-act3-module="M2" aria-pressed="false">M2 FLISR</button>
+              <button type="button" class="seg-btn" data-act3-module="M3" aria-pressed="false">M3 MILP Dispatch</button>
+              <button type="button" class="seg-btn" data-act3-module="M4" aria-pressed="false">M4 Voltage SE</button>
+              <button type="button" class="seg-btn" data-act3-module="M5" aria-pressed="false">M5 NTL &amp; FDI</button>
+            </div>
+            <div id="stage-act3" class="stage-viewport act3-stage" data-stage="act3" role="group" aria-label="Interactive 3D exploded five-layer GRIDMIND ONNX and physics stack inspector">
+              <div class="stage-hud-top">
+                <span class="stage-hud-pill is-emerald" id="act3-hud-module">● M1 · THERMAL &amp; PREDICTIVE HEALTH</span>
+                <span class="stage-hud-pill stage-hud-hint">Click a layer or use module tabs</span>
+              </div>
+              <div class="stage-hud-bottom">
+                <span class="stage-hud-legend">M1 Thermal · M2 FLISR · M3 MILP Dispatch · M4 Voltage SE · M5 NTL &amp; FDI</span>
+                <div class="stage-view-controls" role="group" aria-label="Act 3 camera controls">
+                  <button type="button" class="stage-view-btn" data-stage="act3" data-stage-control="zoom-in" aria-label="Zoom in on Act 3 scene">+</button>
+                  <button type="button" class="stage-view-btn" data-stage="act3" data-stage-control="zoom-out" aria-label="Zoom out on Act 3 scene">−</button>
+                  <button type="button" class="stage-view-btn" data-stage="act3" data-stage-control="reset" aria-label="Reset Act 3 camera">↺</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside id="act3-detail" class="module-detail" aria-live="polite"></aside>
+        </div>
+
+        <div class="matrix-block">
+          <div class="matrix-head">
+            <div>
+              <h3>Competitive whitespace — 10 platforms</h3>
+              <p>GRIDMIND is the only platform in this set that combines closed-loop FLISR, DERMS, thermal PdM, voltage state estimation, NTL/FDI, and 100% software-only edge AI. GRIDMIND stays pinned in every filter.</p>
+            </div>
+            <div class="segmented" role="group" aria-label="Filter competitive matrix">
+              <button type="button" class="seg-btn is-active" data-matrix-filter="all" aria-pressed="true">All 10 Platforms</button>
+              <button type="button" class="seg-btn" data-matrix-filter="incumbent" aria-pressed="false">Tier-1 Incumbents (5)</button>
+              <button type="button" class="seg-btn" data-matrix-filter="challenger" aria-pressed="false">AI / Edge Challengers (4)</button>
+            </div>
+          </div>
+
+          <div class="table-wrap matrix-wrap">
+            <table class="data-table matrix-table" aria-label="Competitive whitespace matrix across ten ADMS and edge AI platforms">
+              <thead>
+                <tr>
+                  <th scope="col">Platform (Parent)</th>
+                  <th scope="col">FLISR</th>
+                  <th scope="col">DERMS</th>
+                  <th scope="col">Thermal / PdM</th>
+                  <th scope="col">Voltage SE</th>
+                  <th scope="col">NTL / Theft</th>
+                  <th scope="col">Software-Only Edge AI</th>
+                </tr>
+              </thead>
+              <tbody id="matrix-body"></tbody>
+            </table>
+          </div>
+          <p class="table-footnote" id="matrix-count">Showing 10 platforms · 5 Tier-1 incumbents · 4 AI/Edge challengers · GRIDMIND pinned.</p>
+        </div>
+
+        <div class="proof-banner">
+          <h3>Proof in action — Live Greater Chennai Playground</h3>
+          <p>Verified on the shipped Greater Chennai six-tier grid engine (main @ 8086367): 564 automated tests passing, 8/8 SHA-256-verified ONNX models in the cloud Docker bridge, and 4,004 assets evaluated with zero false positives and zero model gaps.</p>
+          <div id="engineering-trust-bar" class="trust-bar" aria-label="Verified engineering trust metrics"></div>
+          <div class="proof-actions">
+            <a class="btn btn-primary" href="./playground/">Test GRIDMIND Live on Greater Chennai (4,004 Assets) ↗</a>
+            <span id="bridge-health-badge" class="bridge-badge" data-state="checking" role="status" aria-live="polite">Checking bridge…</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ACT 4 · ARCHITECTURE ================= -->
+    <section id="act-architecture" class="act-section" aria-labelledby="act-architecture-title">
+      <div class="wrap">
+        <header class="section-head">
+          <span class="eyebrow">04 · HOW GRIDMIND ACTUALLY WORKS</span>
+          <h2 id="act-architecture-title">Deterministic AC physics plus human-in-the-loop safety—built for April 2027 compliance.</h2>
+          <p class="section-lead">Four hard-wired architectural stages: a passive OT intake, OpenDSS AC physics validation, an 8/8 ONNX + MILP edge runtime, and a governance gate that splits 21 routine actions into autonomous execution while locking 3 major contingencies behind operator approval.</p>
+        </header>
+
+        <div class="segmented act4-triggers" role="group" aria-label="Trigger Act 4 fault routing scenarios">
+          <button type="button" class="seg-btn" data-act4-scenario="routine" aria-pressed="false">Trigger Routine Fault · e.g., Single-Phase Line Fault</button>
+          <button type="button" class="seg-btn" data-act4-scenario="major" aria-pressed="false">Trigger Major Contingency · 3PH Bolted Fault / Cascade / Cyclone</button>
+          <button type="button" class="seg-btn" data-act4-scenario="fdi" aria-pressed="false">Trigger FDI Cyber Spoof</button>
+        </div>
+
+        <div class="pipeline-node-strip" aria-label="GRIDMIND pipeline stages">
+          <span class="pipeline-node"><strong>01</strong> Passive OT Tap · <code>GENERIC_OPEN_API_EMULATION</code></span>
+          <span class="pipeline-node"><strong>02</strong> OpenDSS AC Power Flow</span>
+          <span class="pipeline-node"><strong>03</strong> 8/8 ONNX + 2.55 ms MILP</span>
+          <span class="pipeline-node"><strong>04</strong> Governance Gate · 21 / 24 Autonomous · 3 / 24 Human</span>
+        </div>
+
+        <div id="stage-act4" class="stage-viewport act4-stage" data-stage="act4" role="group" aria-label="Interactive 3D pipeline: passive OT tap, OpenDSS physics core, ONNX runtime, and governance gate">
+          <div class="stage-hud-top">
+            <span class="stage-hud-pill" id="act4-hud-mode">● IDLE · DETERMINISTIC PIPELINE READY</span>
+            <span class="stage-hud-pill stage-hud-hint">auto_disconnect: false · FDI_LOCKOUT_ACTIVE</span>
+          </div>
+          <div class="stage-hud-bottom">
+            <span class="stage-hud-legend">Open API → OpenDSS AC → 8/8 ONNX + MILP → Governance &amp; Safety Gate</span>
+            <div class="stage-view-controls" role="group" aria-label="Act 4 camera controls">
+              <button type="button" class="stage-view-btn" data-stage="act4" data-stage-control="zoom-in" aria-label="Zoom in on Act 4 scene">+</button>
+              <button type="button" class="stage-view-btn" data-stage="act4" data-stage-control="zoom-out" aria-label="Zoom out on Act 4 scene">−</button>
+              <button type="button" class="stage-view-btn" data-stage="act4" data-stage-control="reset" aria-label="Reset Act 4 camera">↺</button>
+            </div>
+          </div>
+        </div>
+        <div id="act4-status-log" class="status-log" role="status" aria-live="polite">Idle · Pipeline ready. Trigger routine, major contingency, or FDI scenario above.</div>
+
+        <div class="proof-grid">
+          <article class="proof-card">
+            <span class="card-badge badge-amber">CEA 2026 · Effective April 1, 2027</span>
+            <h3>CEA (Cyber Security in Power Sector) Regulations, 2026</h3>
+            <p>Binding statutory mandate for Indian power utilities and grid operators:</p>
+            <ul id="cea-requirements"></ul>
+            <p>GRIDMIND's local edge ONNX runtime keeps OT telemetry strictly on-premises—solving data sovereignty by design.</p>
+          </article>
+
+          <article class="proof-card">
+            <span class="card-badge badge-emerald">auto_disconnect: false · proprietary_sdk_used: false</span>
+            <h3>Political &amp; Operational Safety by Architecture</h3>
+            <p>Following Uttar Pradesh's May 2026 rollback of mandatory prepaid smart-meter disconnections and the 2026 CEA amendment removing mandatory prepayment, GRIDMIND enforces <strong>audit-first, advisory-only theft governance</strong> (<code>auto_disconnect: false</code>) and tolerates imperfect legacy GIS maps via physics-informed telemetry state estimation.</p>
+            <p>The intake layer is a passive Level 0–2 tap under <code>GENERIC_OPEN_API_EMULATION</code> with <code>proprietary_sdk_used: false</code>—IEC 61850, Modbus, smart meter, or Open API telemetry, never a control-path write.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ACT 5 · WHY ECRIO ================= -->
+    <section id="act-ecrio" class="act-section" aria-labelledby="act-ecrio-title">
+      <div class="wrap">
+        <header class="section-head">
+          <span class="eyebrow">05 · WHY ECRIO INC.</span>
+          <h2 id="act-ecrio-title">Ecrio built the edge communication nervous system. GRIDMIND is the grid brain that runs on it.</h2>
+          <p class="section-lead">Ground truth from Ecrio's official 2025–2026 positioning: Ecrio has evolved from 3GPP IMS clients (FlexIMS™, &gt;100M devices) into a “Global Leader in Edge AI Workload SDKs with Open APIs” (FlexEDGE™ + iota-e), explicitly targeting Utilities, Defense, Manufacturing, and Oil &amp; Gas. GRIDMIND is the flagship power-grid brain that runs natively on it.</p>
+        </header>
+
+        <div class="act5-control-row">
+          <div class="segmented" role="group" aria-label="Ecrio FlexEDGE scenario controls">
+            <button type="button" class="seg-btn is-active" data-act5-mode="normal" aria-pressed="true">Normal Mode · Edge + Cloud Sync</button>
+            <button type="button" class="seg-btn" data-act5-mode="wan_cut" aria-pressed="false">Simulate WAN / Cloud Blackout</button>
+            <button type="button" class="seg-btn" data-act5-mode="mcptt_major" aria-pressed="false">Simulate Major Fault → 3GPP MCPTT</button>
+          </div>
+          <button id="btn-act5-explode" type="button" class="btn btn-secondary btn-compact" aria-pressed="false">Explode / Assemble Edge Stack</button>
+        </div>
+
+        <div id="stage-act5" class="stage-viewport act5-stage" data-stage="act5" role="group" aria-label="Interactive 3D Ecrio FlexEDGE iota-e appliance with GRIDMIND ONNX blade, substation DER yard, 3GPP MCPTT field engineer, and cloud WAN link">
+          <div class="stage-hud-top">
+            <span class="stage-hud-pill is-cyan" id="act5-hud-mode">● NORMAL · EDGE + CLOUD SYNC</span>
+            <span class="stage-hud-pill stage-hud-hint">Ecrio FlexEDGE™ · iota-e × GRIDMIND ONNX</span>
+          </div>
+          <div class="explode-tags" aria-hidden="true">
+            <span class="explode-tag">GRIDMIND ONNX Plug-in · 2.55 ms</span>
+            <span class="explode-tag tag-cyan">Ecrio iota-e / FlexEDGE™ · Alert Engine + 3GPP MCPTT</span>
+            <span class="explode-tag">Canonical K8s / OpenVINO</span>
+            <span class="explode-tag">Hardware OEM · Edgecore / Lanner / Intel / Dell / ADTL</span>
+          </div>
+          <div class="stage-hud-bottom">
+            <span class="stage-hud-legend">Wired OT local tap · local ONNX inference · Private 5G / 3GPP MCPTT operator loop · cloud optional</span>
+            <div class="stage-view-controls" role="group" aria-label="Act 5 camera controls">
+              <button type="button" class="stage-view-btn" data-stage="act5" data-stage-control="zoom-in" aria-label="Zoom in on Act 5 scene">+</button>
+              <button type="button" class="stage-view-btn" data-stage="act5" data-stage-control="zoom-out" aria-label="Zoom out on Act 5 scene">−</button>
+              <button type="button" class="stage-view-btn" data-stage="act5" data-stage-control="reset" aria-label="Reset Act 5 camera">↺</button>
+            </div>
+          </div>
+        </div>
+        <div id="act5-telemetry" class="status-log" data-state="ecrio" role="status" aria-live="polite">Normal Mode · Edge + Cloud Sync · 2.55 ms local ONNX inference · supervisory WAN link healthy.</div>
+
+        <div class="ecrio-fit-grid">
+          <article class="ecrio-panel">
+            <h3>Zero-fork architectural fit</h3>
+            <p>Ecrio's <code>iota-e</code> already ships with a Flexible AI Model Plug-in (ONNX-based), Alert Management Engine, Connectivity Resilience, and built-in 3GPP MCPTT / VoNR / RCS—certified across Intel Xeon/OpenVINO (Canonical Kubernetes), Qualcomm Dragonwing QCS6490 / AI 100 (Edgecore, Lanner), Dell PowerEdge XR8000, and India defense partner ADTL's 5G/LTE Network-in-a-Box.</p>
+            <div id="ecrio-stack-list" class="stack-list"></div>
+          </article>
+
+          <article class="ecrio-panel">
+            <h3>Why Private 5G physics makes Edge AI mandatory</h3>
+            <p>Empirical MDPI Energies (Aug 2025) IEC 61850 digital substation benchmarks: 5G exhibits <strong>8.5 ms mean latency</strong> and only <strong>14.3% IEEE 1588 sub-0.1 ms sync accuracy</strong>. Ultra-fast protection relay tripping must remain wired locally—while Private 5G/LTE excels at distribution automation, FLISR coordination, DER telemetry, and 3GPP MCPTT operator workflows. Co-locating GRIDMIND's ONNX engine directly inside FlexEDGE™ beats cloud-only competitors.</p>
+            <div class="ecrio-5g-proof">
+              <div class="ecrio-5g-stat">
+                <span class="stat-value">8.5 ms</span>
+                <span class="stat-label">Mean 5G latency in IEC 61850 substation benchmark (MDPI Energies, Aug 2025)</span>
+              </div>
+              <div class="ecrio-5g-stat">
+                <span class="stat-value">14.3%</span>
+                <span class="stat-label">IEEE 1588 sub-0.1 ms sync accuracy over 5G—why protection stays wired</span>
+              </div>
+              <div class="ecrio-5g-stat">
+                <span class="stat-value">$6.8B + $6.54B</span>
+                <span class="stat-label">2026 Private 5G and Private LTE market opportunity for edge-to-field comms</span>
+              </div>
+              <div class="ecrio-5g-stat">
+                <span class="stat-value">2.55 ms</span>
+                <span class="stat-label">GRIDMIND MILP solve running locally inside FlexEDGE™ / iota-e</span>
+              </div>
+            </div>
+            <div id="ecrio-market-list" class="market-list"></div>
+          </article>
+        </div>
+
+        <div class="advantages-block">
+          <h3>Four concrete advantages for Ecrio Inc.</h3>
+          <div class="advantage-grid">
+            <article class="advantage-card">
+              <span class="advantage-index">01</span>
+              <h3>Turns Pipes Into Vertical Value</h3>
+              <p>Moves Ecrio from selling edge comms software to selling a turnkey <strong>"from AI detection to decision to action"</strong> grid-control workload—directly echoing Ecrio's March 2026 Edgecore MWC thesis.</p>
+            </article>
+            <article class="advantage-card">
+              <span class="advantage-index">02</span>
+              <h3>Unlocks the 22.60% CAGR Non-Utility Breakout</h3>
+              <p>Global microgrids hit <strong>$24.44B in 2026</strong> (APAC <strong>23.7% CAGR</strong>). Hyperscale AI data centers (<strong>57% of outages &gt;$100K, 20% &gt;$1M</strong>, Uptime Institute 2026; electricity demand <strong>460 → &gt;1,000 TWh by 2030</strong>, IEA) and automotive/semiconductor plants (<strong>$2.3M/hr downtime</strong>, Siemens) buy on avoided-downtime ROI in months—not multi-year utility tender cycles.</p>
+            </article>
+            <article class="advantage-card">
+              <span class="advantage-index">03</span>
+              <h3>Immediate India Sovereign Channel via ADTL + Private DISCOMs</h3>
+              <p>Ecrio already has Bengaluru-based defense partner <strong>ADTL</strong> (5G/LTE NIB) and India-educated engineering leadership. Pairing GRIDMIND opens Indian private DISCOMs (<strong>TPDDL 5.41% AT&amp;C</strong>, <strong>Torrent Power ₹1,200 Cr Dholera SIR</strong>, <strong>Adani Electricity</strong>, <strong>BSES</strong>) and Indian defense microgrids without state-DISCOM tender delays.</p>
+            </article>
+            <article class="advantage-card">
+              <span class="advantage-index">04</span>
+              <h3>Zero Hardware R&amp;D Overhead</h3>
+              <p>Unlike Karman (which spent <strong>$60.3M+</strong> embedding custom NVIDIA Jetson modules into physical meters), GRIDMIND is <strong>100% ONNX software</strong> that drops straight onto Ecrio's already-certified <strong>Edgecore (QCS6490)</strong>, <strong>Lanner (AI 100)</strong>, <strong>Intel/Canonical</strong>, and <strong>Dell XR8000</strong> partner boxes.</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="models-block">
+          <h3>Three ready-to-execute commercial models</h3>
+          <div id="ecrio-models-grid" class="models-grid"></div>
+        </div>
+      </div>
+    </section>
   </main>
-  <script>window.location.replace('./playground/');</script>
+
+  <footer id="site-footer">
+    <div class="wrap">
+      <div class="closing-cta">
+        <div>
+          <span class="eyebrow">LIVE ENGINE · GREATER CHENNAI</span>
+          <h2>See the live ONNX engine running on Greater Chennai right now.</h2>
+        </div>
+        <div class="closing-actions">
+          <a class="btn btn-primary" href="./playground/">Launch Interactive Playground (4,004 Assets) ↗</a>
+          <button type="button" class="btn btn-secondary" data-open-sources>Inspect Verified Sources (20)</button>
+          <a class="btn btn-ghost" href="https://github.com/PonvasanthPon/GridMind" target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a>
+        </div>
+      </div>
+      <p class="footer-line">GRIDMIND · Authored by Ponvasanth · Prepared for Ecrio Inc. Executive &amp; Engineering Review · Data anchored to December 21, 2026 (FX ₹92.40/USD) · All modeled projections explicitly labeled.</p>
+    </div>
+  </footer>
+
+  <aside id="sources-drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="sources-drawer-title">
+    <div class="drawer-backdrop" data-close-drawer></div>
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <span class="eyebrow">VERIFIED LEDGER</span>
+          <h2 id="sources-drawer-title">Primary Sources (20)</h2>
+        </div>
+        <button id="btn-close-sources" class="drawer-close" type="button" aria-label="Close verified sources drawer">×</button>
+      </div>
+      <p class="drawer-sub">Every audited figure and modeled projection on this page maps to one of these 20 primary sources. Open in a new tab for the verbatim document.</p>
+      <ol id="sources-list" class="sources-list"></ol>
+    </div>
+  </aside>
+
+  <script type="module" src="./js/showcase_ui.js"></script>
 </body>
 </html>
