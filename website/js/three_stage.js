@@ -1,7 +1,6 @@
-// GRIDMIND × Ecrio Executive Showcase — unified single-context Three.js WebGL2 stage engine.
-// One persistent <canvas id="gm-webgl-canvas"> renders five scissor-viewport scenes (Act 1..5)
-// with OrbitControls, raycast inspection, camera tweens, reduced-motion handling, and
-// a zero-crash Canvas2D schematic fallback if WebGL2 or the pinned Three.js CDN is unavailable.
+// GRIDMIND × Ecrio — studio-lit single-context Three.js gallery engine.
+// One transparent WebGL2 canvas renders five scissor-viewport sculptures on bright gallery paper,
+// plus a light-gallery Canvas2D fallback when WebGL2 or CDN modules are unavailable.
 
 import { FOUR_LEVEL_ANALYSIS, GRIDMIND_MODULES } from './showcase_data.js';
 
@@ -13,53 +12,54 @@ function clamp(value, min, max) {
 
 function getContainers() {
   const map = {};
-  for (const id of STAGE_IDS) {
-    map[id] = document.getElementById(`stage-${id}`);
-  }
+  for (const id of STAGE_IDS) map[id] = document.getElementById(`stage-${id}`);
   return map;
 }
 
 export async function initThreeStages(options = {}) {
   const params = new URLSearchParams(window.location.search);
-  const forceFallback = params.get('renderer') === 'canvas2d';
+  const force2d = params.get('renderer') === 'canvas2d';
   let THREE = null;
   let OrbitControls = null;
+  let RoomEnvironment = null;
 
-  if (!forceFallback) {
+  if (!force2d) {
     try {
       THREE = await import('three');
       const orbitModule = await import('three/addons/controls/OrbitControls.js');
+      const roomModule = await import('three/addons/environments/RoomEnvironment.js');
       OrbitControls = orbitModule.OrbitControls;
+      RoomEnvironment = roomModule.RoomEnvironment;
     } catch (error) {
       THREE = null;
       OrbitControls = null;
+      RoomEnvironment = null;
     }
   }
 
-  if (THREE && OrbitControls) {
+  if (THREE && OrbitControls && RoomEnvironment) {
     try {
       const probe = document.createElement('canvas');
       const gl = probe.getContext('webgl2');
       if (!gl) throw new Error('WebGL2 unavailable');
       const lose = gl.getExtension('WEBGL_lose_context');
       if (lose) lose.loseContext();
-      return createWebGLManager(THREE, OrbitControls, options);
+      return createWebGLController(THREE, OrbitControls, RoomEnvironment, options);
     } catch (error) {
-      // Graceful fallback below — never surface a console error.
+      // Light-gallery fallback below, never surface a console error.
     }
   }
 
-  return createFallbackManager(options);
+  return createFallbackController(options);
 }
 
-function createWebGLManager(THREE, OrbitControls, options) {
+function createWebGLController(THREE, OrbitControls, RoomEnvironment, options) {
   const containers = getContainers();
   for (const id of STAGE_IDS) {
-    if (!containers[id]) throw new Error(`Missing stage container for ${id}`);
+    if (!containers[id]) throw new Error(`Missing stage slot ${id}`);
   }
-
   const canvas = document.getElementById('gm-webgl-canvas');
-  if (!canvas) throw new Error('Missing WebGL canvas');
+  if (!canvas) throw new Error('Missing studio WebGL canvas');
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -68,11 +68,18 @@ function createWebGLManager(THREE, OrbitControls, options) {
     powerPreference: 'high-performance'
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
-  renderer.setScissorTest(true);
   renderer.setClearColor(0x000000, 0);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.setScissorTest(true);
   document.documentElement.dataset.renderer = 'webgl2';
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new RoomEnvironment();
+  const studioEnv = pmrem.fromScene(envScene, 0.04).texture;
+  if (envScene.dispose) envScene.dispose();
 
   const reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   let reducedMotion = reducedQuery.matches;
@@ -82,536 +89,391 @@ function createWebGLManager(THREE, OrbitControls, options) {
     });
   }
 
-  // ---------- Shared procedural material library ----------
-  const shared = {
-    chassis: new THREE.MeshStandardMaterial({ color: 0x252525, roughness: 0.42, metalness: 0.62 }),
-    subsurface: new THREE.MeshStandardMaterial({ color: 0x16161A, roughness: 0.68, metalness: 0.25 }),
-    glassNeutral: new THREE.MeshPhysicalMaterial({
-      color: 0x94A3B8,
-      transparent: true,
-      opacity: 0.16,
-      roughness: 0.15,
-      metalness: 0.1,
-      transmission: 0.0
-    }),
-    emeraldGlow: new THREE.MeshStandardMaterial({
-      color: 0x10B981,
-      emissive: 0x10B981,
-      emissiveIntensity: 1.4,
-      roughness: 0.25,
-      metalness: 0.2
-    }),
-    faultRedGlow: new THREE.MeshStandardMaterial({
-      color: 0xEF4444,
-      emissive: 0xEF4444,
-      emissiveIntensity: 1.8,
-      roughness: 0.2,
-      metalness: 0.2
-    }),
-    ecrioCyanGlow: new THREE.MeshStandardMaterial({
-      color: 0x38BDF8,
-      emissive: 0x38BDF8,
-      emissiveIntensity: 1.5,
-      roughness: 0.22,
-      metalness: 0.25
-    }),
-    cityLit: new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      emissive: 0x10B981,
-      emissiveIntensity: 0.35,
-      roughness: 0.5,
-      metalness: 0.3
-    }),
-    cityBlackout: new THREE.MeshStandardMaterial({
-      color: 0x18181B,
-      emissive: 0x000000,
-      emissiveIntensity: 0.0,
-      roughness: 0.85,
-      metalness: 0.1
-    }),
-    porcelain: new THREE.MeshStandardMaterial({ color: 0xE2E8F0, roughness: 0.4, metalness: 0.1 }),
-    slateMetal: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.55 }),
-    darkMetal: new THREE.MeshStandardMaterial({ color: 0x1A1A1F, roughness: 0.5, metalness: 0.55 })
-  };
+  // ---------- Dieter Rams / Swiss precision studio material library ----------
+  const matPorcelain = new THREE.MeshPhysicalMaterial({
+    color: 0xF7F7F4,
+    roughness: 0.38,
+    metalness: 0.02,
+    clearcoat: 0.25
+  });
+  const matAluminum = new THREE.MeshStandardMaterial({
+    color: 0xD6D6D2,
+    roughness: 0.26,
+    metalness: 0.78
+  });
+  const matGraphite = new THREE.MeshStandardMaterial({
+    color: 0x252525,
+    roughness: 0.42,
+    metalness: 0.45
+  });
+  const matGlass = new THREE.MeshPhysicalMaterial({
+    color: 0xFFFFFF,
+    roughness: 0.12,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.42,
+    clearcoat: 0.8
+  });
+  const matCobalt = new THREE.MeshPhysicalMaterial({
+    color: 0x0052FF,
+    emissive: 0x0052FF,
+    emissiveIntensity: 0.28,
+    roughness: 0.22,
+    metalness: 0.15,
+    clearcoat: 0.6
+  });
+  const matFault = new THREE.MeshPhysicalMaterial({
+    color: 0xD92D20,
+    emissive: 0xD92D20,
+    emissiveIntensity: 0.38,
+    roughness: 0.28,
+    metalness: 0.12
+  });
+  const matBlackout = new THREE.MeshStandardMaterial({
+    color: 0x3A3A38,
+    roughness: 0.85,
+    metalness: 0.12
+  });
+  const matShadowFloor = new THREE.ShadowMaterial({ opacity: 0.13 });
 
-  function addEdgeOutline(mesh, color = 0xFFFFFF, opacity = 0.18) {
-    const edges = new THREE.EdgesGeometry(mesh.geometry, 25);
-    const line = new THREE.LineSegments(
-      edges,
-      new THREE.LineBasicMaterial({ color, transparent: true, opacity })
+  function addEdges(mesh, opacity = 0.16) {
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(mesh.geometry, 25),
+      new THREE.LineBasicMaterial({ color: 0x141414, transparent: true, opacity })
     );
-    mesh.add(line);
-    return line;
+    mesh.add(edges);
+    return edges;
   }
 
-  function makeBox(w, h, d, material, x = 0, y = 0, z = 0, outline = true, outlineColor = 0xFFFFFF, outlineOpacity = 0.18) {
+  function setShadows(mesh, cast = true, receive = true) {
+    mesh.castShadow = cast;
+    mesh.receiveShadow = receive;
+    return mesh;
+  }
+
+  function box(w, h, d, material, x = 0, y = 0, z = 0, outline = true, opacity = 0.16) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
     mesh.position.set(x, y, z);
-    if (outline) addEdgeOutline(mesh, outlineColor, outlineOpacity);
+    setShadows(mesh);
+    if (outline) addEdges(mesh, opacity);
     return mesh;
   }
 
-  function makeCylinder(radiusTop, radiusBottom, height, segments, material, x = 0, y = 0, z = 0, outline = false) {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments), material);
+  function cylinder(rt, rb, h, segments, material, x = 0, y = 0, z = 0, outline = false) {
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, segments), material);
     mesh.position.set(x, y, z);
-    if (outline) addEdgeOutline(mesh, 0xFFFFFF, 0.16);
+    setShadows(mesh);
+    if (outline) addEdges(mesh, 0.18);
     return mesh;
   }
 
-  function makeTorus(radius, tube, material, radialSegments = 8, tubularSegments = 32) {
-    return new THREE.Mesh(new THREE.TorusGeometry(radius, tube, radialSegments, tubularSegments), material);
+  function torus(radius, tube, radialSegments, tubularSegments, material, arc = Math.PI * 2) {
+    return new THREE.Mesh(new THREE.TorusGeometry(radius, tube, radialSegments, tubularSegments, arc), material);
   }
 
-  function connectSegment(a, b, radius, material) {
-    const va = new THREE.Vector3(a[0], a[1], a[2]);
-    const vb = new THREE.Vector3(b[0], b[1], b[2]);
-    const dir = new THREE.Vector3().subVectors(vb, va);
-    const length = dir.length();
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 8), material);
-    mesh.position.copy(va).add(vb).multiplyScalar(0.5);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  function tube(curve, radius, material, tubularSegments = 64, radialSegments = 8) {
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, false), material);
+    setShadows(mesh);
     return mesh;
   }
 
-  function addLighting(scene, rimColor = 0x10B981) {
-    const hemi = new THREE.HemisphereLight(0xE2E8F0, 0x0E0E10, 0.85);
+  function edgeTube(curve, radius, material, tubularSegments = 64) {
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, tubularSegments, radius, 6, false), material);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    return mesh;
+  }
+
+  function v3(x, y, z) {
+    return new THREE.Vector3(x, y, z);
+  }
+
+  function curve(points) {
+    return new THREE.CatmullRomCurve3(points.map((p) => v3(p[0], p[1], p[2])));
+  }
+
+  function makeShadowFloor(scene) {
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(36, 36), matShadowFloor);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = 0;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    return floor;
+  }
+
+  function addStudio(scene) {
+    scene.environment = studioEnv;
+    scene.background = null;
+    const hemi = new THREE.HemisphereLight(0xF8FAFC, 0xE2E2DC, 0.95);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xFFFFFF, 1.35);
-    key.position.set(8, 14, 10);
+    const key = new THREE.DirectionalLight(0xFFFFFF, 1.95);
+    key.position.set(7, 13, 8);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.bias = -0.0004;
+    key.shadow.radius = 3.5;
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 42;
+    key.shadow.camera.left = -12;
+    key.shadow.camera.right = 12;
+    key.shadow.camera.top = 12;
+    key.shadow.camera.bottom = -12;
+    key.shadow.camera.updateProjectionMatrix();
+    key.target.position.set(0, 0.6, 0);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(rimColor, 0.65);
-    rim.position.set(-10, 6, -8);
+    scene.add(key.target);
+    const rim = new THREE.DirectionalLight(0xD6E4FF, 0.45);
+    rim.position.set(-8, 6, -7);
     scene.add(rim);
-    const fill = new THREE.AmbientLight(0xFFFFFF, 0.12);
-    scene.add(fill);
-    const grid = new THREE.GridHelper(22, 22, 0x2A2A32, 0x1C1C22);
-    grid.position.y = -0.02;
-    grid.material.transparent = true;
-    grid.material.opacity = 0.35;
-    scene.add(grid);
-    return { hemi, key, rim, fill, grid };
+    makeShadowFloor(scene);
   }
 
-  function makeTooltip(container) {
-    let el = container.querySelector('.stage-tooltip');
-    if (!el) {
-      el = document.createElement('div');
-      el.className = 'stage-tooltip';
-      container.appendChild(el);
-    }
-    return el;
-  }
-
-  // ---------- Scene 1 · RDGM vs GRIDMIND feeder ----------
-  function buildAct1Scene() {
+  // ---------- Scene 1 · architectural substation & ring feeder ----------
+  function buildAct1() {
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-    const defaultPos = new THREE.Vector3(7.8, 6.2, 8.6);
-    const defaultTarget = new THREE.Vector3(0, 0.5, 0);
+    addStudio(scene);
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
+    const defaultPos = v3(0, 7.2, 11.4);
+    const defaultTarget = v3(0, 0.6, 0);
     camera.position.copy(defaultPos);
     camera.lookAt(defaultTarget);
-    addLighting(scene);
 
     const clickTargets = [];
-    const base = makeBox(14, 0.14, 9, shared.subsurface, 0, 0.02, 0);
-    scene.add(base);
+    const state = { mode: 'rdgm' };
 
-    // Primary 110/33 kV substation at x: -4.5, z: 0
+    // Primary 110/33 kV substation
     const substation = new THREE.Group();
-    substation.position.set(-4.5, 0, 0);
-    substation.add(makeBox(2.4, 0.25, 2.8, shared.subsurface, 0, 0.125, 0));
-    for (const zOff of [-0.72, 0.72]) {
-      const tx = makeBox(0.8, 1.1, 0.8, shared.chassis.clone(), -0.32, 0.86, zOff);
-      substation.add(tx);
+    substation.position.set(-3.6, 0, 0);
+    substation.add(box(2.6, 0.35, 2.0, matPorcelain, 0, 0.175, 0));
+    for (const [bx, bz] of [[-0.55, -0.35], [0.55, 0.35]]) {
+      const bay = box(0.75, 1.1, 0.75, matAluminum, bx, 0.9, bz);
+      substation.add(bay);
       for (let i = 0; i < 4; i += 1) {
-        const fin = makeBox(0.07, 0.9, 0.2, shared.chassis, -0.1 + i * 0.11, 0.86, zOff + 0.48, false);
-        substation.add(fin);
+        substation.add(box(0.055, 0.86, 0.15, matAluminum, bx - 0.46, 0.9, bz - 0.22 + i * 0.15, false));
+        substation.add(box(0.055, 0.86, 0.15, matAluminum, bx + 0.46, 0.9, bz - 0.22 + i * 0.15, false));
       }
-      for (const bx of [-0.12, 0.12]) {
-        const bushing = makeCylinder(0.055, 0.075, 0.42, 8, shared.porcelain, -0.32 + bx, 1.62, zOff);
-        substation.add(bushing);
+      for (const off of [-0.17, 0.17]) {
+        substation.add(cylinder(0.055, 0.07, 0.42, 12, matGraphite, bx + off, 1.67, bz));
       }
     }
-    const gantryMat = shared.chassis;
-    substation.add(connectSegment([0.92, 0.25, -0.8], [0.92, 2.25, -0.8], 0.06, gantryMat));
-    substation.add(connectSegment([0.92, 0.25, 0.8], [0.92, 2.25, 0.8], 0.06, gantryMat));
-    substation.add(connectSegment([0.92, 2.25, -0.9], [0.92, 2.25, 0.9], 0.055, gantryMat));
     scene.add(substation);
 
-    // 11 kV ring feeders
-    const pNA = [-3.3, 0.6, -1.2];
-    const pNB = [-0.5, 0.6, -2.0];
-    const pNC = [2.8, 0.6, -1.6];
-    const pND = [4.6, 0.6, 0.0];
-    const pSA = [-3.3, 0.6, 1.2];
-    const pSB = [-0.5, 0.6, 2.0];
-    const pSC = [2.8, 0.6, 1.6];
-    const pSD = pND;
+    // Ring feeder splines
+    const northUpCurve = curve([[-2.35, 0.42, -0.7], [-2.1, 0.42, -1.35], [-0.4, 0.42, -1.85]]);
+    const northDownCurve = curve([[-0.4, 0.42, -1.85], [1.5, 0.42, -1.55], [2.95, 0.42, -0.95], [3.4, 0.42, 0]]);
+    const southCurve = curve([[-2.35, 0.42, 0.7], [-1.4, 0.42, 1.45], [0.8, 0.42, 1.55], [2.7, 0.42, 1.25], [3.4, 0.42, 0]]);
+    const northDownMat = new THREE.MeshStandardMaterial({ color: 0x4A4A48, roughness: 0.55, metalness: 0.35 });
+    const southMat = new THREE.MeshStandardMaterial({ color: 0xD6D6D2, roughness: 0.3, metalness: 0.7 });
+    scene.add(tube(northUpCurve, 0.065, matAluminum, 48));
+    scene.add(tube(northDownCurve, 0.065, northDownMat, 60));
+    scene.add(tube(southCurve, 0.065, southMat, 72));
 
-    const northUpMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4b5f,
-      emissive: 0x10B981,
-      emissiveIntensity: 0.35,
-      roughness: 0.4,
-      metalness: 0.5
-    });
-    const northDownMat = new THREE.MeshStandardMaterial({
-      color: 0x2a2a30,
-      emissive: 0x000000,
-      emissiveIntensity: 0,
-      roughness: 0.5,
-      metalness: 0.4
-    });
-    const southMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4b5f,
-      emissive: 0x10B981,
-      emissiveIntensity: 0.18,
-      roughness: 0.4,
-      metalness: 0.5
-    });
-
-    scene.add(connectSegment(pNA, pNB, 0.075, northUpMat));
-    scene.add(connectSegment(pNB, pNC, 0.075, northDownMat));
-    scene.add(connectSegment(pNC, pND, 0.075, northDownMat));
-    scene.add(connectSegment(pSA, pSB, 0.075, southMat));
-    scene.add(connectSegment(pSB, pSC, 0.075, southMat));
-    scene.add(connectSegment(pSC, pSD, 0.075, southMat));
-
-    for (const point of [pNB, pNC, pND]) {
-      const node = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), shared.slateMetal);
-      node.position.set(point[0], point[1], point[2]);
-      scene.add(node);
-    }
-
-    // 6 distribution transformers
     const dtrDefs = [
-      { id: 'DTR-1', x: -2.55, z: -1.55, name: 'Anna Nagar Feeder 11 kV', loadPct: 62, tempC: 54, northDown: false, stress: false },
-      { id: 'DTR-2', x: -0.5, z: -2.0, name: 'Velachery Feeder 11 kV', loadPct: 118, tempC: 118, northDown: false, stress: true },
-      { id: 'DTR-3', x: 1.8, z: -1.72, name: 'Guindy Industrial Spur', loadPct: 71, tempC: 58, northDown: true, stress: false },
-      { id: 'DTR-4', x: 3.55, z: -1.05, name: 'Taramani IT Corridor', loadPct: 68, tempC: 56, northDown: true, stress: false },
-      { id: 'DTR-5', x: 1.0, z: 1.7, name: 'Adyar Residential Feeder', loadPct: 57, tempC: 52, northDown: false, stress: false },
-      { id: 'DTR-6', x: 3.2, z: 1.35, name: 'Velachery South Ring', loadPct: 64, tempC: 53, northDown: false, stress: false }
+      { id: 'DTR-1', x: -2.1, z: -1.35, name: 'DTR-1 · T. Nagar North', loadPct: 62, tempC: 54 },
+      { id: 'DTR-2', x: -0.4, z: -1.85, name: 'DTR-2 · Velachery Feeder 11 kV', loadPct: 118, tempC: 118, stress: true },
+      { id: 'DTR-3', x: 1.5, z: -1.55, name: 'DTR-3 · Guindy Industrial', loadPct: 71, tempC: 58, north: true },
+      { id: 'DTR-4', x: 2.95, z: -0.95, name: 'DTR-4 · Taramani Corridor', loadPct: 68, tempC: 56, north: true },
+      { id: 'DTR-5', x: 0.8, z: 1.55, name: 'DTR-5 · Adyar Residential', loadPct: 57, tempC: 52 },
+      { id: 'DTR-6', x: 2.7, z: 1.25, name: 'DTR-6 · Velachery South', loadPct: 64, tempC: 53 }
     ];
     const dtrs = [];
     for (const def of dtrDefs) {
       const group = new THREE.Group();
       group.position.set(def.x, 0, def.z);
-      group.add(makeBox(0.78, 0.12, 0.78, shared.subsurface, 0, 0.06, 0));
-      const bodyMat = shared.chassis.clone();
-      bodyMat.emissive = new THREE.Color(def.stress ? 0xEF4444 : 0x10B981);
-      bodyMat.emissiveIntensity = def.stress ? 1.2 : 0.12;
-      const body = makeBox(0.5, 0.66, 0.5, bodyMat, 0, 0.48, 0, true, 0xFFFFFF, 0.16);
-      group.add(body);
-      for (const sx of [-1, 1]) {
-        for (let i = 0; i < 3; i += 1) {
-          group.add(makeBox(0.055, 0.5, 0.12, shared.chassis, sx * 0.29, 0.48, -0.17 + i * 0.17, false));
-        }
-      }
-      for (const bx of [-0.14, 0, 0.14]) {
-        group.add(makeCylinder(0.032, 0.045, 0.22, 8, shared.porcelain, bx, 0.93, 0));
-      }
-      const ringMat = new THREE.MeshStandardMaterial({
-        color: 0x10B981,
-        emissive: def.stress ? 0xEF4444 : 0x10B981,
-        emissiveIntensity: def.stress ? 1.6 : 0.55,
-        roughness: 0.3,
-        metalness: 0.3
-      });
-      const ring = makeTorus(0.47, 0.025, ringMat, 8, 28);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.14;
-      group.add(ring);
-      const userData = {
+      group.add(box(0.78, 0.12, 0.78, matPorcelain, 0, 0.06, 0));
+      const bodyMat = def.stress
+        ? new THREE.MeshPhysicalMaterial({ color: 0xF7F7F4, roughness: 0.32, metalness: 0.04, clearcoat: 0.35, emissive: 0x000000, emissiveIntensity: 0 })
+        : matPorcelain;
+      const body = box(0.5, 0.55, 0.5, bodyMat, 0, 0.42, 0);
+      body.userData = {
         kind: 'dtr',
         id: def.id,
         name: def.name,
         loadPct: def.loadPct,
         tempC: def.tempC,
-        tooltip: `${def.id} · ${def.name} · ${def.tempC}°C`
+        north: Boolean(def.north)
       };
-      body.userData = userData;
       clickTargets.push(body);
+      group.add(body);
+      for (const sx of [-1, 1]) {
+        for (let i = 0; i < 3; i += 1) {
+          group.add(box(0.052, 0.42, 0.11, matAluminum, sx * 0.29, 0.42, -0.16 + i * 0.16, false));
+        }
+      }
+      for (const bx of [-0.14, 0, 0.14]) {
+        group.add(cylinder(0.03, 0.042, 0.22, 10, matGraphite, bx, 0.81, 0));
+      }
       scene.add(group);
-      dtrs.push({ def, group, body, bodyMat, ring, ringMat, userData });
+      dtrs.push({ def, group, body, bodyMat });
     }
     const stressDtr = dtrs.find((d) => d.def.stress);
 
-    // Thermal stress shockwave and M1 early-warning sensor ring on DTR-2
-    const stressRingMat = new THREE.MeshBasicMaterial({
-      color: 0xEF4444,
-      transparent: true,
-      opacity: 0.55,
-      side: THREE.DoubleSide,
-      depthWrite: false
-    });
-    const stressRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.78, 44), stressRingMat);
-    stressRing.rotation.x = -Math.PI / 2;
-    stressRing.position.set(-0.5, 0.16, -2.0);
-    scene.add(stressRing);
-
-    const sensorRingMat = new THREE.MeshStandardMaterial({
-      color: 0x10B981,
-      emissive: 0x10B981,
-      emissiveIntensity: 1.4,
-      roughness: 0.25,
-      metalness: 0.2
-    });
-    const sensorRing = makeTorus(0.43, 0.035, sensorRingMat, 8, 32);
-    sensorRing.rotation.x = Math.PI / 2;
-    sensorRing.position.set(-0.5, 1.12, -2.0);
-    sensorRing.visible = false;
-    scene.add(sensorRing);
-
-    // 3 motorized FLISR switches / tie reclosers
     const switchDefs = [
-      { id: 'SW-N1', x: -1.58, y: 0.68, z: -1.77, name: 'North feeder upstream isolation recloser' },
-      { id: 'SW-N2', x: 0.55, y: 0.68, z: -1.86, name: 'North feeder downstream isolation recloser' },
-      { id: 'SW-TIE', x: 4.6, y: 0.68, z: 0.0, name: 'North–South tie-switch' }
+      { id: 'SW-N1', x: -1.45, z: -1.54, name: 'SW-N1 · North upstream FLISR switch' },
+      { id: 'SW-N2', x: 0.65, z: -1.72, name: 'SW-N2 · North downstream FLISR switch' },
+      { id: 'SW-TIE', x: 3.4, z: 0, name: 'SW-TIE · North–South tie-switch' }
     ];
     const switches = [];
     for (const def of switchDefs) {
       const group = new THREE.Group();
-      group.position.set(def.x, def.y, def.z);
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0x3b4250,
-        emissive: 0x000000,
-        emissiveIntensity: 0,
-        roughness: 0.35,
-        metalness: 0.55
-      });
-      const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.23, 0), mat);
-      body.userData = {
-        kind: 'switch',
-        id: def.id,
-        name: def.name,
-        tooltip: `${def.id} · ${def.name}`
-      };
+      group.position.set(def.x, 0.45, def.z);
+      const mat = matGraphite.clone();
+      const body = box(0.34, 0.3, 0.34, mat, 0, 0, 0, true, 0.24);
+      body.userData = { kind: 'switch', id: def.id, name: def.name };
       clickTargets.push(body);
       group.add(body);
-      const ringMat = new THREE.MeshStandardMaterial({
-        color: 0x475569,
-        emissive: 0x000000,
-        emissiveIntensity: 0,
-        roughness: 0.3,
-        metalness: 0.4
-      });
-      const ring = makeTorus(0.3, 0.025, ringMat, 8, 24);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = -0.2;
-      group.add(ring);
+      const cap = box(0.24, 0.06, 0.24, matAluminum, 0, 0.18, 0, false);
+      group.add(cap);
       scene.add(group);
-      switches.push({ def, group, body, mat, ringMat, ring });
+      switches.push({ def, group, body, mat });
     }
     const tieSwitch = switches.find((s) => s.def.id === 'SW-TIE');
 
-    // 12 urban city load blocks — 6 north (blackout under RDGM) + 6 south
-    const northBlockDefs = [
-      [1.25, -2.42, 0.95, 0.55], [1.95, -2.62, 1.45, 0.6], [2.62, -2.34, 2.05, 0.55],
-      [3.3, -2.32, 1.1, 0.64], [4.02, -1.92, 1.65, 0.58], [4.28, -1.38, 0.72, 0.5]
+    // 12 white-plaster urban blocks — 6 north and 6 south
+    const northDefs = [
+      [0.95, -2.3, 0.42, 1.15, 0.42], [1.2, -1.08, 0.36, 0.9, 0.36], [2.05, -2.35, 0.45, 1.5, 0.45],
+      [2.35, -1.08, 0.38, 1.2, 0.38], [3.15, -1.72, 0.42, 1.35, 0.42], [3.25, -0.35, 0.36, 0.85, 0.36]
     ];
-    const southBlockDefs = [
-      [0.42, 2.35, 0.9, 0.56], [1.12, 2.58, 1.5, 0.62], [1.82, 2.22, 1.9, 0.56],
-      [2.55, 2.45, 1.15, 0.64], [3.28, 2.16, 1.6, 0.58], [4.02, 2.48, 0.82, 0.52]
+    const southDefs = [
+      [0.15, 2.35, 0.42, 1.0, 0.42], [1.35, 2.38, 0.44, 1.45, 0.44], [1.85, 1.08, 0.36, 0.9, 0.36],
+      [3.05, 1.85, 0.42, 1.25, 0.42], [3.35, 0.92, 0.38, 1.05, 0.38], [2.45, 2.45, 0.36, 0.8, 0.36]
     ];
     const northBlocks = [];
     const southBlocks = [];
-    for (const [x, z, height, width] of northBlockDefs) {
-      const mesh = makeBox(width, height, width, shared.cityLit, x, 0.14 + height / 2, z, true, 0x94A3B8, 0.2);
+    for (const [x, z, w, h, d] of northDefs) {
+      const mesh = box(w, h, d, matPorcelain, x, h / 2, z, true, 0.18);
+      const edges = mesh.children[0];
+      if (edges && edges.material) edges.material.opacity = 0.26;
       scene.add(mesh);
       northBlocks.push(mesh);
     }
-    for (const [x, z, height, width] of southBlockDefs) {
-      const mesh = makeBox(width, height, width, shared.cityLit, x, 0.14 + height / 2, z, true, 0x94A3B8, 0.2);
+    for (const [x, z, w, h, d] of southDefs) {
+      const mesh = box(w, h, d, matPorcelain, x, h / 2, z, true, 0.18);
+      const edges = mesh.children[0];
+      if (edges && edges.material) edges.material.opacity = 0.26;
       scene.add(mesh);
       southBlocks.push(mesh);
     }
 
-    // Animated power particles (18 stalled fault particles + 18 stream particles = 36)
-    const curveNorthStall = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(pNA[0], pNA[1], pNA[2]),
-      new THREE.Vector3(-2.0, 0.6, -1.6),
-      new THREE.Vector3(-1.05, 0.6, -1.86),
-      new THREE.Vector3(-0.7, 0.6, -1.94)
-    ]);
-    const curveSouth = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(pSA[0], pSA[1], pSA[2]),
-      new THREE.Vector3(pSB[0], pSB[1], pSB[2]),
-      new THREE.Vector3(pSC[0], pSC[1], pSC[2]),
-      new THREE.Vector3(pND[0], pND[1], pND[2])
-    ]);
-    const curveReroute = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(pSA[0], pSA[1], pSA[2]),
-      new THREE.Vector3(pSB[0], pSB[1], pSB[2]),
-      new THREE.Vector3(pSC[0], pSC[1], pSC[2]),
-      new THREE.Vector3(pND[0], pND[1], pND[2]),
-      new THREE.Vector3(pNC[0], pNC[1], pNC[2]),
-      new THREE.Vector3(1.7, 0.6, -1.65),
-      new THREE.Vector3(0.75, 0.6, -1.15)
-    ]);
+    // DTR-2 floor halos
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xD92D20, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
+    const ringA = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.8, 56), ringMat);
+    ringA.rotation.x = -Math.PI / 2;
+    ringA.position.set(-0.4, 0.022, -1.85);
+    const ringB = ringA.clone();
+    ringB.material = ringMat;
+    scene.add(ringA, ringB);
+    const haloMat = matCobalt.clone();
+    const halo = torus(0.44, 0.032, 10, 36, haloMat);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.set(-0.4, 0.82, -1.85);
+    halo.visible = false;
+    scene.add(halo);
 
-    const particleGeo = new THREE.SphereGeometry(0.07, 8, 8);
-    const faultParticleMat = new THREE.MeshBasicMaterial({ color: 0xEF4444 });
-    const flowParticleMat = new THREE.MeshBasicMaterial({ color: 0x64748B });
-    const faultParticles = new THREE.InstancedMesh(particleGeo, faultParticleMat, 18);
-    const flowParticles = new THREE.InstancedMesh(particleGeo, flowParticleMat, 18);
-    scene.add(faultParticles);
-    scene.add(flowParticles);
+    // 14 animated energy packets
+    const stallCurve = curve([[-2.35, 0.42, -0.7], [-1.9, 0.44, -1.18], [-1.15, 0.44, -1.62], [-0.68, 0.44, -1.82]]);
+    const rerouteCurve = curve([[-2.35, 0.42, 0.7], [-1.4, 0.42, 1.45], [0.8, 0.42, 1.55], [2.7, 0.42, 1.25], [3.4, 0.42, 0], [2.95, 0.42, -0.95], [1.5, 0.42, -1.55]]);
+    const packetMat = new THREE.MeshStandardMaterial({ color: 0xD92D20, emissive: 0xD92D20, emissiveIntensity: 0.5, roughness: 0.25, metalness: 0.15 });
+    const packetInst = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 12, 10), packetMat, 14);
+    packetInst.castShadow = false;
+    scene.add(packetInst);
     const dummy = new THREE.Object3D();
-    const phases = Array.from({ length: 18 }, (_, i) => i / 18);
-
-    const state = { mode: 'rdgm' };
+    const packetPhases = Array.from({ length: 14 }, (_, i) => i / 14);
+    const temp = new THREE.Vector3();
 
     function applyMode(mode) {
       state.mode = mode;
       const healing = mode === 'gridmind';
-      if (healing) {
-        northUpMat.emissiveIntensity = 0.65;
-        northDownMat.color.setHex(0x0f5f50);
-        northDownMat.emissive.setHex(0x10B981);
-        northDownMat.emissiveIntensity = 0.7;
-        southMat.color.setHex(0x0f5f50);
-        southMat.emissive.setHex(0x10B981);
-        southMat.emissiveIntensity = 0.75;
-        stressRing.visible = false;
-        sensorRing.visible = true;
-        flowParticleMat.color.setHex(0x10B981);
-        faultParticles.visible = false;
-      } else {
-        northUpMat.emissiveIntensity = 0.32;
-        northDownMat.color.setHex(0x2a2a30);
-        northDownMat.emissive.setHex(0x000000);
-        northDownMat.emissiveIntensity = 0;
-        southMat.color.setHex(0x3b4b5f);
-        southMat.emissive.setHex(0x10B981);
-        southMat.emissiveIntensity = 0.16;
-        stressRing.visible = true;
-        sensorRing.visible = false;
-        flowParticleMat.color.setHex(0x64748B);
-        faultParticles.visible = true;
-      }
-      for (const mesh of northBlocks) {
-        mesh.material = healing ? shared.cityLit : shared.cityBlackout;
-      }
+      packetMat.color.setHex(healing ? 0x0052FF : 0xD92D20);
+      packetMat.emissive.setHex(healing ? 0x0052FF : 0xD92D20);
+      ringMat.color.setHex(healing ? 0x0052FF : 0xD92D20);
+      halo.visible = healing;
+      haloMat.color.setHex(0x0052FF);
+      haloMat.emissive.setHex(0x0052FF);
+      northDownMat.color.setHex(healing ? 0x0052FF : 0x4A4A48);
+      northDownMat.emissive.setHex(healing ? 0x0052FF : 0x000000);
+      northDownMat.emissiveIntensity = healing ? 0.25 : 0;
+      southMat.color.setHex(healing ? 0x0052FF : 0xD6D6D2);
+      southMat.emissive.setHex(healing ? 0x0052FF : 0x000000);
+      southMat.emissiveIntensity = healing ? 0.2 : 0;
       for (const sw of switches) {
-        const active = healing;
-        sw.mat.color.setHex(active ? 0x0f5f50 : 0x3b4250);
-        sw.mat.emissive.setHex(active ? 0x10B981 : 0x000000);
-        sw.mat.emissiveIntensity = active ? 0.65 : 0;
-        sw.ringMat.color.setHex(active ? 0x10B981 : 0x475569);
-        sw.ringMat.emissive.setHex(active ? 0x10B981 : 0x000000);
-        sw.ringMat.emissiveIntensity = active ? 1.2 : 0;
+        sw.mat.color.setHex(healing ? 0x0052FF : 0x252525);
+        sw.mat.emissive.setHex(healing ? 0x0052FF : 0x000000);
+        sw.mat.emissiveIntensity = healing ? 0.5 : 0;
+        sw.mat.roughness = 0.42;
+        sw.mat.metalness = 0.45;
       }
-      for (const d of dtrs) {
-        if (d.def.stress) continue;
-        const isNorthDown = d.def.northDown;
-        if (d.def.northDown && !healing) {
-          d.bodyMat.emissive.setHex(0x000000);
-          d.bodyMat.emissiveIntensity = 0;
-          d.ringMat.color.setHex(0x475569);
-          d.ringMat.emissive.setHex(0x000000);
-          d.ringMat.emissiveIntensity = 0;
-        } else {
-          d.bodyMat.emissive.setHex(0x10B981);
-          d.bodyMat.emissiveIntensity = isNorthDown ? 0.35 : 0.12;
-          d.ringMat.color.setHex(0x10B981);
-          d.ringMat.emissive.setHex(0x10B981);
-          d.ringMat.emissiveIntensity = 0.55;
-        }
+      for (const mesh of northBlocks) mesh.material = healing ? matPorcelain : matBlackout;
+      if (stressDtr) {
+        stressDtr.bodyMat.emissive.setHex(healing ? 0x0052FF : 0xD92D20);
+        stressDtr.bodyMat.emissiveIntensity = healing ? 0.18 : 0.42;
       }
     }
-
-    function particleCurvePoint(curve, t, out) {
-      curve.getPoint(clamp(t, 0, 1), out);
-      return out;
-    }
-
-    const tempVec = new THREE.Vector3();
 
     function update(dt, elapsed) {
       const healing = state.mode === 'gridmind';
       const pulse = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(elapsed * 3.2);
       if (stressDtr) {
+        stressDtr.bodyMat.emissiveIntensity = healing ? 0.14 + 0.16 * pulse : 0.34 + 0.42 * pulse;
+      }
+      const ringPulse = reducedMotion ? 1.05 : 1 + 0.2 * pulse;
+      ringA.scale.setScalar(ringPulse);
+      ringB.scale.setScalar(reducedMotion ? 1.25 : 1.25 + 0.2 * (1 - pulse));
+      ringMat.opacity = reducedMotion ? 0.5 : 0.4 + 0.28 * pulse;
+      if (halo.visible) {
+        halo.scale.setScalar(reducedMotion ? 1.04 : 1 + 0.06 * pulse);
+        haloMat.emissiveIntensity = 0.42 + 0.34 * pulse;
+      }
+      if (tieSwitch) {
+        tieSwitch.mat.emissiveIntensity = healing ? 0.38 + 0.3 * pulse : 0;
+      }
+      for (let i = 0; i < 14; i += 1) {
+        const phase = packetPhases[i];
         if (healing) {
-          stressDtr.bodyMat.emissive.setHex(0x10B981);
-          stressDtr.bodyMat.emissiveIntensity = 0.6 + 0.5 * pulse;
-          stressDtr.ringMat.color.setHex(0x10B981);
-          stressDtr.ringMat.emissive.setHex(0x10B981);
-          stressDtr.ringMat.emissiveIntensity = 1.1 + 0.6 * pulse;
-        } else {
-          stressDtr.bodyMat.emissive.setHex(0xEF4444);
-          stressDtr.bodyMat.emissiveIntensity = 1.2 + 1.2 * pulse;
-          stressDtr.ringMat.color.setHex(0xEF4444);
-          stressDtr.ringMat.emissive.setHex(0xEF4444);
-          stressDtr.ringMat.emissiveIntensity = 1.6 + 0.7 * pulse;
-        }
-      }
-
-      if (stressRing.visible) {
-        const scale = reducedMotion ? 1.08 : 1.0 + 0.28 * (0.5 + 0.5 * Math.sin(elapsed * 3.6));
-        stressRing.scale.setScalar(scale);
-        stressRingMat.opacity = reducedMotion ? 0.45 : 0.42 + 0.18 * pulse;
-      }
-      if (sensorRing.visible) {
-        const scale = reducedMotion ? 1.03 : 1.0 + 0.07 * pulse;
-        sensorRing.scale.setScalar(scale);
-        sensorRingMat.emissive.setHex(pulse > 0.5 ? 0x10B981 : 0xF59E0B);
-        sensorRingMat.emissiveIntensity = 1.1 + 0.9 * pulse;
-      }
-      if (tieSwitch && healing) {
-        tieSwitch.ringMat.emissiveIntensity = 1.0 + 0.7 * pulse;
-      }
-
-      const flowCurve = healing ? curveReroute : curveSouth;
-      for (let i = 0; i < 18; i += 1) {
-        const phase = phases[i];
-        if (faultParticles.visible) {
-          let t = reducedMotion ? clamp(phase * 0.82, 0, 0.82) : (phase + elapsed * 0.12) % 1;
-          if (t > 0.84) t = 0.84 - Math.abs(Math.sin((t - 0.84) * 18 + i)) * 0.08;
-          particleCurvePoint(curveNorthStall, t, tempVec);
-          if (t > 0.8) {
-            tempVec.x += Math.sin(elapsed * 16 + i) * 0.02;
-            tempVec.y += Math.cos(elapsed * 14 + i) * 0.015;
-          }
-          dummy.position.copy(tempVec);
+          const t = reducedMotion ? phase : (phase + elapsed * 0.15) % 1;
+          rerouteCurve.getPoint(t, temp);
           dummy.scale.setScalar(1);
-          dummy.updateMatrix();
-          faultParticles.setMatrixAt(i, dummy.matrix);
+        } else {
+          let t = reducedMotion ? phase * 0.9 : (phase + elapsed * 0.1) % 1;
+          if (t > 0.88) t = 0.88 - Math.abs(Math.sin((t - 0.88) * 17 + i)) * 0.07;
+          stallCurve.getPoint(clamp(t, 0, 0.9), temp);
+          if (t > 0.82) {
+            temp.x += Math.sin((reducedMotion ? 0 : elapsed) * 15 + i) * 0.025;
+            temp.y += Math.cos((reducedMotion ? 0 : elapsed) * 13 + i) * 0.018;
+          }
+          dummy.scale.setScalar(0.88);
         }
-        const tf = reducedMotion ? phase : (phase + elapsed * (healing ? 0.16 : 0.08)) % 1;
-        particleCurvePoint(flowCurve, tf, tempVec);
-        dummy.position.copy(tempVec);
-        dummy.scale.setScalar(healing ? 1.08 : 0.72);
+        dummy.position.copy(temp);
         dummy.updateMatrix();
-        flowParticles.setMatrixAt(i, dummy.matrix);
+        packetInst.setMatrixAt(i, dummy.matrix);
       }
-      faultParticles.instanceMatrix.needsUpdate = true;
-      flowParticles.instanceMatrix.needsUpdate = true;
+      packetInst.instanceMatrix.needsUpdate = true;
     }
 
     function onPick(userData) {
       if (!userData) return;
+      const healing = state.mode === 'gridmind';
       if (userData.kind === 'dtr') {
         if (userData.id === 'DTR-2') {
           options.onAct1Inspect?.({
-            title: 'DTR-2 · STRESS TARGET',
-            body: 'DTR-2 · Velachery Feeder 11 kV · RDGM: 118°C Thermal Trip / Blackout vs GRIDMIND: +60 min M1 Warning · Rerouted via SW-TIE'
+            title: 'DTR-2 · Velachery Feeder 11 kV',
+            body: healing
+              ? '+60 min pre-fault warning · cobalt containment halo · FLISR reroutes via SW-TIE · downstream blocks stay porcelain-lit'
+              : '118°C thermal runaway · post-outage call · downstream north feeder graphite · 6 northern blocks blacked out'
           });
         } else {
-          const statusText = state.mode === 'rdgm' && userData.id.match(/DTR-[34]/)
-            ? 'Blacked out downstream of DTR-2 (tie open)'
-            : 'Energised · healthy';
+          const dark = !healing && userData.north;
           options.onAct1Inspect?.({
-            title: `${userData.id} · DISTRIBUTION TRANSFORMER`,
-            body: `${userData.id} · ${userData.name} · Load ${userData.loadPct}% · ${userData.tempC}°C · ${statusText}`
+            title: userData.id,
+            body: `${userData.name} · load ${userData.loadPct}% · ${userData.tempC}°C · ${dark ? 'blacked out downstream of DTR-2' : 'energised and monitored'}`
           });
         }
       } else if (userData.kind === 'switch') {
-        const stateText = state.mode === 'gridmind'
-          ? (userData.id === 'SW-TIE' ? 'Closed autonomously · power rerouted via south feeder' : 'Open autonomously · faulted zone isolated')
-          : 'Manual switch untouched · waiting for crew';
         options.onAct1Inspect?.({
-          title: `${userData.id} · FLISR RECLOSER`,
-          body: `${userData.id} · ${userData.name} · ${stateText}`
+          title: userData.id,
+          body: healing
+            ? `${userData.name} · Electric Cobalt · FLISR switching active`
+            : `${userData.name} · manual switch untouched · reactive crew dispatch pending`
         });
       }
     }
@@ -623,8 +485,9 @@ function createWebGLManager(THREE, OrbitControls, options) {
       camera,
       defaultPos,
       defaultTarget,
+      baseFov: 36,
       minPolar: 0.35,
-      maxPolar: 1.32,
+      maxPolar: Math.PI / 2 - 0.08,
       clickTargets,
       update,
       onPick,
@@ -637,189 +500,131 @@ function createWebGLManager(THREE, OrbitControls, options) {
     };
   }
 
-  // ---------- Scene 2 · 4-level scale & savings prisms ----------
-  function buildAct2Scene() {
+  // ---------- Scene 2 · architectural scale & savings monoliths ----------
+  function buildAct2() {
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
-    const defaultPos = new THREE.Vector3(6.2, 5.0, 7.6);
-    const defaultTarget = new THREE.Vector3(0, 1.4, 0);
+    addStudio(scene);
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+    const defaultPos = v3(0, 4.8, 9.6);
+    const defaultTarget = v3(0, 2.0, 0);
     camera.position.copy(defaultPos);
     camera.lookAt(defaultTarget);
-    addLighting(scene);
 
     const clickTargets = [];
-    const base = makeBox(9.0, 0.18, 5.2, shared.subsurface, 0, 0, 0);
-    scene.add(base);
+    const turntable = new THREE.Group();
+    scene.add(turntable);
+    const plinth = cylinder(3.4, 3.55, 0.18, 64, matAluminum, 0, 0.09, 0);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    turntable.add(plinth);
+    const hub = cylinder(0.35, 0.42, 0.08, 32, matGraphite, 0, 0.2, 0);
+    turntable.add(hub);
 
     const ringSpecs = [
-      { id: 'global', radius: 4.0 },
-      { id: 'india', radius: 3.0 },
-      { id: 'tamilnadu', radius: 2.0 },
-      { id: 'chennai', radius: 1.0 }
+      { id: 'global', radius: 3.05 },
+      { id: 'india', radius: 2.3 },
+      { id: 'tamilnadu', radius: 1.55 },
+      { id: 'chennai', radius: 0.8 }
     ];
     const rings = {};
     for (const spec of ringSpecs) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0x64748B,
-        transparent: true,
-        opacity: 0.16,
-        side: THREE.DoubleSide,
-        depthWrite: false
-      });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(spec.radius - 0.07, spec.radius + 0.07, 64), mat);
+      const mat = new THREE.MeshBasicMaterial({ color: 0x141414, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(spec.radius - 0.022, spec.radius + 0.022, 96), mat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.11;
-      ring.scale.y = 0.58;
-      scene.add(ring);
+      ring.position.y = 0.19;
+      turntable.add(ring);
       rings[spec.id] = { mesh: ring, mat };
     }
+    // Engraved radial index on rotating plinth
+    turntable.add(box(0.06, 0.012, 0.55, matGraphite, 0, 0.196, 2.85, false));
 
-    const prismGeo = new THREE.BoxGeometry(1.35, 1, 1.35);
+    const prismGeo = new THREE.CylinderGeometry(0.74, 0.74, 1, 8);
+    prismGeo.rotateY(Math.PI / 8);
     prismGeo.translate(0, 0.5, 0);
-    const rodGeo = new THREE.CylinderGeometry(0.065, 0.065, 1, 10);
-    rodGeo.translate(0, 0.5, 0);
-    const capGeo = new THREE.BoxGeometry(1.37, 0.07, 1.37);
-
-    const lossGlass = new THREE.MeshPhysicalMaterial({
-      color: 0xEF4444,
-      emissive: 0xEF4444,
-      emissiveIntensity: 0.35,
-      transparent: true,
-      opacity: 0.42,
-      roughness: 0.2,
-      metalness: 0.1,
-      transmission: 0.0
-    });
-    const lossCapMat = new THREE.MeshStandardMaterial({ color: 0xEF4444, emissive: 0xEF4444, emissiveIntensity: 1.6, roughness: 0.2, metalness: 0.2 });
-    const lossCoreMat = new THREE.MeshBasicMaterial({ color: 0xEF4444, transparent: true, opacity: 0.6 });
-    const investGlass = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      emissive: 0x0E0E10,
-      emissiveIntensity: 0.1,
-      transparent: true,
-      opacity: 0.78,
-      roughness: 0.38,
-      metalness: 0.62
-    });
-    const investCapMat = new THREE.MeshStandardMaterial({ color: 0x94A3B8, emissive: 0x94A3B8, emissiveIntensity: 0.5, roughness: 0.3, metalness: 0.5 });
-    const investCoreMat = new THREE.MeshBasicMaterial({ color: 0x94A3B8, transparent: true, opacity: 0.32 });
-    const savingsGlass = new THREE.MeshPhysicalMaterial({
-      color: 0x10B981,
-      emissive: 0x10B981,
-      emissiveIntensity: 0.55,
-      transparent: true,
-      opacity: 0.45,
-      roughness: 0.2,
-      metalness: 0.1,
-      transmission: 0.0
-    });
-    const savingsCapMat = new THREE.MeshStandardMaterial({ color: 0x10B981, emissive: 0x10B981, emissiveIntensity: 1.7, roughness: 0.2, metalness: 0.2 });
-    const savingsCoreMat = new THREE.MeshBasicMaterial({ color: 0x10B981, transparent: true, opacity: 0.65 });
-
+    const lossMat = new THREE.MeshPhysicalMaterial({ color: 0xD92D20, emissive: 0xD92D20, emissiveIntensity: 0.16, roughness: 0.25, metalness: 0.08, clearcoat: 0.5, transparent: true, opacity: 0.86 });
+    const investMat = new THREE.MeshPhysicalMaterial({ color: 0xD6D6D2, roughness: 0.24, metalness: 0.78, clearcoat: 0.18 });
+    const savingsMat = new THREE.MeshPhysicalMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.22, roughness: 0.18, metalness: 0.12, clearcoat: 0.75 });
     const prismDefs = [
-      { key: 'loss', x: -2.4, glass: lossGlass, capMat: lossCapMat, coreMat: lossCoreMat, label: 'Annual RDGM Losses', edgeColor: 0xEF4444 },
-      { key: 'invest', x: 0.0, glass: investGlass, capMat: investCapMat, coreMat: investCoreMat, label: 'Current Investment to Solve', edgeColor: 0x94A3B8 },
-      { key: 'savings', x: 2.4, glass: savingsGlass, capMat: savingsCapMat, coreMat: savingsCoreMat, label: 'Projected GRIDMIND Annual Savings', edgeColor: 0x10B981 }
+      { key: 'loss', x: -1.65, mat: lossMat, label: 'Annual RDGM losses' },
+      { key: 'invest', x: 0, mat: investMat, label: 'Current investment to solve' },
+      { key: 'savings', x: 1.65, mat: savingsMat, label: 'Projected GRIDMIND savings' }
     ];
     const prisms = {};
     for (const def of prismDefs) {
       const group = new THREE.Group();
-      group.position.set(def.x, 0.1, 0);
-      const prism = new THREE.Mesh(prismGeo, def.glass);
-      addEdgeOutline(prism, def.edgeColor, 0.34);
-      group.add(prism);
-      const cap = new THREE.Mesh(capGeo, def.capMat);
-      addEdgeOutline(cap, 0xFFFFFF, 0.22);
-      group.add(cap);
-      const rod = new THREE.Mesh(rodGeo, def.coreMat);
-      group.add(rod);
-      prism.userData = { kind: 'prism', tooltip: def.label };
-      clickTargets.push(prism);
+      group.position.set(def.x, 0.18, 0);
+      const mesh = new THREE.Mesh(prismGeo, def.mat);
+      setShadows(mesh);
+      addEdges(mesh, 0.26);
+      mesh.userData = { kind: 'prism', key: def.key, label: def.label };
+      clickTargets.push(mesh);
+      group.add(mesh);
+      // slim machined collar at the crown
+      const collar = cylinder(0.78, 0.78, 0.06, 8, matAluminum, 0, 1.02, 0);
+      collar.rotation.y = Math.PI / 8;
+      mesh.add(collar);
       scene.add(group);
-      prisms[def.key] = { group, prism, cap, rod, def, currentHeight: 1.2, targetHeight: 1.2, userData: prism.userData };
+      prisms[def.key] = { mesh, group, current: 2, target: 2 };
     }
 
-    // Rising savings particles
-    const savingsParticles = [];
-    const particleMat = new THREE.MeshBasicMaterial({ color: 0x34D399, transparent: true, opacity: 0.75 });
-    for (let i = 0; i < 9; i += 1) {
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), particleMat);
-      scene.add(mesh);
-      savingsParticles.push({ mesh, phase: i / 9, xOff: -0.5 + (i % 3) * 0.5, zOff: -0.4 + Math.floor(i / 3) * 0.4 });
-    }
-
-    const levelCameras = {
-      global: { pos: new THREE.Vector3(6.2, 5.0, 7.6), target: new THREE.Vector3(0, 1.4, 0) },
-      india: { pos: new THREE.Vector3(6.0, 4.8, 7.8), target: new THREE.Vector3(0, 1.35, 0) },
-      tamilnadu: { pos: new THREE.Vector3(5.7, 4.6, 8.0), target: new THREE.Vector3(0, 1.3, 0) },
-      chennai: { pos: new THREE.Vector3(5.3, 4.4, 8.2), target: new THREE.Vector3(0, 1.25, 0) }
-    };
-
-    function heightFor(norm) {
-      return 0.72 + norm * 3.0;
-    }
-
-    const state = { level: 'global' };
+    const order = ['global', 'india', 'tamilnadu', 'chennai'];
+    const state = { level: 'india', turntableTarget: Math.PI / 2 };
 
     function applyLevel(id, immediate = false) {
-      const level = FOUR_LEVEL_ANALYSIS.find((row) => row.id === id) || FOUR_LEVEL_ANALYSIS[0];
+      const level = FOUR_LEVEL_ANALYSIS.find((row) => row.id === id) || FOUR_LEVEL_ANALYSIS[1];
       state.level = level.id;
+      const idx = Math.max(0, order.indexOf(level.id));
+      state.turntableTarget = idx * (Math.PI / 2);
       for (const key of ['loss', 'invest', 'savings']) {
         const p = prisms[key];
-        p.targetHeight = heightFor(level.barNormalized[key]);
-        if (immediate) p.currentHeight = p.targetHeight;
-        p.userData.tooltip = `${level.label} · ${p.def.label}: ${key === 'loss' ? level.rdgmLossInr : key === 'invest' ? level.investmentInr : level.savingsInr}`;
+        p.target = level.scaleHeights[key];
+        if (immediate) p.current = p.target;
+        p.mesh.scale.y = p.current;
       }
       for (const spec of ringSpecs) {
-        const ring = rings[spec.id];
+        const r = rings[spec.id];
         const active = spec.id === level.id;
-        ring.mat.color.setHex(active ? 0x10B981 : 0x64748B);
-        ring.mat.opacity = active ? 0.66 : 0.15;
+        r.mat.color.setHex(active ? 0x0052FF : 0x141414);
+        r.mat.opacity = active ? 0.78 : 0.22;
       }
-      return level;
+      if (immediate) turntable.rotation.y = state.turntableTarget;
     }
 
-    const temp = new THREE.Vector3();
     function update(dt, elapsed) {
-      const blend = reducedMotion ? 1 : Math.min(1, dt * 7.0);
+      const f = reducedMotion ? 1 : 1 - Math.pow(0.89, Math.min(60, dt * 60));
       for (const key of ['loss', 'invest', 'savings']) {
         const p = prisms[key];
-        p.currentHeight += (p.targetHeight - p.currentHeight) * blend;
-        p.prism.scale.y = p.currentHeight;
-        p.rod.scale.y = Math.max(0.2, p.currentHeight * 0.82);
-        p.cap.position.y = p.currentHeight + 0.04;
+        p.current += (p.target - p.current) * f;
+        p.mesh.scale.y = p.current;
       }
+      turntable.rotation.y += (state.turntableTarget - turntable.rotation.y) * f;
       const activeRing = rings[state.level];
       if (activeRing) {
-        const pulse = reducedMotion ? 1 : 1 + 0.025 * Math.sin(elapsed * 2.4);
-        activeRing.mesh.scale.set(pulse, 0.58 * pulse, 1);
+        const pulse = reducedMotion ? 1 : 1 + 0.018 * Math.sin(elapsed * 2.4);
+        activeRing.mesh.scale.set(pulse, pulse, 1);
+        activeRing.mat.opacity = reducedMotion ? 0.74 : 0.68 + 0.14 * (0.5 + 0.5 * Math.sin(elapsed * 2.4));
       }
-      const savingsPrism = prisms.savings;
-      for (const p of savingsParticles) {
-        const h = savingsPrism.currentHeight;
-        const t = reducedMotion ? p.phase : (p.phase + elapsed * 0.18) % 1;
-        temp.set(2.4 + p.xOff, 0.18 + h * (0.35 + 0.82 * t), p.zOff);
-        p.mesh.position.copy(temp);
-        p.mesh.scale.setScalar(0.7 + 0.5 * Math.sin(Math.PI * t));
-        p.mesh.visible = t < 0.96;
-      }
+      lossMat.emissiveIntensity = reducedMotion ? 0.16 : 0.14 + 0.08 * (0.5 + 0.5 * Math.sin(elapsed * 2.1));
+      savingsMat.emissiveIntensity = reducedMotion ? 0.22 : 0.2 + 0.16 * (0.5 + 0.5 * Math.sin(elapsed * 2.6 + 1));
     }
 
-    applyLevel('global', true);
+    applyLevel('india', true);
 
     return {
       scene,
       camera,
       defaultPos,
       defaultTarget,
-      minPolar: 0.45,
-      maxPolar: 1.38,
+      baseFov: 38,
+      minPolar: 0.35,
+      maxPolar: Math.PI / 2 - 0.08,
       clickTargets,
       update,
-      onPick() {},
-      setLevel(id, immediate = false) {
-        const level = applyLevel(id, immediate);
-        return levelCameras[level.id] || levelCameras.global;
+      onPick(userData) {
+        if (userData && userData.kind === 'prism') options.onAct2Prism?.(userData.key);
+      },
+      setLevel(id) {
+        applyLevel(id, false);
       },
       getState() {
         return { level: state.level };
@@ -827,210 +632,195 @@ function createWebGLManager(THREE, OrbitControls, options) {
     };
   }
 
-  // ---------- Scene 3 · Exploded 5-layer ONNX stack ----------
-  function buildAct3Scene() {
+  // ---------- Scene 3 · exploded 5-layer ONNX stack ----------
+  function buildAct3() {
     const scene = new THREE.Scene();
+    addStudio(scene);
     const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-    const defaultPos = new THREE.Vector3(6.8, 4.4, 7.4);
-    const defaultTarget = new THREE.Vector3(0, 0.2, 0);
+    const defaultPos = v3(4.8, 4.2, 7.6);
+    const defaultTarget = v3(0, 2.1, 0);
     camera.position.copy(defaultPos);
     camera.lookAt(defaultTarget);
-    addLighting(scene);
 
     const clickTargets = [];
-    const baseY = [2.0, 1.0, 0.0, -1.0, -2.0];
-    const moduleIds = ['M1', 'M2', 'M3', 'M4', 'M5'];
-    const layers = {};
-    const traceMats = [];
+    const ids = ['M1', 'M2', 'M3', 'M4', 'M5'];
+    const plates = {};
+    const plateYs = [0.7, 1.4, 2.1, 2.8, 3.5];
 
-    function makeTraceMat() {
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0x10B981,
-        emissive: 0x10B981,
-        emissiveIntensity: 1.1,
-        roughness: 0.3,
-        metalness: 0.25
-      });
-      traceMats.push(mat);
-      return mat;
+    // Four slender vertical graphite alignment rods
+    for (const x of [-1.9, 1.9]) {
+      for (const z of [-1.3, 1.3]) {
+        scene.add(cylinder(0.026, 0.026, 4.05, 10, matGraphite, x, 2.02, z));
+      }
+    }
+    // Two cobalt tensor bus rods
+    const busMat = matCobalt.clone();
+    for (const x of [-1.05, 1.05]) {
+      const bus = cylinder(0.022, 0.022, 3.4, 10, busMat, x, 2.1, 0.52);
+      scene.add(bus);
     }
 
-    for (let i = 0; i < moduleIds.length; i += 1) {
-      const id = moduleIds[i];
-      const mod = GRIDMIND_MODULES.find((m) => m.id === id);
-      const group = new THREE.Group();
-      group.position.set(0, baseY[i], 0);
-      const planeMat = new THREE.MeshPhysicalMaterial({
-        color: 0x94A3B8,
-        transparent: true,
-        opacity: 0.42,
-        roughness: 0.15,
-        metalness: 0.1,
-        transmission: 0.0,
-        emissive: 0x10B981,
-        emissiveIntensity: 0.06
-      });
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.16, 2.8), planeMat);
-      addEdgeOutline(slab, 0xFFFFFF, 0.22);
-      slab.userData = {
-        kind: 'module',
-        id,
-        tooltip: `${id} · ${mod ? mod.name : 'GRIDMIND module'} · ${mod ? mod.headline : ''}`
-      };
-      clickTargets.push(slab);
-      group.add(slab);
-
-      const traceMat = makeTraceMat();
+    function makeTrace(id, mat) {
       const trace = new THREE.Group();
-      trace.position.y = 0.115;
+      trace.position.y = 0.09;
       if (id === 'M1') {
-        const ring = makeTorus(0.62, 0.045, traceMat, 8, 32);
-        ring.rotation.x = Math.PI / 2;
-        trace.add(ring);
-        const ring2 = makeTorus(0.32, 0.035, traceMat, 8, 24);
-        ring2.rotation.x = Math.PI / 2;
-        trace.add(ring2);
-        const center = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), traceMat);
-        trace.add(center);
+        const r1 = torus(0.48, 0.035, 8, 40, mat);
+        r1.rotation.x = -Math.PI / 2;
+        trace.add(r1);
+        const r2 = torus(0.24, 0.028, 8, 28, mat);
+        r2.rotation.x = -Math.PI / 2;
+        trace.add(r2);
+        const core = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), mat);
+        trace.add(core);
       } else if (id === 'M2') {
-        const pts = [[-0.85, 0, -0.45], [0.85, 0, -0.45], [0.85, 0, 0.45], [-0.85, 0, 0.45]];
-        for (const pt of pts) {
-          const node = makeBox(0.18, 0.08, 0.18, traceMat, pt[0], pt[1], pt[2], false);
-          trace.add(node);
+        for (const [x, z] of [[-0.8, -0.42], [0.8, -0.42], [0.8, 0.42], [-0.8, 0.42]]) {
+          trace.add(box(0.17, 0.055, 0.17, mat, x, 0.02, z, false));
         }
-        trace.add(connectSegment([-0.85, 0, -0.45], [0.85, 0, -0.45], 0.025, traceMat));
-        trace.add(connectSegment([0.85, 0, -0.45], [0.85, 0, 0.45], 0.025, traceMat));
-        trace.add(connectSegment([0.85, 0, 0.45], [-0.85, 0, 0.45], 0.025, traceMat));
-        trace.add(connectSegment([-0.85, 0, 0.45], [-0.85, 0, -0.45], 0.025, traceMat));
+        trace.add(box(1.6, 0.04, 0.055, mat, 0, 0.02, -0.42, false));
+        trace.add(box(1.6, 0.04, 0.055, mat, 0, 0.02, 0.42, false));
+        trace.add(box(0.055, 0.04, 0.84, mat, -0.8, 0.02, 0, false));
+        trace.add(box(0.055, 0.04, 0.84, mat, 0.8, 0.02, 0, false));
       } else if (id === 'M3') {
-        const heights = [[-0.55, 0.28], [0, 0.48], [0.55, 0.7]];
-        for (const [x, h] of heights) {
-          const pillar = makeBox(0.24, h, 0.24, traceMat, x, h / 2, 0, false);
-          trace.add(pillar);
+        const bars = [[-0.45, 0.18], [0, 0.32], [0.45, 0.46]];
+        for (const [x, h] of bars) {
+          trace.add(box(0.22, h, 0.22, mat, x, h / 2 + 0.02, 0, false));
         }
+        trace.add(box(1.3, 0.035, 0.32, mat, 0, 0.02, 0, false));
       } else if (id === 'M4') {
-        const wavePts = [
-          new THREE.Vector3(-1.2, 0, 0), new THREE.Vector3(-0.8, 0, -0.3),
-          new THREE.Vector3(-0.4, 0, 0.25), new THREE.Vector3(0, 0, -0.15),
-          new THREE.Vector3(0.4, 0, 0.3), new THREE.Vector3(0.8, 0, -0.2),
-          new THREE.Vector3(1.2, 0, 0)
+        const pts = [
+          v3(-1.2, 0.03, 0), v3(-0.8, 0.03, -0.28), v3(-0.4, 0.03, 0.22), v3(0, 0.03, -0.16),
+          v3(0.4, 0.03, 0.28), v3(0.8, 0.03, -0.18), v3(1.2, 0.03, 0)
         ];
-        const lineGeo = new THREE.BufferGeometry().setFromPoints(wavePts);
-        trace.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0x10B981, transparent: true, opacity: 0.9 })));
-        for (const pt of wavePts.filter((_, idx) => idx % 2 === 1)) {
-          const node = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), traceMat);
-          node.position.copy(pt);
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({ color: mat.color.getHex(), transparent: true, opacity: 0.9 })
+        );
+        trace.add(line);
+        for (const idx of [1, 3, 5]) {
+          const node = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), mat);
+          node.position.copy(pts[idx]);
           trace.add(node);
         }
-      } else if (id === 'M5') {
-        const hex = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.08, 6), traceMat);
+      } else {
+        const hex = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.055, 6), mat);
+        hex.position.y = 0.03;
         trace.add(hex);
-        const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.1, 6), new THREE.MeshStandardMaterial({ color: 0x0E0E10, roughness: 0.5, metalness: 0.3 }));
-        inner.position.y = 0.02;
+        const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.065, 6), matGraphite);
+        inner.position.y = 0.04;
         trace.add(inner);
       }
-      group.add(trace);
+      return trace;
+    }
+
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i];
+      const mod = GRIDMIND_MODULES.find((m) => m.id === id);
+      const group = new THREE.Group();
+      group.position.set(0, plateYs[i], 0);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.14, 2.3), matGlass);
+      glass.receiveShadow = true;
+      addEdges(glass, 0.22);
+      group.add(glass);
+      const bezelMat = matPorcelain.clone();
+      const bezelFront = box(3.7, 0.18, 0.12, bezelMat, 0, 0, 1.19);
+      const bezelBack = box(3.7, 0.18, 0.12, bezelMat, 0, 0, -1.19);
+      const bezelLeft = box(0.12, 0.18, 2.36, bezelMat, -1.79, 0, 0);
+      const bezelRight = box(0.12, 0.18, 2.36, bezelMat, 1.79, 0, 0);
+      group.add(bezelFront, bezelBack, bezelLeft, bezelRight);
+      const traceMat = new THREE.MeshStandardMaterial({ color: 0x6F6F6A, roughness: 0.4, metalness: 0.3, emissive: 0x000000, emissiveIntensity: 0 });
+      const traceGroup = makeTrace(id, traceMat);
+      group.add(traceGroup);
+      const hit = new THREE.Mesh(
+        new THREE.BoxGeometry(3.78, 0.26, 2.5),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+      );
+      hit.userData = { kind: 'module', id, name: mod ? mod.name : id };
+      clickTargets.push(hit);
+      group.add(hit);
       scene.add(group);
-      layers[id] = {
-        id,
-        group,
-        slab,
-        planeMat,
-        traceMat,
-        baseY: baseY[i],
-        currentZ: 0,
-        targetZ: 0
-      };
+      plates[id] = { id, group, glass, bezelMat, traceMat, currentZ: 0, targetZ: 0, y: plateYs[i] };
     }
 
-    // Four vertical guide pillars with animated tensor pulses
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1A1A1F, roughness: 0.5, metalness: 0.55 });
-    for (const x of [-1.7, 1.7]) {
-      for (const z of [-1.2, 1.2]) {
-        scene.add(makeCylinder(0.045, 0.045, 4.9, 8, pillarMat, x, 0, z));
-      }
+    // Cobalt data beads along vertical tensor buses
+    const beadMat = matCobalt.clone();
+    const beads = [];
+    for (let i = 0; i < 12; i += 1) {
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), beadMat);
+      bead.castShadow = false;
+      scene.add(bead);
+      beads.push({ mesh: bead, beamX: i % 2 === 0 ? -1.05 : 1.05, phase: (i % 6) / 6 });
     }
-    const pulseMat = new THREE.MeshBasicMaterial({ color: 0x10B981 });
-    const pulsePositions = [];
-    for (const x of [-1.7, 1.7]) {
-      for (const z of [-1.2, 1.2]) {
-        for (let k = 0; k < 3; k += 1) {
-          pulsePositions.push({ x, z, phase: (k / 3) + (x > 0 ? 0.14 : 0) + (z > 0 ? 0.27 : 0) });
-        }
-      }
-    }
-    const pulses = new THREE.InstancedMesh(new THREE.SphereGeometry(0.065, 8, 8), pulseMat, pulsePositions.length);
-    scene.add(pulses);
-    const dummy = new THREE.Object3D();
 
-    const state = { module: 'M1' };
+    const state = { module: 'M2' };
 
     function applyModule(id, immediate = false) {
-      const next = moduleIds.includes(id) ? id : 'M1';
+      const next = ids.includes(id) ? id : 'M2';
       state.module = next;
-      for (const key of moduleIds) {
-        const layer = layers[key];
+      for (const key of ids) {
+        const p = plates[key];
         const active = key === next;
-        layer.targetZ = active ? 1.15 : 0;
-        if (immediate) layer.currentZ = layer.targetZ;
-        layer.planeMat.color.setHex(active ? 0x10B981 : 0x475569);
-        layer.planeMat.emissive.setHex(active ? 0x10B981 : 0x64748B);
-        layer.planeMat.opacity = active ? 0.58 : 0.28;
-        layer.planeMat.emissiveIntensity = active ? 0.42 : 0.05;
-        layer.traceMat.color.setHex(active ? 0x34D399 : 0x64748B);
-        layer.traceMat.emissive.setHex(active ? 0x10B981 : 0x334155);
-        layer.traceMat.emissiveIntensity = active ? 1.7 : 0.25;
-        const edge = layer.slab.children.find((c) => c.isLineSegments);
-        if (edge && edge.material) {
-          edge.material.color.setHex(active ? 0x10B981 : 0xFFFFFF);
-          edge.material.opacity = active ? 0.85 : 0.18;
+        p.targetZ = active ? 1.15 : 0;
+        if (immediate) {
+          p.currentZ = p.targetZ;
+          p.group.position.z = p.currentZ;
         }
+        p.bezelMat.color.setHex(active ? 0x0052FF : 0xF7F7F4);
+        p.bezelMat.emissive.setHex(active ? 0x0052FF : 0x000000);
+        p.bezelMat.emissiveIntensity = active ? 0.32 : 0;
+        p.traceMat.color.setHex(active ? 0x0052FF : 0x6F6F6A);
+        p.traceMat.emissive.setHex(active ? 0x0052FF : 0x000000);
+        p.traceMat.emissiveIntensity = active ? 0.75 : 0;
       }
-      return next;
+      // Update M4 line trace color (LineBasicMaterial is separate)
+      const m4 = plates.M4;
+      if (m4 && m4.group) {
+        m4.group.traverse((obj) => {
+          if (obj.isLine && obj.material && obj.material.isLineBasicMaterial) {
+            obj.material.color.setHex(next === 'M4' ? 0x0052FF : 0x6F6F6A);
+          }
+        });
+      }
     }
 
-    const temp = new THREE.Object3D();
     function update(dt, elapsed) {
-      const blend = reducedMotion ? 1 : Math.min(1, dt * 7.5);
-      for (const key of moduleIds) {
-        const layer = layers[key];
-        layer.currentZ += (layer.targetZ - layer.currentZ) * blend;
-        layer.group.position.set(0, layer.baseY, layer.currentZ);
-        if (key === state.module) {
-          const glow = reducedMotion ? 0.35 : 0.32 + 0.16 * Math.sin(elapsed * 2.6);
-          layer.traceMat.emissiveIntensity = 1.35 + glow;
+      const f = reducedMotion ? 1 : 1 - Math.pow(0.89, Math.min(60, dt * 60));
+      for (const id of ids) {
+        const p = plates[id];
+        p.currentZ += (p.targetZ - p.currentZ) * f;
+        p.group.position.z = p.currentZ;
+        if (id === state.module) {
+          const pulse = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(elapsed * 2.8);
+          p.bezelMat.emissiveIntensity = 0.26 + 0.14 * pulse;
+          p.traceMat.emissiveIntensity = 0.65 + 0.32 * pulse;
         }
       }
-      for (let i = 0; i < pulsePositions.length; i += 1) {
-        const p = pulsePositions[i];
-        const t = reducedMotion ? p.phase : (p.phase + elapsed * 0.16) % 1;
-        temp.position.set(p.x, -2.35 + t * 4.7, p.z);
-        temp.scale.setScalar(0.8 + 0.5 * Math.sin(Math.PI * t));
-        temp.updateMatrix();
-        pulses.setMatrixAt(i, temp.matrix);
+      const selectedIndex = Math.max(0, ids.indexOf(state.module));
+      const focusY = plateYs[selectedIndex];
+      for (const bead of beads) {
+        const rise = reducedMotion ? (bead.phase - 0.5) : (((bead.phase + elapsed * 0.18) % 1) - 0.5);
+        bead.mesh.position.set(bead.beamX, clamp(focusY + rise * 1.15, 0.55, 3.7), 0.52);
+        bead.mesh.scale.setScalar(0.85 + 0.25 * Math.sin((bead.phase + (reducedMotion ? 0 : elapsed * 0.4)) * Math.PI * 2));
       }
-      pulses.instanceMatrix.needsUpdate = true;
+      busMat.emissiveIntensity = reducedMotion ? 0.3 : 0.26 + 0.14 * (0.5 + 0.5 * Math.sin(elapsed * 3.0));
     }
 
-    function onPick(userData) {
-      if (!userData || userData.kind !== 'module') return;
-      options.onAct3Pick?.(userData.id);
-    }
-
-    applyModule('M1', true);
+    applyModule('M2', true);
 
     return {
       scene,
       camera,
       defaultPos,
       defaultTarget,
-      minPolar: 0.55,
-      maxPolar: 1.55,
+      baseFov: 38,
+      minPolar: 0.35,
+      maxPolar: Math.PI / 2 - 0.08,
       clickTargets,
       update,
-      onPick,
+      onPick(userData) {
+        if (userData && userData.kind === 'module') options.onAct3Pick?.(userData.id);
+      },
       setModule(id) {
-        return applyModule(id);
+        applyModule(id, false);
       },
       getState() {
         return { module: state.module };
@@ -1038,288 +828,312 @@ function createWebGLManager(THREE, OrbitControls, options) {
     };
   }
 
-  // ---------- Scene 4 · Governance & fault-routing pipeline ----------
-  function buildAct4Scene() {
+  // ---------- Scene 4 · deterministic physics & governance pipeline ----------
+  function buildAct4() {
     const scene = new THREE.Scene();
+    addStudio(scene);
     const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
-    const defaultPos = new THREE.Vector3(0, 5.2, 10.2);
-    const defaultTarget = new THREE.Vector3(0, 0.4, 0);
+    const defaultPos = v3(0, 4.4, 10.8);
+    const defaultTarget = v3(0, 1.3, 0);
     camera.position.copy(defaultPos);
     camera.lookAt(defaultTarget);
-    addLighting(scene);
 
     const clickTargets = [];
-    const base = makeBox(12.4, 0.14, 4.6, shared.subsurface, 0, 0.0, 0);
-    scene.add(base);
+    scene.add(box(11.6, 0.08, 3.4, matPorcelain, 0, 0.04, 0, true, 0.1));
 
-    // Node 1 — hexagonal passive OT intake manifold
-    const node1 = new THREE.Group();
-    node1.position.set(-4.2, 0.5, 0);
-    const hexBody = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.7, 6), shared.chassis);
-    addEdgeOutline(hexBody, 0xFFFFFF, 0.22);
-    hexBody.userData = { kind: 'node', id: 'openapi', tooltip: 'Passive OT tap · GENERIC_OPEN_API_EMULATION · proprietary_sdk_used: false' };
-    clickTargets.push(hexBody);
-    node1.add(hexBody);
-    for (const z of [-0.38, 0, 0.38]) {
-      const port = makeCylinder(0.11, 0.11, 0.3, 8, shared.slateMetal, -0.86, 0.05, z);
-      port.rotation.z = Math.PI / 2;
-      node1.add(port);
+    // Station 1 — Open API passive OT tap
+    const s1 = new THREE.Group();
+    s1.position.set(-4.2, 0, 0);
+    s1.add(box(1.55, 0.2, 1.55, matPorcelain, 0, 0.1, 0));
+    const housing = box(1.15, 0.95, 1.15, matPorcelain, 0, 0.68, 0);
+    housing.userData = { kind: 'station', id: 'openapi', name: 'Open API passive OT tap' };
+    clickTargets.push(housing);
+    s1.add(housing);
+    for (const y of [0.48, 0.68, 0.88]) {
+      const inlet = cylinder(0.075, 0.075, 0.36, 12, matAluminum, 0.2, y, 0.68);
+      inlet.rotation.x = Math.PI / 2;
+      s1.add(inlet);
     }
-    node1.add(makeCylinder(0.95, 0.95, 0.08, 6, shared.subsurface, 0, -0.44, 0));
-    scene.add(node1);
+    s1.add(box(1.2, 0.06, 1.2, matAluminum, 0, 1.19, 0));
+    scene.add(s1);
 
-    // Node 2 — OpenDSS AC physics core
-    const node2 = new THREE.Group();
-    node2.position.set(-1.5, 0.78, 0);
-    const coreMat = new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x10B981, emissiveIntensity: 0.35, roughness: 0.35, metalness: 0.55 });
-    const coreCube = makeBox(0.48, 0.48, 0.48, coreMat, 0, 0, 0);
-    coreCube.rotation.set(0.35, 0.55, 0.25);
-    coreCube.userData = { kind: 'node', id: 'opendss', tooltip: 'OpenDSS AC power-flow validation · Kirchhoff feasibility before switching' };
-    clickTargets.push(coreCube);
-    node2.add(coreCube);
-    const torusMatA = new THREE.MeshStandardMaterial({ color: 0x94A3B8, emissive: 0x10B981, emissiveIntensity: 0.6, transparent: true, opacity: 0.7, roughness: 0.3, metalness: 0.3 });
-    const torusA = makeTorus(0.62, 0.055, torusMatA, 10, 40);
-    torusA.rotation.x = Math.PI / 2;
-    node2.add(torusA);
-    const torusB = makeTorus(0.62, 0.045, torusMatA.clone(), 10, 40);
-    torusB.rotation.y = Math.PI / 2;
-    node2.add(torusB);
-    node2.add(makeCylinder(0.72, 0.72, 0.07, 20, shared.subsurface, 0, -0.72, 0));
-    scene.add(node2);
+    // Station 2 — OpenDSS AC power-flow gyroscope
+    const s2 = new THREE.Group();
+    s2.position.set(-1.4, 0, 0);
+    s2.add(cylinder(0.82, 0.88, 0.14, 48, matPorcelain, 0, 0.07, 0));
+    const gyro = new THREE.Group();
+    gyro.position.set(0, 1.02, 0);
+    const outerRing = torus(0.72, 0.075, 12, 48, matAluminum);
+    outerRing.rotation.x = 0.5;
+    const innerRing = torus(0.5, 0.055, 12, 40, matCobalt);
+    innerRing.rotation.y = 0.8;
+    const gyroCore = box(0.34, 0.34, 0.34, matPorcelain, 0, 0, 0);
+    gyro.add(outerRing, innerRing, gyroCore);
+    s2.add(gyro);
+    scene.add(s2);
 
-    // Node 3 — 8/8 ONNX + MILP compute monolith
-    const node3 = new THREE.Group();
-    node3.position.set(1.3, 0, 0);
-    const monolith = makeBox(1.1, 1.4, 0.9, shared.chassis, 0, 0.86, 0);
-    monolith.userData = { kind: 'node', id: 'onnx', tooltip: '8/8 SHA-256 ONNX models + 2.55 ms MILP solve · runs locally on CPU/NPU' };
+    // Station 3 — 8/8 ONNX + 2.55 ms MILP monolith
+    const s3 = new THREE.Group();
+    s3.position.set(1.4, 0, 0);
+    s3.add(box(1.85, 0.2, 1.65, matPorcelain, 0, 0.1, 0));
+    const monolith = box(1.6, 1.5, 1.3, matGraphite, 0, 0.95, 0, true, 0.3);
+    monolith.userData = { kind: 'station', id: 'onnx', name: '8/8 ONNX and 2.55 ms MILP engine' };
     clickTargets.push(monolith);
-    node3.add(monolith);
-    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x10B981, emissive: 0x10B981, emissiveIntensity: 1.5, roughness: 0.3, metalness: 0.25 });
+    s3.add(monolith);
+    s3.add(box(1.66, 0.08, 1.36, matAluminum, 0, 0.24, 0));
+    const bladeMat = matCobalt.clone();
     for (let i = 0; i < 8; i += 1) {
       const col = i % 4;
       const row = Math.floor(i / 4);
-      const blade = makeBox(0.17, 0.08, 0.05, bladeMat, -0.33 + col * 0.22, 0.56 + row * 0.32, 0.47, false);
-      node3.add(blade);
+      const blade = box(0.13, 0.42, 0.07, bladeMat, -0.45 + col * 0.3, 0.74 + row * 0.5, 0.66, false);
+      s3.add(blade);
     }
-    node3.add(makeBox(1.25, 0.12, 1.05, shared.subsurface, 0, 0.1, 0));
-    scene.add(node3);
+    scene.add(s3);
 
-    // Node 4 — Governance & Safety Gate
-    const gate = new THREE.Group();
-    gate.position.set(4.1, 0, 0);
-    const gatePostMat = new THREE.MeshStandardMaterial({ color: 0x252525, emissive: 0x10B981, emissiveIntensity: 0.25, roughness: 0.42, metalness: 0.62 });
-    const postL = makeBox(0.16, 1.8, 0.34, gatePostMat, -0.48, 1.02, 0);
-    const postR = makeBox(0.16, 1.8, 0.34, gatePostMat, 0.48, 1.02, 0);
-    gate.add(postL, postR);
-    gate.add(makeBox(1.28, 0.16, 0.34, gatePostMat, 0, 1.98, 0));
-    gate.add(makeBox(1.65, 0.16, 1.0, shared.subsurface, 0, 0.1, 0));
-    const gateStatusMat = new THREE.MeshStandardMaterial({ color: 0x10B981, emissive: 0x10B981, emissiveIntensity: 1.3, roughness: 0.3, metalness: 0.2 });
-    const gateStatus = makeTorus(0.28, 0.035, gateStatusMat, 8, 28);
-    gate.add(gateStatus);
-    gateStatus.position.set(0, 1.86, 0.3);
-    const gateHit = makeBox(1.2, 1.6, 0.36, shared.subsurface, 0, 1.05, 0, false);
-    gateHit.material = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-    gateHit.userData = { kind: 'node', id: 'governance', tooltip: 'Governance Gate · 21/24 Autonomous · 3/24 Human approval (422 OPERATOR_APPROVAL_REQUIRED)' };
-    clickTargets.push(gateHit);
-    gate.add(gateHit);
-    scene.add(gate);
+    // Station 4 — Governance & Safety Gate
+    const s4 = new THREE.Group();
+    s4.position.set(4.2, 0, 0);
+    s4.add(box(1.75, 0.2, 1.75, matPorcelain, 0, 0.1, 0));
+    const postL = box(0.22, 2.1, 0.42, matGraphite, -0.46, 1.25, 0, true, 0.24);
+    const postR = box(0.22, 2.1, 0.42, matGraphite, 0.46, 1.25, 0, true, 0.24);
+    s4.add(postL, postR);
+    s4.add(box(1.14, 0.22, 0.42, matGraphite, 0, 2.25, 0, true, 0.24));
+    s4.add(box(0.8, 0.14, 0.5, matAluminum, 0, 2.05, 0));
+    const gateStatusMat = new THREE.MeshStandardMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.65, roughness: 0.25, metalness: 0.2 });
+    const gateStatus = torus(0.28, 0.042, 8, 30, gateStatusMat);
+    gateStatus.position.set(0, 1.55, 0.28);
+    s4.add(gateStatus);
 
-    // Upper-right autonomous track
-    const upperMat = new THREE.MeshStandardMaterial({ color: 0x10B981, emissive: 0x10B981, emissiveIntensity: 0.5, roughness: 0.3, metalness: 0.3 });
-    scene.add(connectSegment([4.55, 1.82, 0], [5.62, 1.82, 0], 0.095, upperMat));
-    const upperCapMat = new THREE.MeshBasicMaterial({ color: 0x34D399 });
-    const upperCap = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), upperCapMat);
-    upperCap.position.set(5.66, 1.82, 0);
-    scene.add(upperCap);
+    // Upper cobalt autonomous track
+    const upperMat = new THREE.MeshStandardMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.5, roughness: 0.25, metalness: 0.2 });
+    const upperTrack = cylinder(0.07, 0.07, 1.15, 16, upperMat, 1.07, 1.95, 0);
+    upperTrack.rotation.z = Math.PI / 2;
+    s4.add(upperTrack);
+    const upperPortal = torus(0.29, 0.06, 10, 28, upperMat);
+    upperPortal.position.set(1.66, 1.95, 0);
+    s4.add(upperPortal);
 
-    // Lower-right human-approval portal
-    const lowerMat = new THREE.MeshStandardMaterial({ color: 0xEF4444, emissive: 0xEF4444, emissiveIntensity: 0.35, roughness: 0.3, metalness: 0.3, transparent: true, opacity: 0.55 });
-    scene.add(connectSegment([4.55, 0.25, 0], [4.95, 0.25, 0], 0.085, lowerMat));
-    const lowerPortal = makeTorus(0.34, 0.06, lowerMat, 10, 30);
-    lowerPortal.position.set(4.98, 0.3, 0);
-    lowerPortal.userData = { kind: 'node', id: 'approval', tooltip: 'Human-in-the-loop approval portal · 3/24 major contingencies · 422 OPERATOR_APPROVAL_REQUIRED' };
-    clickTargets.push(lowerPortal);
-    scene.add(lowerPortal);
-    const lowerLock = makeBox(0.06, 0.42, 0.06, lowerMat, 4.98, 0.3, 0.02, false);
-    lowerLock.rotation.z = Math.PI / 4;
-    scene.add(lowerLock);
+    // Lower crimson human-approval lock gate
+    const lowerMat = new THREE.MeshStandardMaterial({ color: 0xD92D20, emissive: 0xD92D20, emissiveIntensity: 0.16, roughness: 0.28, metalness: 0.15, transparent: true, opacity: 0.42 });
+    const lowerTrack = cylinder(0.06, 0.06, 0.85, 16, lowerMat, 0.92, 0.62, 0);
+    lowerTrack.rotation.z = Math.PI / 2;
+    s4.add(lowerTrack);
+    const lowerPortal = torus(0.3, 0.07, 10, 28, lowerMat);
+    lowerPortal.position.set(1.38, 0.62, 0.12);
+    s4.add(lowerPortal);
+    const barrier = box(0.16, 0.95, 0.16, matGraphite, 1.38, 2.25, 0.18, true, 0.35);
+    s4.add(barrier);
+    scene.add(s4);
 
-    // M5 Integrity shield between Node 1 and Node 2
-    const shieldMat = new THREE.MeshStandardMaterial({ color: 0xF59E0B, emissive: 0xF59E0B, emissiveIntensity: 0.3, transparent: true, opacity: 0.28, roughness: 0.3, metalness: 0.3 });
-    const shield = makeTorus(0.45, 0.055, shieldMat, 6, 24);
-    shield.position.set(-2.86, 0.7, 0);
-    shield.userData = { kind: 'shield', id: 'fdi', tooltip: 'M5 integrity shield · rejects spoofed telemetry before OpenDSS or breakers (422 FDI_LOCKOUT_ACTIVE)' };
-    clickTargets.push(shield);
-    scene.add(shield);
-    const shieldPlate = new THREE.Mesh(new THREE.CircleGeometry(0.4, 6), new THREE.MeshBasicMaterial({ color: 0xF59E0B, transparent: true, opacity: 0.08, side: THREE.DoubleSide }));
-    shieldPlate.position.set(-2.86, 0.7, -0.01);
-    scene.add(shieldPlate);
+    // M5 integrity shield between station 2 and station 3
+    const shieldGroup = new THREE.Group();
+    shieldGroup.position.set(0.15, 1.28, 0.55);
+    const shieldMat = new THREE.MeshPhysicalMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.35, roughness: 0.22, metalness: 0.18, transparent: true, opacity: 0.72, clearcoat: 0.5 });
+    const shieldRing = torus(0.55, 0.055, 6, 28, shieldMat);
+    const shieldPlate = new THREE.Mesh(new THREE.CircleGeometry(0.5, 6), new THREE.MeshBasicMaterial({ color: 0x0052FF, transparent: true, opacity: 0.1, side: THREE.DoubleSide }));
+    shieldGroup.add(shieldPlate, shieldRing);
+    shieldGroup.visible = false;
+    scene.add(shieldGroup);
 
-    // Connecting conduits
-    const conduitMat = new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x10B981, emissiveIntensity: 0.18, roughness: 0.45, metalness: 0.5 });
-    scene.add(connectSegment([-3.45, 0.5, 0], [-2.25, 0.5, 0], 0.055, conduitMat));
-    scene.add(connectSegment([-0.68, 0.5, 0], [0.72, 0.5, 0], 0.055, conduitMat));
-    scene.add(connectSegment([1.88, 0.5, 0], [3.3, 0.5, 0], 0.055, conduitMat));
+    // Main packet
+    const packetMat = new THREE.MeshStandardMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.55, roughness: 0.22, metalness: 0.2 });
+    const packet = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 12), packetMat);
+    packet.castShadow = true;
+    scene.add(packet);
 
-    // Data packets
-    const packetMat = new THREE.MeshBasicMaterial({ color: 0x10B981 });
-    const packets = [];
-    for (let i = 0; i < 5; i += 1) {
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 8), packetMat.clone());
-      mesh.visible = true;
-      scene.add(mesh);
-      packets.push(mesh);
-    }
+    // 12 shatter particles for FDI collision
+    const shatterMat = new THREE.MeshStandardMaterial({ color: 0xD92D20, emissive: 0xD92D20, emissiveIntensity: 0.45, roughness: 0.3, metalness: 0.1 });
+    const shatterInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.075, 0.075, 0.075), shatterMat, 12);
+    shatterInst.visible = false;
+    shatterInst.castShadow = false;
+    scene.add(shatterInst);
+    const shatterDirs = Array.from({ length: 12 }, (_, i) => {
+      const a = (i / 12) * Math.PI * 2;
+      return v3(Math.cos(a) * (0.7 + (i % 3) * 0.25), Math.sin(a) * (0.5 + (i % 2) * 0.3) + 0.35, 0.25 + (i % 4) * 0.12);
+    });
 
-    const paths = {
-      idle: [[-4.2, 0.5, 0], [-1.5, 0.5, 0], [1.3, 0.5, 0], [4.1, 0.65, 0], [4.65, 1.82, 0], [5.5, 1.82, 0]],
-      routine: [[-4.2, 0.5, 0], [-1.5, 0.5, 0], [1.3, 0.5, 0], [4.1, 0.65, 0], [4.65, 1.82, 0], [5.5, 1.82, 0]],
-      major: [[-4.2, 0.5, 0], [-1.5, 0.5, 0], [1.3, 0.5, 0], [4.1, 0.65, 0], [4.55, 0.3, 0], [4.98, 0.3, 0]],
-      fdi: [[-4.2, 0.5, 0], [-3.78, 0.78, 0], [-3.46, 0.42, 0], [-3.15, 0.76, 0], [-2.88, 0.7, 0]]
-    };
+    const pathRoutine = [
+      [-4.2, 0.85, 0], [-1.4, 1.02, 0], [1.4, 1.15, 0.7], [4.2, 1.35, 0.3],
+      [4.75, 1.95, 0], [5.85, 1.95, 0]
+    ];
+    const pathMajor = [
+      [-4.2, 0.85, 0], [-1.4, 1.02, 0], [1.4, 1.15, 0.7], [4.2, 1.05, 0.3],
+      [4.75, 0.62, 0.16], [5.55, 0.62, 0.12]
+    ];
+    const pathFdi = [
+      [-4.2, 0.85, 0], [-2.7, 0.92, 0.18], [-1.4, 1.05, 0.32], [-0.55, 1.18, 0.48], [0.15, 1.28, 0.55]
+    ];
 
-    function samplePath(points, t) {
+    function samplePath(points, t, out) {
       const scaled = clamp(t, 0, 1) * (points.length - 1);
-      const idx = Math.min(points.length - 2, Math.floor(scaled));
-      const frac = scaled - idx;
-      const a = points[idx];
-      const b = points[idx + 1];
-      return new THREE.Vector3(
-        a[0] + (b[0] - a[0]) * frac,
-        a[1] + (b[1] - a[1]) * frac,
-        a[2] + (b[2] - a[2]) * frac
-      );
+      const i = Math.min(points.length - 2, Math.floor(scaled));
+      const f = scaled - i;
+      const a = points[i];
+      const b = points[i + 1];
+      out.set(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f);
+      return out;
     }
-    const temp = new THREE.Vector3();
-    const state = { scenario: 'idle' };
 
-    function applyScenario(scenario) {
-      const valid = ['routine', 'major', 'fdi'].includes(scenario) ? scenario : 'routine';
-      state.scenario = valid;
-      const packetColor = valid === 'major' ? 0xEF4444 : valid === 'fdi' ? 0xF59E0B : 0x10B981;
-      for (const p of packets) p.material.color.setHex(packetColor);
-      if (valid === 'routine') {
-        gatePostMat.emissive.setHex(0x10B981);
-        gatePostMat.emissiveIntensity = 0.55;
-        gateStatusMat.color.setHex(0x10B981);
-        gateStatusMat.emissive.setHex(0x10B981);
-        gateStatusMat.emissiveIntensity = 1.7;
-        upperMat.color.setHex(0x10B981);
-        upperMat.emissive.setHex(0x10B981);
-        upperMat.emissiveIntensity = 1.35;
-        lowerMat.color.setHex(0xEF4444);
-        lowerMat.emissive.setHex(0xEF4444);
-        lowerMat.emissiveIntensity = 0.25;
-        lowerMat.opacity = 0.45;
-        shieldMat.opacity = 0.28;
-        shieldMat.emissiveIntensity = 0.3;
-      } else if (valid === 'major') {
-        gatePostMat.emissive.setHex(0xEF4444);
-        gatePostMat.emissiveIntensity = 0.75;
-        gateStatusMat.color.setHex(0xEF4444);
-        gateStatusMat.emissive.setHex(0xEF4444);
-        gateStatusMat.emissiveIntensity = 2.0;
-        upperMat.color.setHex(0x3b4250);
+    const temp = new THREE.Vector3();
+    const dummy = new THREE.Object3D();
+    const state = { scenario: 'routine', time: 0 };
+
+    function applyScenario(scenario, immediate = false) {
+      const next = ['routine', 'major', 'fdi'].includes(scenario) ? scenario : 'routine';
+      state.scenario = next;
+      state.time = 0;
+      if (next === 'routine') {
+        packetMat.color.setHex(0x0052FF);
+        packetMat.emissive.setHex(0x0052FF);
+        upperMat.color.setHex(0x0052FF);
+        upperMat.emissive.setHex(0x0052FF);
+        upperMat.emissiveIntensity = 1.0;
+        lowerMat.color.setHex(0xD92D20);
+        lowerMat.emissive.setHex(0xD92D20);
+        lowerMat.emissiveIntensity = 0.12;
+        lowerMat.opacity = 0.36;
+        gateStatusMat.color.setHex(0x0052FF);
+        gateStatusMat.emissive.setHex(0x0052FF);
+        gateStatusMat.emissiveIntensity = 0.9;
+        shieldGroup.visible = false;
+        shatterInst.visible = false;
+        barrier.visible = false;
+        barrier.position.y = immediate ? 2.25 : barrier.position.y;
+      } else if (next === 'major') {
+        packetMat.color.setHex(0xD92D20);
+        packetMat.emissive.setHex(0xD92D20);
+        upperMat.color.setHex(0x8A8A86);
         upperMat.emissive.setHex(0x000000);
-        upperMat.emissiveIntensity = 0.05;
-        lowerMat.color.setHex(0xEF4444);
-        lowerMat.emissive.setHex(0xEF4444);
-        lowerMat.emissiveIntensity = 1.8;
+        upperMat.emissiveIntensity = 0.08;
+        lowerMat.color.setHex(0xD92D20);
+        lowerMat.emissive.setHex(0xD92D20);
+        lowerMat.emissiveIntensity = 1.1;
         lowerMat.opacity = 0.95;
-        shieldMat.opacity = 0.28;
-        shieldMat.emissiveIntensity = 0.3;
+        gateStatusMat.color.setHex(0xD92D20);
+        gateStatusMat.emissive.setHex(0xD92D20);
+        gateStatusMat.emissiveIntensity = 1.1;
+        shieldGroup.visible = false;
+        shatterInst.visible = false;
+        barrier.visible = true;
+        if (immediate) barrier.position.y = 0.8;
       } else {
-        gatePostMat.emissive.setHex(0x10B981);
-        gatePostMat.emissiveIntensity = 0.25;
-        gateStatusMat.color.setHex(0x10B981);
-        gateStatusMat.emissive.setHex(0x10B981);
-        gateStatusMat.emissiveIntensity = 1.2;
-        upperMat.color.setHex(0x10B981);
-        upperMat.emissive.setHex(0x10B981);
-        upperMat.emissiveIntensity = 0.5;
-        lowerMat.color.setHex(0xEF4444);
-        lowerMat.emissive.setHex(0xEF4444);
-        lowerMat.emissiveIntensity = 0.3;
-        lowerMat.opacity = 0.5;
-        shieldMat.color.setHex(0xF59E0B);
-        shieldMat.emissive.setHex(0xF59E0B);
-        shieldMat.opacity = 0.95;
-        shieldMat.emissiveIntensity = 1.8;
+        packetMat.color.setHex(0xD92D20);
+        packetMat.emissive.setHex(0xD92D20);
+        upperMat.color.setHex(0x0052FF);
+        upperMat.emissive.setHex(0x0052FF);
+        upperMat.emissiveIntensity = 0.55;
+        lowerMat.color.setHex(0xD92D20);
+        lowerMat.emissive.setHex(0xD92D20);
+        lowerMat.emissiveIntensity = 0.12;
+        lowerMat.opacity = 0.34;
+        gateStatusMat.color.setHex(0x0052FF);
+        gateStatusMat.emissive.setHex(0x0052FF);
+        gateStatusMat.emissiveIntensity = 0.8;
+        shieldGroup.visible = true;
+        shatterInst.visible = false;
+        barrier.visible = false;
+        barrier.position.y = immediate ? 2.25 : barrier.position.y;
       }
     }
 
     function update(dt, elapsed) {
+      if (!reducedMotion) state.time += dt;
       const scenario = state.scenario;
-      const pulse = reducedMotion ? 0.6 : 0.5 + 0.5 * Math.sin(elapsed * 4.0);
+      const pulse = reducedMotion ? 0.55 : 0.5 + 0.5 * Math.sin(elapsed * 3.4);
+      const f = reducedMotion ? 1 : Math.min(1, dt * 7);
       if (!reducedMotion) {
-        node2.rotation.y += dt * 0.55;
-        torusA.rotation.z += dt * 0.7;
-        torusB.rotation.x += dt * 0.55;
-      }
-      for (let i = 0; i < packets.length; i += 1) {
-        const packet = packets[i];
-        if (scenario === 'idle') {
-          const tt = reducedMotion ? (0.25 + i * 0.14) : ((i * 0.19 + elapsed * 0.22) % 1);
-          packet.visible = true;
-          packet.position.copy(samplePath(paths.routine, tt));
-          packet.material.color.setHex(0x10B981);
-          packet.scale.setScalar(0.8);
-        } else if (scenario === 'routine') {
-          const tt = reducedMotion ? (0.2 + i * 0.16) : ((i * 0.16 + elapsed * 0.45) % 1);
-          packet.visible = true;
-          packet.position.copy(samplePath(paths.routine, tt));
-          packet.scale.setScalar(1);
-        } else if (scenario === 'major') {
-          const tt = reducedMotion ? (0.25 + i * 0.15) : ((i * 0.15 + elapsed * 0.38) % 1);
-          packet.visible = true;
-          packet.position.copy(samplePath(paths.major, tt));
-          packet.scale.setScalar(1.15);
-        } else {
-          const phase = reducedMotion ? (0.35 + i * 0.08) : ((i * 0.12 + elapsed * 0.5) % 1);
-          const tri = phase < 0.5 ? phase * 2 : (1 - phase) * 2;
-          packet.visible = true;
-          packet.position.copy(samplePath(paths.fdi, clamp(tri, 0, 1)));
-          packet.scale.setScalar(1.05);
-        }
-      }
-      if (scenario === 'major') {
-        lowerMat.emissiveIntensity = 1.3 + 1.1 * pulse;
-        gateStatusMat.emissiveIntensity = 1.4 + 1.0 * pulse;
-        lowerPortal.scale.setScalar(1 + 0.07 * pulse);
-      } else if (scenario === 'routine') {
-        upperMat.emissiveIntensity = 0.9 + 0.7 * pulse;
-        upperCap.scale.setScalar(1 + 0.16 * pulse);
-        gateStatusMat.emissiveIntensity = 1.2 + 0.8 * pulse;
-      } else if (scenario === 'fdi') {
-        shieldMat.emissiveIntensity = 1.2 + 1.2 * pulse;
-        shield.scale.setScalar(1 + 0.09 * pulse);
-        shieldPlate.material.opacity = 0.1 + 0.14 * pulse;
+        gyro.rotation.y += dt * 0.55;
+        outerRing.rotation.z += dt * 0.65;
+        innerRing.rotation.x -= dt * 0.75;
       } else {
-        upperMat.emissiveIntensity = 0.4 + 0.25 * pulse;
-        gateStatusMat.emissiveIntensity = 1.0 + 0.4 * pulse;
-        shield.scale.setScalar(1);
-        shieldPlate.material.opacity = 0.08;
+        gyro.rotation.y = 0.4;
+        outerRing.rotation.z = 0.3;
+        innerRing.rotation.x = 0.3;
+      }
+      bladeMat.emissiveIntensity = 0.3 + 0.3 * pulse;
+
+      if (scenario === 'routine') {
+        packet.visible = true;
+        const t = reducedMotion ? 0.58 : (state.time * 0.42) % 1;
+        samplePath(pathRoutine, t, temp);
+        packet.position.copy(temp);
+        packet.scale.setScalar(1);
+        upperMat.emissiveIntensity = 0.8 + 0.5 * pulse;
+        upperPortal.scale.setScalar(1 + 0.05 * pulse);
+        gateStatusMat.emissiveIntensity = 0.75 + 0.4 * pulse;
+        barrier.position.y += (2.25 - barrier.position.y) * f;
+        lowerMat.emissiveIntensity = 0.1 + 0.05 * pulse;
+      } else if (scenario === 'major') {
+        packet.visible = true;
+        const t = reducedMotion ? 1 : Math.min(1, state.time / 1.15);
+        samplePath(pathMajor, t * 0.86, temp);
+        packet.position.copy(temp);
+        packet.scale.setScalar(1 + 0.08 * pulse);
+        barrier.position.y += (0.8 - barrier.position.y) * f;
+        lowerMat.emissiveIntensity = 1.0 + 0.9 * pulse;
+        lowerPortal.scale.setScalar(1 + 0.07 * pulse);
+        gateStatusMat.emissiveIntensity = 0.95 + 0.8 * pulse;
+        upperMat.emissiveIntensity = 0.08;
+      } else {
+        shieldGroup.visible = true;
+        const cycle = reducedMotion ? 0.72 : state.time % 2.4;
+        shieldGroup.rotation.z = reducedMotion ? 0 : state.time * 0.55;
+        const shieldScale = 1 + 0.1 * pulse;
+        shieldGroup.scale.setScalar(shieldScale);
+        shieldMat.opacity = 0.62 + 0.22 * pulse;
+        shieldMat.emissiveIntensity = 0.45 + 0.45 * pulse;
+        if (cycle < 0.55) {
+          packet.visible = true;
+          const t = cycle / 0.55;
+          samplePath(pathFdi, t, temp);
+          packet.position.copy(temp);
+          packet.scale.setScalar(1);
+          shatterInst.visible = false;
+        } else if (cycle < 1.65) {
+          packet.visible = false;
+          const age = cycle - 0.55;
+          shatterInst.visible = true;
+          const origin = v3(0.15, 1.28, 0.55);
+          for (let i = 0; i < 12; i += 1) {
+            const damp = (1 - Math.exp(-3.1 * age)) / 3.1;
+            dummy.position.set(
+              origin.x + shatterDirs[i].x * damp * 2.2,
+              origin.y + shatterDirs[i].y * damp * 2.2 - age * age * 0.35,
+              origin.z + shatterDirs[i].z * damp * 2.2
+            );
+            const scale = Math.max(0.05, 1 - age / 1.2);
+            dummy.scale.setScalar(scale);
+            dummy.rotation.set(age * 4 + i, age * 3, age * 2 + i);
+            dummy.updateMatrix();
+            shatterInst.setMatrixAt(i, dummy.matrix);
+          }
+          shatterInst.instanceMatrix.needsUpdate = true;
+        } else {
+          packet.visible = false;
+          shatterInst.visible = false;
+        }
+        barrier.position.y += (2.25 - barrier.position.y) * f;
+        upperMat.emissiveIntensity = 0.45 + 0.3 * pulse;
+        gateStatusMat.emissiveIntensity = 0.65 + 0.35 * pulse;
+        lowerMat.emissiveIntensity = 0.12;
       }
     }
 
-    function onPick() {}
-
-    applyScenario('routine');
-    state.scenario = 'idle';
+    applyScenario('routine', true);
 
     return {
       scene,
       camera,
       defaultPos,
       defaultTarget,
-      minPolar: 0.5,
-      maxPolar: 1.46,
+      baseFov: 36,
+      minPolar: 0.35,
+      maxPolar: Math.PI / 2 - 0.08,
       clickTargets,
       update,
-      onPick,
-      triggerScenario(scenario) {
-        applyScenario(scenario);
-        return state.scenario;
+      onPick() {},
+      setScenario(scenario) {
+        applyScenario(scenario, false);
       },
       getState() {
         return { scenario: state.scenario };
@@ -1327,395 +1141,370 @@ function createWebGLManager(THREE, OrbitControls, options) {
     };
   }
 
-  // ---------- Scene 5 · Ecrio FlexEDGE / iota-e × GRIDMIND appliance ----------
-  function buildAct5Scene() {
+  // ---------- Scene 5 · Ecrio FlexEDGE / iota-e appliance & 3GPP MCPTT loop ----------
+  function buildAct5() {
     const scene = new THREE.Scene();
+    addStudio(scene);
     const camera = new THREE.PerspectiveCamera(37, 1, 0.1, 100);
-    const defaultPos = new THREE.Vector3(0.8, 4.8, 9.8);
-    const defaultTarget = new THREE.Vector3(0, 0.6, 0);
+    const defaultPos = v3(0.6, 4.8, 10.6);
+    const defaultTarget = v3(0, 1.5, 0);
     camera.position.copy(defaultPos);
     camera.lookAt(defaultTarget);
-    addLighting(scene, 0x38BDF8);
 
     const clickTargets = [];
-    const floor = makeBox(12.4, 0.14, 5.4, shared.subsurface, 0, 0.0, 0);
-    scene.add(floor);
-
-    // Center explodable appliance layers
-    const layerDefs = [
-      { id: 'hardware', assembledY: 0.24, tooltip: 'Layer 0 · Hardware OEM chassis · Edgecore QCS6490 / Lanner AI 100 / Intel Xeon / Dell XR8000 / ADTL NIB' },
-      { id: 'os', assembledY: 0.62, tooltip: 'Layer 1 · Canonical Ubuntu / Kubernetes / OpenVINO runtime plane' },
-      { id: 'iotae', assembledY: 0.92, tooltip: 'Layer 2 · Ecrio iota-e / FlexEDGE™ · FlexIMS 3GPP MCPTT · Alert Engine · Connectivity Resilience' },
-      { id: 'gridmind', assembledY: 1.26, tooltip: 'Layer 3 · GRIDMIND ONNX workload blade · 8/8 models · 2.55 ms MILP solve' }
-    ];
     const layers = [];
-    const cyanMat = new THREE.MeshStandardMaterial({ color: 0x38BDF8, emissive: 0x38BDF8, emissiveIntensity: 1.5, roughness: 0.22, metalness: 0.25 });
-    const emeraldMat = new THREE.MeshStandardMaterial({ color: 0x10B981, emissive: 0x10B981, emissiveIntensity: 1.5, roughness: 0.25, metalness: 0.2 });
-    const layerMats = [];
+    const layerDefs = [
+      { id: 'hardware', baseY: 0.35, offsetY: 0 },
+      { id: 'os', baseY: 0.82, offsetY: 0.42 },
+      { id: 'iotae', baseY: 1.24, offsetY: 0.92 },
+      { id: 'gridmind', baseY: 1.72, offsetY: 1.48 }
+    ];
 
-    // Layer 0 — ruggedized chassis with heat-sink fins
+    // Layer 0 — finned aluminum and graphite chassis
     {
       const group = new THREE.Group();
-      const chassis = makeBox(2.8, 0.45, 2.0, shared.chassis, 0, 0, 0);
-      chassis.userData = { kind: 'layer', tooltip: layerDefs[0].tooltip };
+      const chassis = box(2.5, 0.52, 1.85, matAluminum, 0, 0, 0);
+      chassis.userData = { kind: 'layer', id: 'hardware' };
       clickTargets.push(chassis);
       group.add(chassis);
+      group.add(box(2.56, 0.12, 1.9, matGraphite, 0, -0.22, 0));
       for (const sx of [-1, 1]) {
         for (let i = 0; i < 5; i += 1) {
-          group.add(makeBox(0.06, 0.28, 0.22, shared.chassis, sx * 1.46, 0, -0.6 + i * 0.3, false));
+          group.add(box(0.07, 0.32, 0.18, matGraphite, sx * 1.31, 0, -0.64 + i * 0.32, false));
+        }
+      }
+      for (const cx of [-1.05, 1.05]) {
+        for (const cz of [-0.72, 0.72]) {
+          group.add(cylinder(0.07, 0.085, 0.08, 10, matGraphite, cx, -0.29, cz));
         }
       }
       scene.add(group);
-      layers.push({ id: 'hardware', group, assembledY: 0.24, currentY: 0.24 });
+      layers.push({ id: 'hardware', group, currentY: 0.35, baseY: 0.35, offsetY: 0 });
     }
 
-    // Layer 1 — OS / container plane
+    // Layer 1 — frosted optical glass OS / container slab
     {
       const group = new THREE.Group();
-      const osMat = new THREE.MeshStandardMaterial({ color: 0x1C1C20, roughness: 0.42, metalness: 0.55 });
-      const slab = makeBox(2.6, 0.22, 1.8, osMat, 0, 0, 0);
-      slab.userData = { kind: 'layer', tooltip: layerDefs[1].tooltip };
-      clickTargets.push(slab);
-      group.add(slab);
-      group.add(makeBox(2.1, 0.06, 1.3, shared.slateMetal, 0, 0.14, 0, true, 0xFFFFFF, 0.24));
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.24, 1.72), matGlass);
+      glass.castShadow = true;
+      glass.receiveShadow = true;
+      addEdges(glass, 0.26);
+      glass.userData = { kind: 'layer', id: 'os' };
+      clickTargets.push(glass);
+      group.add(glass);
+      group.add(box(2.26, 0.04, 0.06, matAluminum, 0, 0.14, 0.82, false));
+      group.add(box(2.26, 0.04, 0.06, matAluminum, 0, 0.14, -0.82, false));
+      group.add(box(0.9, 0.03, 0.5, matAluminum, 0, 0.14, 0, false));
       scene.add(group);
-      layers.push({ id: 'os', group, assembledY: 0.62, currentY: 0.62 });
+      layers.push({ id: 'os', group, currentY: 0.82, baseY: 0.82, offsetY: 0.42 });
     }
 
-    // Layer 2 — Ecrio iota-e / FlexEDGE comms + alert bus + MIMO antennas
+    // Layer 2 — Ecrio FlexEDGE / iota-e comms bus + MIMO antennas
     {
       const group = new THREE.Group();
-      const iotaMat = new THREE.MeshStandardMaterial({ color: 0x1b2a33, roughness: 0.36, metalness: 0.58 });
-      const slab = makeBox(2.5, 0.28, 1.7, iotaMat, 0, 0, 0);
-      slab.userData = { kind: 'layer', tooltip: layerDefs[2].tooltip };
-      clickTargets.push(slab);
-      group.add(slab);
-      group.add(makeBox(2.34, 0.06, 0.14, cyanMat, 0, 0.16, 0.76, false));
-      group.add(makeBox(2.34, 0.06, 0.14, cyanMat, 0, 0.16, -0.76, false));
-      for (const sx of [-1.06, 1.06]) {
-        const antenna = makeCylinder(0.035, 0.045, 1.25, 8, shared.chassis, sx, 0.62, -0.7);
-        group.add(antenna);
-        const tip = makeCylinder(0.05, 0.05, 0.16, 8, cyanMat, sx, 1.28, -0.7);
-        group.add(tip);
+      const body = box(2.35, 0.34, 1.72, matPorcelain, 0, 0, 0);
+      body.userData = { kind: 'layer', id: 'iotae' };
+      clickTargets.push(body);
+      group.add(body);
+      group.add(box(2.26, 0.045, 0.09, matCobalt, 0, 0.19, 0.79, false));
+      group.add(box(2.26, 0.045, 0.09, matCobalt, 0, 0.19, -0.79, false));
+      group.add(box(0.09, 0.16, 1.22, matCobalt, 1.16, 0, 0, false));
+      for (const sx of [-1.02, 1.02]) {
+        const mast = cylinder(0.042, 0.052, 1.05, 10, matGraphite, sx, 0.7, -0.7);
+        group.add(mast);
+        group.add(box(0.15, 0.16, 0.18, matCobalt, sx, 1.27, -0.7, false));
+        group.add(box(0.05, 0.5, 0.24, matAluminum, sx, 0.62, -0.7, false));
+      }
+      for (const px of [-0.55, 0.55]) {
+        group.add(box(0.36, 0.1, 0.05, matAluminum, px, -0.02, 0.88));
       }
       scene.add(group);
-      layers.push({ id: 'iotae', group, assembledY: 0.92, currentY: 0.92 });
+      layers.push({ id: 'iotae', group, currentY: 1.24, baseY: 1.24, offsetY: 0.92 });
     }
 
-    // Layer 3 — GRIDMIND ONNX compute blade
+    // Layer 3 — GRIDMIND ONNX workload blade seated in the iota-e plug-in bay
     {
       const group = new THREE.Group();
-      const bladeBody = makeBox(2.2, 0.3, 1.45, shared.chassis, 0, 0, 0, true, 0xFFFFFF, 0.18);
-      bladeBody.userData = { kind: 'layer', tooltip: layerDefs[3].tooltip };
-      clickTargets.push(bladeBody);
-      group.add(bladeBody);
-      group.add(makeBox(2.05, 0.05, 0.11, emeraldMat, 0, 0.18, 0.66, false));
-      group.add(makeBox(2.05, 0.05, 0.11, emeraldMat, 0, 0.18, -0.66, false));
-      const onnxCore = makeBox(0.72, 0.1, 0.5, emeraldMat, 0, 0.2, 0, false);
-      group.add(onnxCore);
+      const blade = box(1.85, 0.26, 1.32, matPorcelain, 0, 0, 0);
+      blade.userData = { kind: 'layer', id: 'gridmind' };
+      clickTargets.push(blade);
+      group.add(blade);
+      group.add(box(1.85, 0.05, 0.08, matCobalt, 0, 0.15, 0.66, false));
+      group.add(box(1.85, 0.05, 0.08, matCobalt, 0, 0.15, -0.66, false));
+      group.add(box(0.08, 0.05, 1.32, matCobalt, -0.925, 0.15, 0, false));
+      group.add(box(0.08, 0.05, 1.32, matCobalt, 0.925, 0.15, 0, false));
+      const core = box(0.86, 0.06, 0.44, matCobalt, 0, 0.165, 0, false);
+      group.add(core);
+      group.add(box(0.3, 0.05, 0.2, matAluminum, 0.62, 0.16, 0.36, false));
       scene.add(group);
-      layers.push({ id: 'gridmind', group, assembledY: 1.26, currentY: 1.26 });
+      layers.push({ id: 'gridmind', group, currentY: 1.72, baseY: 1.72, offsetY: 1.48 });
     }
 
-    // Left node — Substation & DER Yard
-    const substationAccentMat = new THREE.MeshStandardMaterial({
-      color: 0x10B981,
-      emissive: 0x10B981,
-      emissiveIntensity: 1.4,
-      roughness: 0.3,
-      metalness: 0.25
-    });
+    // Left node — substation + DER yard
+    const leftBodyMat = matPorcelain.clone();
+    const leftAccentMat = matCobalt.clone();
     const leftNode = new THREE.Group();
-    leftNode.add(makeBox(2.0, 0.14, 1.8, shared.subsurface, 0, 0.06, 0));
-    const miniTx = makeBox(0.62, 0.72, 0.6, shared.chassis, -0.5, 0.52, 0.2, true, 0xFFFFFF, 0.18);
-    miniTx.userData = { kind: 'node', tooltip: 'Substation & DER Yard · passive wired OT tap (IEC 61850 / Modbus / smart meter)' };
-    clickTargets.push(miniTx);
-    leftNode.add(miniTx);
-    for (const bx of [-0.68, -0.5, -0.32]) {
-      leftNode.add(makeCylinder(0.03, 0.04, 0.2, 8, shared.porcelain, bx, 0.98, 0.2));
+    leftNode.position.set(-4.2, 0, 0.2);
+    leftNode.add(box(1.55, 0.16, 1.5, matPorcelain, 0, 0.08, 0));
+    const leftSub = box(0.58, 0.62, 0.58, leftBodyMat, -0.34, 0.47, 0.1);
+    leftSub.userData = { kind: 'substation', id: 'substation', name: 'Substation and DER yard' };
+    clickTargets.push(leftSub);
+    leftNode.add(leftSub);
+    for (const sx of [-1, 1]) {
+      for (let i = 0; i < 3; i += 1) {
+        leftNode.add(box(0.05, 0.44, 0.1, matAluminum, -0.34 + sx * 0.33, 0.47, -0.12 + i * 0.18, false));
+      }
     }
-    const txAccent = makeTorus(0.46, 0.028, substationAccentMat, 8, 28);
-    txAccent.rotation.x = Math.PI / 2;
-    txAccent.position.set(-0.5, 0.23, 0.2);
-    leftNode.add(txAccent);
-    const solar = makeBox(0.86, 0.055, 0.6, shared.slateMetal, 0.46, 0.62, -0.25);
+    for (const bx of [-0.14, 0.02]) {
+      leftNode.add(cylinder(0.032, 0.045, 0.22, 10, matGraphite, -0.34 + bx, 0.89, 0.1));
+    }
+    const subRing = torus(0.43, 0.026, 8, 30, leftAccentMat);
+    subRing.rotation.x = Math.PI / 2;
+    subRing.position.set(-0.34, 0.21, 0.1);
+    leftNode.add(subRing);
+    const solarMat = new THREE.MeshPhysicalMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.16, roughness: 0.25, metalness: 0.28, clearcoat: 0.5 });
+    const solar = box(0.86, 0.055, 0.58, solarMat, 0.36, 0.72, -0.34);
     solar.rotation.x = -0.48;
-    solar.rotation.z = 0.14;
+    solar.rotation.z = 0.12;
     leftNode.add(solar);
-    leftNode.add(makeCylinder(0.045, 0.045, 0.5, 8, shared.chassis, 0.46, 0.33, -0.25));
-    const bess = makeBox(0.56, 0.72, 0.44, shared.chassis, 0.46, 0.52, 0.62, true, 0xFFFFFF, 0.18);
+    leftNode.add(cylinder(0.04, 0.045, 0.52, 8, matGraphite, 0.36, 0.41, -0.34));
+    const bess = box(0.48, 0.56, 0.42, matAluminum, 0.36, 0.44, 0.45);
     leftNode.add(bess);
     for (let i = 0; i < 3; i += 1) {
-      leftNode.add(makeBox(0.34, 0.07, 0.03, substationAccentMat, 0.46, 0.34 + i * 0.17, 0.855, false));
+      leftNode.add(box(0.3, 0.055, 0.03, matCobalt, 0.36, 0.27 + i * 0.15, 0.67, false));
     }
-    leftNode.position.set(-4.4, 0, 0.4);
     scene.add(leftNode);
 
-    // Right node — Field Engineer / Control Room (iota-dm / iota-dg)
-    const commMat = new THREE.MeshStandardMaterial({
-      color: 0x38BDF8,
-      emissive: 0x38BDF8,
-      emissiveIntensity: 1.4,
-      roughness: 0.3,
-      metalness: 0.25
-    });
+    // Right node — field engineer console / iota-dm and iota-dg smart glasses
     const rightNode = new THREE.Group();
-    rightNode.add(makeBox(1.9, 0.14, 1.7, shared.subsurface, 0, 0.06, 0));
-    rightNode.add(makeBox(1.0, 0.55, 0.72, shared.chassis, 0.05, 0.42, 0.2, true, 0xFFFFFF, 0.18));
-    const screen = makeBox(0.62, 0.42, 0.055, shared.darkMetal, 0.05, 1.01, 0.02, true, 0xFFFFFF, 0.2);
-    screen.rotation.x = -0.25;
-    screen.userData = { kind: 'node', tooltip: 'Field Engineer / Control Room · iota-dm mobile & iota-dg smart glasses · 3GPP MCPTT 2-way approval' };
-    clickTargets.push(screen);
-    rightNode.add(screen);
-    const screenFace = makeBox(0.5, 0.3, 0.02, new THREE.MeshBasicMaterial({ color: 0x38BDF8, transparent: true, opacity: 0.55 }), 0.05, 1.01, 0.056, false);
-    screenFace.rotation.x = -0.25;
-    rightNode.add(screenFace);
-    const visor = makeBox(0.38, 0.15, 0.2, shared.chassis, -0.38, 1.33, 0.46, true, 0xFFFFFF, 0.18);
-    rightNode.add(visor);
-    rightNode.add(makeBox(0.32, 0.075, 0.03, commMat, -0.38, 1.34, 0.57, false));
-    rightNode.add(makeCylinder(0.025, 0.03, 0.34, 6, shared.chassis, -0.55, 1.13, 0.46));
-    rightNode.add(makeCylinder(0.025, 0.03, 0.34, 6, shared.chassis, -0.21, 1.13, 0.46));
-    rightNode.add(makeBox(0.76, 0.06, 0.14, commMat, 0.05, 0.78, 0.02, false));
-    rightNode.position.set(4.4, 0, 0.4);
+    rightNode.position.set(4.2, 0, 0.2);
+    rightNode.add(box(1.55, 0.16, 1.5, matPorcelain, 0, 0.08, 0));
+    rightNode.add(box(0.58, 0.55, 0.52, matGraphite, 0.12, 0.44, 0.28));
+    const tablet = new THREE.Group();
+    tablet.position.set(0.02, 0.98, 0.16);
+    tablet.rotation.set(-0.18, -0.34, 0);
+    tablet.add(box(0.88, 0.6, 0.07, matGraphite, 0, 0, 0, true, 0.28));
+    tablet.add(box(0.76, 0.48, 0.02, matCobalt, 0, 0, 0.045, false));
+    rightNode.add(tablet);
+    const glasses = new THREE.Group();
+    glasses.position.set(-0.12, 1.43, 0.42);
+    glasses.add(box(0.2, 0.11, 0.03, matCobalt, -0.17, 0, 0.04, false));
+    glasses.add(box(0.2, 0.11, 0.03, matCobalt, 0.17, 0, 0.04, false));
+    glasses.add(box(0.14, 0.035, 0.035, matGraphite, 0, 0.04, 0.04, false));
+    glasses.add(box(0.04, 0.035, 0.44, matGraphite, -0.29, 0.05, -0.16, false));
+    glasses.add(box(0.04, 0.035, 0.44, matGraphite, 0.29, 0.05, -0.16, false));
+    rightNode.add(glasses);
     scene.add(rightNode);
 
-    // Top node — Cloud / WAN supervisory link
+    // Top node — translucent frosted glass cloud / WAN ring
+    const cloudMat = new THREE.MeshPhysicalMaterial({ color: 0xFFFFFF, roughness: 0.14, metalness: 0.08, transparent: true, opacity: 0.58, clearcoat: 0.85, emissive: 0x0052FF, emissiveIntensity: 0.05 });
     const cloudGroup = new THREE.Group();
-    const cloudMat = new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x38BDF8, emissiveIntensity: 0.35, transparent: true, opacity: 0.82, roughness: 0.45, metalness: 0.3 });
-    const cloudParts = [[0, 0, 0, 0.42], [-0.38, -0.06, 0, 0.31], [0.38, -0.08, 0.02, 0.3], [0.08, 0.18, 0, 0.28]];
-    for (const [cx, cy, cz, r] of cloudParts) {
-      const part = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), cloudMat);
-      part.position.set(cx, cy, cz);
-      part.userData = { kind: 'node', tooltip: 'Cloud / WAN supervisory link (optional) · GRIDMIND runs 100% locally if WAN is offline' };
-      clickTargets.push(part);
-      cloudGroup.add(part);
+    cloudGroup.position.set(0, 4.1, -0.35);
+    const cloudRing = torus(0.68, 0.045, 10, 48, matAluminum);
+    cloudRing.rotation.x = Math.PI / 2;
+    cloudGroup.add(cloudRing);
+    const cloudBlobs = [[-0.28, 0.02, 0, 0.34], [0.16, 0.08, 0.02, 0.38], [0.45, -0.04, 0, 0.26], [0, -0.08, 0.04, 0.3]];
+    for (const [cx, cy, cz, r] of cloudBlobs) {
+      const blob = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), cloudMat);
+      blob.position.set(cx, cy, cz);
+      blob.castShadow = false;
+      blob.receiveShadow = false;
+      blob.userData = { kind: 'cloud', id: 'wan', name: 'Cloud / WAN supervisory ring' };
+      clickTargets.push(blob);
+      cloudGroup.add(blob);
+      const edge = new THREE.LineSegments(
+        new THREE.EdgesGeometry(blob.geometry, 18),
+        new THREE.LineBasicMaterial({ color: 0x141414, transparent: true, opacity: 0.18 })
+      );
+      blob.add(edge);
     }
-    cloudGroup.position.set(0, 3.4, -1.4);
     scene.add(cloudGroup);
 
-    // Vertical uplink beam (dashes) and red WAN-offline X
-    const uplinkMat = new THREE.MeshBasicMaterial({ color: 0x38BDF8, transparent: true, opacity: 0.45 });
-    const uplinkDashes = [];
-    for (let i = 0; i < 5; i += 1) {
-      const dash = makeBox(0.08, 0.22, 0.08, uplinkMat, 0, 0, 0, false);
+    // Vertical dashed supervisory beam
+    const beamMat = new THREE.MeshStandardMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.5, roughness: 0.25, metalness: 0.2 });
+    const beamDashes = [];
+    for (let i = 0; i < 6; i += 1) {
+      const dash = box(0.06, 0.16, 0.06, beamMat, 0, 2.25 + i * 0.27, -0.08 - i * 0.045, false);
+      dash.castShadow = false;
       scene.add(dash);
-      uplinkDashes.push(dash);
+      beamDashes.push(dash);
     }
-    const wanXMat = new THREE.MeshBasicMaterial({ color: 0xEF4444, transparent: true, opacity: 0.95 });
-    const wanXGroup = new THREE.Group();
-    const xBarA = makeBox(0.72, 0.08, 0.08, wanXMat, 0, 0, 0, false);
-    xBarA.rotation.z = Math.PI / 4;
-    const xBarB = makeBox(0.72, 0.08, 0.08, wanXMat, 0, 0, 0, false);
-    xBarB.rotation.z = -Math.PI / 4;
-    wanXGroup.add(xBarA, xBarB);
-    wanXGroup.position.set(0, 2.35, -0.75);
-    wanXGroup.visible = false;
-    scene.add(wanXGroup);
-    const uplinkPulse = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), new THREE.MeshBasicMaterial({ color: 0x38BDF8 }));
+    const uplinkPulse = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), new THREE.MeshStandardMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.65, roughness: 0.22, metalness: 0.2 }));
+    uplinkPulse.castShadow = false;
     scene.add(uplinkPulse);
 
-    // Wired local OT cable from substation to appliance
-    const otCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-3.35, 0.28, 0.4),
-      new THREE.Vector3(-2.85, 0.14, 0.28),
-      new THREE.Vector3(-2.05, 0.22, 0.15),
-      new THREE.Vector3(-1.42, 0.42, 0.02)
-    ]);
-    const otTube = new THREE.Mesh(
-      new THREE.TubeGeometry(otCurve, 40, 0.045, 8, false),
-      new THREE.MeshStandardMaterial({ color: 0x252525, roughness: 0.45, metalness: 0.55 })
-    );
-    scene.add(otTube);
+    // Wired local OT conduit — graphite sheath + cobalt core
+    const cable = cylinder(0.065, 0.065, 2.1, 16, matGraphite, -2.35, 0.36, 0.02);
+    cable.rotation.z = Math.PI / 2;
+    scene.add(cable);
+    const cableCore = cylinder(0.026, 0.026, 2.1, 12, matCobalt, -2.35, 0.43, 0.02);
+    cableCore.rotation.z = Math.PI / 2;
+    scene.add(cableCore);
     const otPulses = [];
     for (let i = 0; i < 4; i += 1) {
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), new THREE.MeshBasicMaterial({ color: 0x10B981 }));
-      scene.add(mesh);
-      otPulses.push(mesh);
+      const p = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), new THREE.MeshStandardMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.6, roughness: 0.22, metalness: 0.2 }));
+      p.castShadow = false;
+      scene.add(p);
+      otPulses.push({ mesh: p, phase: i / 4 });
     }
-    const commandPulse = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 8), new THREE.MeshBasicMaterial({ color: 0x10B981 }));
-    commandPulse.visible = false;
-    scene.add(commandPulse);
 
-    // Arched cyan 3GPP Private 5G / MCPTT wireless arcs
-    const arcCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(1.55, 1.16, 0.0),
-      new THREE.Vector3(2.25, 1.95, 0.12),
-      new THREE.Vector3(3.0, 2.1, 0.26),
-      new THREE.Vector3(3.7, 1.5, 0.38),
-      new THREE.Vector3(3.92, 1.24, 0.4)
-    ]);
-    const arcs = [];
-    for (let i = 0; i < 3; i += 1) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x38BDF8, transparent: true, opacity: 0.28 });
-      const arc = new THREE.Mesh(new THREE.TubeGeometry(arcCurve, 44, 0.022 + i * 0.008, 6, false), mat);
-      scene.add(arc);
-      arcs.push({ mesh: arc, mat });
-    }
-    const forwardPulse = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x38BDF8 }));
-    const reversePulse = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x38BDF8 }));
+    // Arched 3GPP Private 5G / MCPTT wireless signal rings
+    const arcPointsA = [[1.22, 1.46, 0.1], [1.9, 2.02, 0.16], [2.85, 2.22, 0.26], [3.62, 1.72, 0.34], [3.86, 1.22, 0.38]];
+    const arcPointsB = [[1.3, 1.42, 0.1], [2.0, 2.15, 0.16], [2.92, 2.34, 0.26], [3.68, 1.8, 0.34], [3.9, 1.26, 0.38]];
+    const arcPointsC = [[1.15, 1.5, 0.08], [1.82, 1.9, 0.14], [2.82, 2.08, 0.24], [3.52, 1.62, 0.32], [3.76, 1.18, 0.36]];
+    const arcCurve = curve(arcPointsB);
+    const arcMat = new THREE.MeshPhysicalMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.42, transparent: true, opacity: 0.42, roughness: 0.24, metalness: 0.15 });
+    scene.add(edgeTube(curve(arcPointsA), 0.024, arcMat, 48));
+    scene.add(edgeTube(arcCurve, 0.026, arcMat, 56));
+    scene.add(edgeTube(curve(arcPointsC), 0.022, arcMat, 48));
+    const forwardPulse = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), new THREE.MeshStandardMaterial({ color: 0x0052FF, emissive: 0x0052FF, emissiveIntensity: 0.7, roughness: 0.2, metalness: 0.2 }));
+    const reversePulse = forwardPulse.clone();
+    forwardPulse.material = forwardPulse.material.clone();
+    reversePulse.material = reversePulse.material.clone();
     forwardPulse.visible = false;
     reversePulse.visible = false;
+    forwardPulse.castShadow = false;
+    reversePulse.castShadow = false;
     scene.add(forwardPulse, reversePulse);
 
-    // Base floating housing plate under the exploded appliance
-    scene.add(makeBox(3.1, 0.07, 2.25, shared.subsurface, 0, 0.08, 0));
+    // Compact shadow plinth under the appliance
+    scene.add(box(3.05, 0.06, 2.25, matPorcelain, 0, 0.03, 0, true, 0.18));
 
-    const state = { mode: 'normal', exploded: false, scenarioTime: 0, alertPulse: 0 };
+    const state = { mode: 'normal', exploded: false, time: 0 };
     const temp = new THREE.Vector3();
+    const order = ['normal', 'wan-cut', 'mcptt'];
 
     function applyMode(mode) {
-      const valid = ['normal', 'wan_cut', 'mcptt_major'].includes(mode) ? mode : 'normal';
-      state.mode = valid;
-      state.scenarioTime = 0;
-      if (valid === 'normal') {
-        cloudMat.color.setHex(0x334155);
-        cloudMat.emissive.setHex(0x38BDF8);
-        cloudMat.emissiveIntensity = 0.35;
-        cloudMat.opacity = 0.82;
-        wanXGroup.visible = false;
-        uplinkMat.opacity = 0.45;
+      const next = ['normal', 'wan-cut', 'mcptt'].includes(mode) ? mode : 'normal';
+      if (next !== state.mode) state.time = 0;
+      state.mode = next;
+      if (next === 'normal') {
+        beamMat.color.setHex(0x0052FF);
+        beamMat.emissive.setHex(0x0052FF);
+        cloudMat.opacity = 0.58;
+        cloudMat.emissiveIntensity = 0.05;
+        leftBodyMat.emissive.setHex(0x000000);
+        leftBodyMat.emissiveIntensity = 0;
+        leftBodyMat.color.setHex(0xF7F7F4);
+        leftAccentMat.color.setHex(0x0052FF);
+        leftAccentMat.emissive.setHex(0x0052FF);
+        arcMat.opacity = 0.38;
         forwardPulse.visible = false;
         reversePulse.visible = false;
-        commandPulse.visible = false;
-      } else if (valid === 'wan_cut') {
-        cloudMat.color.setHex(0x26262b);
-        cloudMat.emissive.setHex(0x000000);
+      } else if (next === 'wan-cut') {
+        beamMat.color.setHex(0xD92D20);
+        beamMat.emissive.setHex(0xD92D20);
+        cloudMat.opacity = 0.26;
         cloudMat.emissiveIntensity = 0;
-        cloudMat.opacity = 0.42;
-        wanXGroup.visible = true;
-        uplinkMat.opacity = 0.0;
+        leftBodyMat.emissive.setHex(0x000000);
+        leftBodyMat.emissiveIntensity = 0;
+        leftBodyMat.color.setHex(0xF7F7F4);
+        leftAccentMat.color.setHex(0x0052FF);
+        leftAccentMat.emissive.setHex(0x0052FF);
+        arcMat.opacity = 0.26;
         forwardPulse.visible = false;
         reversePulse.visible = false;
-        commandPulse.visible = false;
       } else {
-        cloudMat.color.setHex(0x334155);
-        cloudMat.emissive.setHex(0x38BDF8);
-        cloudMat.emissiveIntensity = 0.35;
-        cloudMat.opacity = 0.82;
-        wanXGroup.visible = false;
-        uplinkMat.opacity = 0.45;
+        beamMat.color.setHex(0x0052FF);
+        beamMat.emissive.setHex(0x0052FF);
+        cloudMat.opacity = 0.58;
+        cloudMat.emissiveIntensity = 0.05;
+        arcMat.opacity = 0.72;
       }
     }
 
-    function toggleExplode() {
-      state.exploded = !state.exploded;
-      return state.exploded;
+    function setExploded(exploded) {
+      state.exploded = Boolean(exploded);
     }
 
     function update(dt, elapsed) {
-      state.scenarioTime += reducedMotion ? 0 : dt;
-      const blend = reducedMotion ? 1 : Math.min(1, dt * 6.0);
-      for (let i = 0; i < layers.length; i += 1) {
-        const layer = layers[i];
-        const targetY = layer.assembledY + (state.exploded ? i * 0.75 : 0);
-        layer.currentY += (targetY - layer.currentY) * blend;
-        layer.group.position.set(0, layer.currentY, 0);
+      if (!reducedMotion) state.time += dt;
+      const f = reducedMotion ? 1 : Math.min(1, dt * 7);
+      for (const layer of layers) {
+        const targetY = layer.baseY + (state.exploded ? layer.offsetY : 0);
+        layer.currentY += (targetY - layer.currentY) * f;
+        layer.group.position.y = layer.currentY;
       }
-
+      const pulse = reducedMotion ? 0.55 : 0.5 + 0.5 * Math.sin(elapsed * 3.3);
       const mode = state.mode;
-      const pulse = reducedMotion ? 0.55 : 0.5 + 0.5 * Math.sin(elapsed * 3.4);
-      const t = state.scenarioTime % 3.6;
+      matCobalt.emissiveIntensity = 0.26 + 0.16 * pulse;
+      beamMat.emissiveIntensity = 0.42 + 0.25 * pulse;
 
-      // Wired OT local pulses — always alive in normal and WAN cut
-      const otActive = mode === 'normal' || mode === 'wan_cut';
-      for (let i = 0; i < otPulses.length; i += 1) {
-        const mesh = otPulses[i];
-        if (otActive) {
-          mesh.visible = true;
-          const tt = reducedMotion ? ((i + 0.5) / otPulses.length) : (((i / otPulses.length) + elapsed * 0.28) % 1);
-          otCurve.getPoint(tt, temp);
-          mesh.position.copy(temp);
-          mesh.material.color.setHex(0x10B981);
-          mesh.scale.setScalar(1);
-        } else {
-          mesh.visible = false;
+      if (mode === 'normal') {
+        for (let i = 0; i < beamDashes.length; i += 1) beamDashes[i].visible = true;
+        uplinkPulse.visible = true;
+        const u = reducedMotion ? 0.55 : (elapsed * 0.26) % 1;
+        uplinkPulse.position.set(0, 2.25 + u * 1.55, -0.08 - u * 0.25);
+        for (const p of otPulses) {
+          p.mesh.visible = true;
+          const t = reducedMotion ? p.phase : (p.phase + elapsed * 0.24) % 1;
+          p.mesh.position.set(-3.34 + t * 2.0, 0.45, 0.02);
         }
-      }
-
-      // WAN uplink beam and cloud behavior
-      if (mode === 'wan_cut') {
-        uplinkMat.opacity = 0;
-        wanXGroup.visible = true;
-        wanXMat.opacity = reducedMotion ? 0.95 : 0.55 + 0.42 * pulse;
-        wanXGroup.scale.setScalar(1 + (reducedMotion ? 0 : 0.08 * pulse));
-        uplinkPulse.visible = false;
-        cloudMat.emissiveIntensity = 0;
-      } else {
-        wanXGroup.visible = false;
-        uplinkMat.opacity = mode === 'normal' ? 0.36 + 0.18 * pulse : 0.16;
-        for (let i = 0; i < uplinkDashes.length; i += 1) {
-          const frac = (i + 0.5) / uplinkDashes.length;
-          const y = 1.62 + frac * 1.35;
-          const z = -0.1 - frac * 1.05;
-          uplinkDashes[i].position.set(0, y, z);
-          uplinkDashes[i].material = uplinkMat;
-          uplinkDashes[i].rotation.x = -0.62;
-        }
-        if (mode === 'normal') {
-          uplinkPulse.visible = true;
-          const u = reducedMotion ? 0.55 : (elapsed * 0.32) % 1;
-          uplinkPulse.position.set(0, 1.62 + u * 1.35, -0.1 - u * 1.05);
-        } else {
-          uplinkPulse.visible = false;
-        }
-      }
-
-      // Ecrio comms arcs brightness
-      let arcOpacity = 0.24;
-      if (mode === 'normal') arcOpacity = 0.24 + 0.08 * pulse;
-      else if (mode === 'wan_cut') arcOpacity = 0.2;
-      else if (mode === 'mcptt_major') arcOpacity = 0.72 + 0.22 * pulse;
-      for (const arc of arcs) arc.mat.opacity = arcOpacity;
-
-      // Mode-specific substation accent + 3GPP MCPTT loop
-      if (mode === 'mcptt_major') {
-        const faultActive = t < 2.25;
-        if (faultActive) {
-          substationAccentMat.color.setHex(0xEF4444);
-          substationAccentMat.emissive.setHex(0xEF4444);
-          substationAccentMat.emissiveIntensity = 1.2 + 1.1 * pulse;
-        } else {
-          substationAccentMat.color.setHex(0x10B981);
-          substationAccentMat.emissive.setHex(0x10B981);
-          substationAccentMat.emissiveIntensity = 1.3 + 0.6 * pulse;
-        }
-        forwardPulse.visible = t >= 0.55 && t < 1.18;
-        if (forwardPulse.visible) {
-          const u = clamp((t - 0.55) / 0.63, 0, 1);
-          arcCurve.getPoint(u, temp);
-          forwardPulse.position.copy(temp);
-        }
-        reversePulse.visible = t >= 1.18 && t < 1.78;
-        if (reversePulse.visible) {
-          const u = clamp(1 - (t - 1.18) / 0.6, 0, 1);
-          arcCurve.getPoint(u, temp);
-          reversePulse.position.copy(temp);
-        }
-        commandPulse.visible = t >= 1.95 && t < 2.65;
-        if (commandPulse.visible) {
-          const u = clamp(1 - (t - 1.95) / 0.7, 0, 1);
-          otCurve.getPoint(u, temp);
-          commandPulse.position.copy(temp);
-        }
-      } else {
-        substationAccentMat.color.setHex(0x10B981);
-        substationAccentMat.emissive.setHex(0x10B981);
-        substationAccentMat.emissiveIntensity = 1.35 + 0.35 * pulse;
         forwardPulse.visible = false;
         reversePulse.visible = false;
-        commandPulse.visible = false;
-      }
-
-      // ONNX blade core gentle glow
-      emeraldMat.emissiveIntensity = 1.35 + 0.35 * pulse;
-      if (mode === 'mcptt_major' && state.scenarioTime % 3.6 >= 0.3) {
-        cyanMat.emissiveIntensity = 1.5 + 0.9 * pulse;
+        leftBodyMat.color.setHex(0xF7F7F4);
+        leftBodyMat.emissive.setHex(0x000000);
+        leftBodyMat.emissiveIntensity = 0;
+        leftAccentMat.color.setHex(0x0052FF);
+        leftAccentMat.emissive.setHex(0x0052FF);
+        leftAccentMat.emissiveIntensity = 0.28 + 0.2 * pulse;
+        arcMat.opacity = 0.3 + 0.12 * pulse;
+      } else if (mode === 'wan-cut') {
+        for (let i = 0; i < beamDashes.length; i += 1) {
+          beamDashes[i].visible = i !== 2 && i !== 3;
+          beamDashes[i].material = beamMat;
+        }
+        uplinkPulse.visible = false;
+        for (const p of otPulses) {
+          p.mesh.visible = true;
+          const t = reducedMotion ? p.phase : (p.phase + elapsed * 0.24) % 1;
+          p.mesh.position.set(-3.34 + t * 2.0, 0.45, 0.02);
+        }
+        forwardPulse.visible = false;
+        reversePulse.visible = false;
+        leftBodyMat.color.setHex(0xF7F7F4);
+        leftBodyMat.emissive.setHex(0x000000);
+        leftBodyMat.emissiveIntensity = 0;
+        leftAccentMat.color.setHex(0x0052FF);
+        leftAccentMat.emissive.setHex(0x0052FF);
+        leftAccentMat.emissiveIntensity = 0.32 + 0.2 * pulse;
+        arcMat.opacity = 0.22;
+        beamMat.emissiveIntensity = 0.55 + 0.4 * pulse;
       } else {
-        cyanMat.emissiveIntensity = 1.3 + 0.35 * pulse;
+        for (let i = 0; i < beamDashes.length; i += 1) {
+          beamDashes[i].visible = true;
+          beamDashes[i].material = beamMat;
+        }
+        uplinkPulse.visible = true;
+        const u = reducedMotion ? 0.55 : (elapsed * 0.26) % 1;
+        uplinkPulse.position.set(0, 2.25 + u * 1.55, -0.08 - u * 0.25);
+        for (const p of otPulses) p.mesh.visible = false;
+        const t = reducedMotion ? 0.82 : state.time % 4.2;
+        const faultActive = t < 2.55;
+        leftBodyMat.color.setHex(faultActive ? 0xF1DDD9 : 0xF7F7F4);
+        leftBodyMat.emissive.setHex(faultActive ? 0xD92D20 : 0x000000);
+        leftBodyMat.emissiveIntensity = faultActive ? 0.32 + 0.28 * pulse : 0;
+        leftAccentMat.color.setHex(faultActive ? 0xD92D20 : 0x0052FF);
+        leftAccentMat.emissive.setHex(faultActive ? 0xD92D20 : 0x0052FF);
+        leftAccentMat.emissiveIntensity = faultActive ? 0.6 + 0.5 * pulse : 0.4 + 0.3 * pulse;
+        arcMat.opacity = 0.66 + 0.22 * pulse;
+        arcMat.emissiveIntensity = 0.55 + 0.35 * pulse;
+        forwardPulse.visible = t >= 0.25 && t < 1.25;
+        if (forwardPulse.visible) {
+          const tt = clamp((t - 0.25) / 1.0, 0, 1);
+          arcCurve.getPoint(tt, temp);
+          forwardPulse.position.copy(temp);
+          forwardPulse.scale.setScalar(1 + 0.15 * Math.sin(tt * Math.PI));
+        }
+        reversePulse.visible = t >= 1.35 && t < 2.45;
+        if (reversePulse.visible) {
+          const tt = clamp(1 - (t - 1.35) / 1.1, 0, 1);
+          arcCurve.getPoint(tt, temp);
+          reversePulse.position.copy(temp);
+          reversePulse.scale.setScalar(1 + 0.15 * Math.sin((1 - tt) * Math.PI));
+        }
       }
     }
-
-    function onPick() {}
 
     applyMode('normal');
 
@@ -1724,17 +1513,23 @@ function createWebGLManager(THREE, OrbitControls, options) {
       camera,
       defaultPos,
       defaultTarget,
-      minPolar: 0.45,
-      maxPolar: 1.42,
+      baseFov: 37,
+      minPolar: 0.35,
+      maxPolar: Math.PI / 2 - 0.08,
       clickTargets,
       update,
-      onPick,
-      setMode(mode) {
-        applyMode(mode);
-        return state.mode;
+      onPick(userData) {
+        if (userData && userData.kind === 'layer') options.onAct5Pick?.(userData.id);
       },
-      toggleExplode() {
-        return toggleExplode();
+      setMode(payload) {
+        if (typeof payload === 'string') {
+          applyMode(payload);
+          return;
+        }
+        if (payload && typeof payload === 'object') {
+          if (payload.mode) applyMode(payload.mode);
+          if (typeof payload.exploded === 'boolean') setExploded(payload.exploded);
+        }
       },
       getState() {
         return { mode: state.mode, exploded: state.exploded };
@@ -1743,177 +1538,106 @@ function createWebGLManager(THREE, OrbitControls, options) {
   }
 
   // ---------- Build scenes & slots ----------
-  const builders = {
-    act1: buildAct1Scene,
-    act2: buildAct2Scene,
-    act3: buildAct3Scene,
-    act4: buildAct4Scene,
-    act5: buildAct5Scene
-  };
-
-  const controllerState = {
+  const builders = { act1: buildAct1, act2: buildAct2, act3: buildAct3, act4: buildAct4, act5: buildAct5 };
+  const slots = [];
+  const slotsById = {};
+  const state = {
     act1Mode: 'rdgm',
-    act2Level: 'global',
-    act3Module: 'M1',
-    act4Scenario: 'idle',
+    act2Level: 'india',
+    act3Module: 'M2',
+    act4Scenario: 'routine',
     act5Mode: 'normal',
     act5Exploded: false
   };
 
-  const slots = [];
-  const slotsById = {};
-
-  for (const id of STAGE_IDS) {
+  for (let idx = 0; idx < STAGE_IDS.length; idx += 1) {
+    const id = STAGE_IDS[idx];
     const container = containers[id];
     const built = builders[id]();
     const controls = new OrbitControls(built.camera, container);
+    controls.enableZoom = false;
+    controls.enablePan = false;
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.enablePan = false;
-    controls.enableZoom = false;
+    controls.minPolarAngle = 0.35;
+    controls.maxPolarAngle = Math.PI / 2 - 0.08;
     controls.rotateSpeed = 0.55;
-    controls.minPolarAngle = built.minPolar;
-    controls.maxPolarAngle = built.maxPolar;
     controls.target.copy(built.defaultTarget);
     controls.update();
-    // OrbitControls defaults touchAction to 'none'; restore mobile pan-y contract.
     container.style.touchAction = 'pan-y';
 
-    const tooltip = makeTooltip(container);
-    const raycaster = new THREE.Raycaster();
-    const pointer = new THREE.Vector2();
     const slot = {
       id,
       container,
+      built,
       scene: built.scene,
       camera: built.camera,
       controls,
       defaultPos: built.defaultPos.clone(),
       defaultTarget: built.defaultTarget.clone(),
+      baseFov: built.baseFov || 36,
       clickTargets: built.clickTargets || [],
       update: built.update,
       onPick: built.onPick,
-      tooltip,
-      raycaster,
-      pointer,
+      raycaster: new THREE.Raycaster(),
+      pointer: new THREE.Vector2(),
       lastW: 0,
       lastH: 0,
-      tween: null
-    };
-
-    slot.built = built;
-    slot.setCameraTween = function setCameraTween(pos, target, duration = 420) {
-      if (
-        pos.distanceToSquared(slot.camera.position) < 0.000001 &&
-        target.distanceToSquared(slot.controls.target) < 0.000001
-      ) {
-        slot.controls.update();
-        return;
-      }
-      if (reducedMotion || !duration) {
-        slot.camera.position.copy(pos);
-        slot.controls.target.copy(target);
-        slot.camera.lookAt(target);
-        slot.controls.update();
-        return;
-      }
-      slot.tween = {
-        fromPos: slot.camera.position.clone(),
-        toPos: pos.clone(),
-        fromTarget: slot.controls.target.clone(),
-        toTarget: target.clone(),
-        elapsed: 0,
-        duration
-      };
-      slot.controls.enabled = false;
+      dragging: false,
+      appliedTheta: 0,
+      appliedPhi: 0,
+      seed: idx * 1.37
     };
 
     controls.addEventListener('start', () => {
-      if (slot.tween) {
-        slot.tween = null;
-        slot.controls.enabled = true;
-      }
-      slot.tooltip.classList.remove('is-visible');
+      slot.dragging = true;
+      slot.container.style.cursor = 'grabbing';
     });
-
-    // HUD interactions must never start orbit rotation.
-    container.querySelectorAll('.stage-hud-top, .stage-hud-bottom, .act1-inspector').forEach((hud) => {
-      hud.addEventListener('pointerdown', (event) => event.stopPropagation());
+    controls.addEventListener('end', () => {
+      slot.dragging = false;
+      slot.container.style.cursor = 'grab';
     });
 
     let downInfo = null;
     function raycastAt(event) {
       const rect = container.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return null;
-      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(pointer, slot.camera);
-      const hits = raycaster.intersectObjects(slot.clickTargets, false);
+      slot.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      slot.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      slot.raycaster.setFromCamera(slot.pointer, slot.camera);
+      const hits = slot.raycaster.intersectObjects(slot.clickTargets, false);
       return hits.length ? hits[0] : null;
     }
 
     container.addEventListener('pointermove', (event) => {
-      if (event.pointerType === 'touch') return;
-      const targetEl = event.target;
-      if (targetEl && targetEl.closest && targetEl.closest('button, a, .stage-hud-pill, .act1-inspector')) {
-        tooltip.classList.remove('is-visible');
-        container.style.cursor = '';
-        return;
-      }
+      if (event.pointerType === 'touch' || event.buttons !== 0) return;
       const hit = raycastAt(event);
-      if (hit && hit.object.userData) {
-        const data = hit.object.userData;
-        const text = data.tooltip || data.name || data.id || '';
-        if (text) {
-          tooltip.textContent = text;
-          const rect = container.getBoundingClientRect();
-          tooltip.style.left = `${clamp(event.clientX - rect.left + 12, 8, Math.max(8, rect.width - 220))}px`;
-          tooltip.style.top = `${clamp(event.clientY - rect.top + 12, 8, Math.max(8, rect.height - 46))}px`;
-          tooltip.classList.add('is-visible');
-        }
-        container.style.cursor = 'pointer';
-      } else {
-        tooltip.classList.remove('is-visible');
-        container.style.cursor = '';
-      }
+      container.style.cursor = hit ? 'pointer' : 'grab';
     });
-
     container.addEventListener('pointerleave', () => {
-      tooltip.classList.remove('is-visible');
-      container.style.cursor = '';
+      if (!slot.dragging) container.style.cursor = 'grab';
     });
-
     container.addEventListener('pointerdown', (event) => {
       if (event.button !== 0 && event.pointerType === 'mouse') return;
-      const targetEl = event.target;
-      if (targetEl && targetEl.closest && targetEl.closest('button, a, .stage-hud-pill, .act1-inspector')) {
-        downInfo = null;
-        return;
-      }
       downInfo = { x: event.clientX, y: event.clientY };
     });
-
     container.addEventListener('pointerup', (event) => {
       if (!downInfo) return;
       const moved = Math.hypot(event.clientX - downInfo.x, event.clientY - downInfo.y);
       downInfo = null;
       if (moved > 6) return;
-      const targetEl = event.target;
-      if (targetEl && targetEl.closest && targetEl.closest('button, a, .stage-hud-pill, .act1-inspector')) return;
       const hit = raycastAt(event);
-      if (hit && hit.object.userData) {
-        slot.onPick?.(hit.object.userData);
-      }
+      if (hit && hit.object.userData) slot.onPick?.(hit.object.userData);
     });
 
     slots.push(slot);
     slotsById[id] = slot;
   }
 
-  // ---------- Resize + render loop ----------
+  // ---------- Scissor render loop ----------
+  let rafId = 0;
   let lastFrame = performance.now();
   let elapsed = 0;
-  let rafId = 0;
 
   function resizeRendererIfNeeded() {
     const w = window.innerWidth;
@@ -1938,43 +1662,43 @@ function createWebGLManager(THREE, OrbitControls, options) {
 
     for (const slot of slots) {
       const rect = slot.container.getBoundingClientRect();
-      if (
-        rect.bottom < -40 ||
-        rect.top > window.innerHeight + 40 ||
-        rect.width <= 0 ||
-        rect.height <= 0
-      ) {
-        continue;
-      }
-      const width = Math.max(1, Math.floor(rect.width));
-      const height = Math.max(1, Math.floor(rect.height));
+      if (rect.bottom < 0 || rect.top > window.innerHeight || rect.width < 10 || rect.height < 10) continue;
+      const width = Math.floor(rect.width);
+      const height = Math.floor(rect.height);
       const left = Math.floor(rect.left);
       const bottom = Math.floor(window.innerHeight - rect.bottom);
-
       renderer.setViewport(left, bottom, width, height);
       renderer.setScissor(left, bottom, width, height);
 
       if (slot.lastW !== width || slot.lastH !== height) {
-        slot.camera.aspect = width / height;
+        const aspect = width / height;
+        slot.camera.aspect = aspect;
+        slot.camera.fov = aspect < 1.35 ? Math.min(58, slot.baseFov + (1.35 - aspect) * 26) : slot.baseFov;
         slot.camera.updateProjectionMatrix();
         slot.lastW = width;
         slot.lastH = height;
       }
 
-      if (slot.tween) {
-        slot.tween.elapsed += dt * 1000;
-        const progress = clamp(slot.tween.elapsed / slot.tween.duration, 0, 1);
-        const eased = 1 - Math.pow(1 - progress, 3);
-        slot.camera.position.lerpVectors(slot.tween.fromPos, slot.tween.toPos, eased);
-        slot.controls.target.lerpVectors(slot.tween.fromTarget, slot.tween.toTarget, eased);
-        slot.camera.lookAt(slot.controls.target);
-        if (progress >= 1) {
-          slot.tween = null;
-          slot.controls.enabled = true;
-          slot.controls.update();
+      slot.controls.update();
+
+      if (!reducedMotion && !slot.dragging) {
+        const center = rect.top + rect.height / 2;
+        const progress = clamp((window.innerHeight / 2 - center) / (window.innerHeight * 0.65), -1, 1);
+        const desiredTheta = progress * 0.14 + Math.sin(elapsed * 0.22 + slot.seed) * 0.025;
+        const desiredPhi = progress * 0.025 + Math.sin(elapsed * 0.17 + slot.seed) * 0.008;
+        const dTheta = desiredTheta - slot.appliedTheta;
+        const dPhi = desiredPhi - slot.appliedPhi;
+        if (Math.abs(dTheta) > 0.0001 || Math.abs(dPhi) > 0.0001) {
+          const offset = slot.camera.position.clone().sub(slot.controls.target);
+          const spherical = new THREE.Spherical().setFromVector3(offset);
+          spherical.theta += dTheta;
+          spherical.phi = clamp(spherical.phi + dPhi, 0.35, Math.PI / 2 - 0.08);
+          offset.setFromSpherical(spherical);
+          slot.camera.position.copy(slot.controls.target).add(offset);
+          slot.camera.lookAt(slot.controls.target);
+          slot.appliedTheta = desiredTheta;
+          slot.appliedPhi = desiredPhi;
         }
-      } else {
-        slot.controls.update();
       }
 
       slot.update(dt, elapsed, reducedMotion);
@@ -1987,62 +1711,46 @@ function createWebGLManager(THREE, OrbitControls, options) {
   rafId = window.requestAnimationFrame(frame);
   window.addEventListener('resize', resizeRendererIfNeeded, { passive: true });
 
-  // ---------- Public manager API ----------
-  const manager = {
-    rendererType: 'webgl2',
-    setAct1Mode(mode) {
-      const next = mode === 'gridmind' ? 'gridmind' : 'rdgm';
-      controllerState.act1Mode = next;
-      return act1Api.setMode(next);
+  const controller = {
+    rendererMode: 'webgl2',
+    getSceneCount() {
+      return STAGE_IDS.length;
     },
-    setAct2Level(level) {
-      const valid = FOUR_LEVEL_ANALYSIS.some((row) => row.id === level) ? level : 'global';
-      controllerState.act2Level = valid;
-      const cam = act2Api.setLevel(valid);
-      const slot = slotsById.act2;
-      if (cam) {
-        slot.setCameraTween(cam.pos, cam.target, 520);
+    setSceneState(stageId, payload) {
+      if (stageId === 'act1') {
+        const next = payload === 'gridmind' ? 'gridmind' : 'rdgm';
+        state.act1Mode = next;
+        slotsById.act1.built.setMode(next);
+      } else if (stageId === 'act2') {
+        const valid = FOUR_LEVEL_ANALYSIS.some((row) => row.id === payload) ? payload : 'india';
+        state.act2Level = valid;
+        slotsById.act2.built.setLevel(valid);
+      } else if (stageId === 'act3') {
+        const valid = GRIDMIND_MODULES.some((m) => m.id === payload) ? payload : 'M2';
+        state.act3Module = valid;
+        slotsById.act3.built.setModule(valid);
+      } else if (stageId === 'act4') {
+        const valid = ['routine', 'major', 'fdi'].includes(payload) ? payload : 'routine';
+        state.act4Scenario = valid;
+        slotsById.act4.built.setScenario(valid);
+      } else if (stageId === 'act5') {
+        const payloadObj = payload || {};
+        const valid = ['normal', 'wan-cut', 'mcptt'].includes(payloadObj.mode) ? payloadObj.mode : state.act5Mode;
+        state.act5Mode = valid;
+        if (typeof payloadObj.exploded === 'boolean') state.act5Exploded = payloadObj.exploded;
+        slotsById.act5.built.setMode({ mode: valid, exploded: state.act5Exploded });
       }
-      return valid;
-    },
-    setAct3Module(id) {
-      const valid = GRIDMIND_MODULES.some((m) => m.id === id) ? id : 'M1';
-      controllerState.act3Module = valid;
-      act3Api.setModule(valid);
-      return valid;
-    },
-    triggerAct4Scenario(type) {
-      const valid = ['routine', 'major', 'fdi'].includes(type) ? type : 'routine';
-      controllerState.act4Scenario = valid;
-      act4Api.triggerScenario(valid);
-      return valid;
-    },
-    setAct5Mode(mode) {
-      const valid = ['normal', 'wan_cut', 'mcptt_major'].includes(mode) ? mode : 'normal';
-      controllerState.act5Mode = valid;
-      act5Api.setMode(valid);
-      return valid;
-    },
-    toggleAct5Explode() {
-      controllerState.act5Exploded = act5Api.toggleExplode();
-      return controllerState.act5Exploded;
-    },
-    zoomStage(stageId, action) {
-      const slot = slotsById[stageId];
-      if (!slot) return false;
-      if (action === 'reset') {
-        slot.setCameraTween(slot.defaultPos, slot.defaultTarget, 360);
-        return true;
-      }
-      const target = slot.controls.target.clone();
-      const offset = slot.camera.position.clone().sub(target);
-      const dist = offset.length();
-      const defaultDist = slot.defaultPos.distanceTo(slot.defaultTarget);
-      const factor = action === 'zoom-in' ? 0.86 : 1.16;
-      const nextDist = clamp(dist * factor, defaultDist * 0.55, defaultDist * 1.65);
-      offset.setLength(nextDist);
-      slot.setCameraTween(target.clone().add(offset), target, 220);
       return true;
+    },
+    getState() {
+      return {
+        act1Mode: state.act1Mode,
+        act2Level: state.act2Level,
+        act3Module: state.act3Module,
+        act4Scenario: state.act4Scenario,
+        act5Mode: state.act5Mode,
+        act5Exploded: state.act5Exploded
+      };
     },
     getStatus() {
       const scenes = {};
@@ -2051,27 +1759,14 @@ function createWebGLManager(THREE, OrbitControls, options) {
         const rect = slot.container.getBoundingClientRect();
         scenes[id] = {
           initialized: true,
-          id,
           width: Math.round(rect.width),
           height: Math.round(rect.height),
-          state:
-            id === 'act1' ? act1Api.getState()
-              : id === 'act2' ? act2Api.getState()
-                : id === 'act3' ? act3Api.getState()
-                  : id === 'act4' ? act4Api.getState()
-                    : act5Api.getState()
+          state: slot.built.getState ? slot.built.getState() : {}
         };
       }
-      scenes.act1.mode = controllerState.act1Mode;
-      scenes.act2.level = controllerState.act2Level;
-      scenes.act3.module = controllerState.act3Module;
-      scenes.act4.scenario = controllerState.act4Scenario;
-      scenes.act5.mode = controllerState.act5Mode;
-      scenes.act5.exploded = controllerState.act5Exploded;
       return {
         renderer: 'webgl2',
         initialized: true,
-        allInitialized: true,
         sceneCount: STAGE_IDS.length,
         contexts: 1,
         reducedMotion,
@@ -2084,36 +1779,29 @@ function createWebGLManager(THREE, OrbitControls, options) {
         slot.controls.dispose();
       }
       renderer.dispose();
+      pmrem.dispose();
     }
   };
 
-  // Keep a direct reference to each built controller API via slots' scenes.
-  // We store scene APIs on each slot during build (see attach below).
-  const act1Api = slotsById.act1.built;
-  const act2Api = slotsById.act2.built;
-  const act3Api = slotsById.act3.built;
-  const act4Api = slotsById.act4.built;
-  const act5Api = slotsById.act5.built;
-
-  return manager;
+  return controller;
 }
 
-// ---------- Graceful 2D Canvas fallback (zero-crash guarantee) ----------
-function createFallbackManager(options = {}) {
+// ================= Light-gallery Canvas2D fallback =================
+function createFallbackController(options = {}) {
   const containers = getContainers();
   const webglCanvas = document.getElementById('gm-webgl-canvas');
   if (webglCanvas) {
     webglCanvas.style.display = 'none';
     webglCanvas.setAttribute('aria-hidden', 'true');
   }
-  document.documentElement.dataset.renderer = 'canvas2d-fallback';
+  document.documentElement.dataset.renderer = 'canvas2d';
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const state = {
     act1Mode: 'rdgm',
-    act2Level: 'global',
-    act3Module: 'M1',
-    act4Scenario: 'idle',
+    act2Level: 'india',
+    act3Module: 'M2',
+    act4Scenario: 'routine',
     act5Mode: 'normal',
     act5Exploded: false
   };
@@ -2122,7 +1810,7 @@ function createFallbackManager(options = {}) {
     const container = containers[id];
     if (!container) continue;
     const c = document.createElement('canvas');
-    c.className = 'stage-fallback-canvas';
+    c.className = 'fallback-2d-canvas';
     c.setAttribute('aria-hidden', 'true');
     container.insertBefore(c, container.firstChild);
     canvases[id] = c;
@@ -2130,12 +1818,12 @@ function createFallbackManager(options = {}) {
   const mono = "'JetBrains Mono', monospace";
   const sans = "'Poppins', sans-serif";
 
-  function fitCanvas(id) {
+  function fit(id) {
     const c = canvases[id];
-    const container = containers[id];
-    if (!c || !container) return null;
-    const w = Math.max(1, container.clientWidth);
-    const h = Math.max(1, container.clientHeight);
+    const el = containers[id];
+    if (!c || !el) return null;
+    const w = Math.max(1, el.clientWidth);
+    const h = Math.max(1, el.clientHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     if (c.width !== Math.floor(w * dpr) || c.height !== Math.floor(h * dpr)) {
       c.width = Math.floor(w * dpr);
@@ -2148,40 +1836,66 @@ function createFallbackManager(options = {}) {
     return { ctx, w, h };
   }
 
-  function roundRect(ctx, x, y, width, height, radius, fill, stroke, lineWidth = 1) {
-    const r = Math.min(radius, width / 2, height / 2);
+  function softShadow(ctx, cx, cy, rx, ry, alpha = 0.15) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+    g.addColorStop(0, `rgba(20, 20, 20, ${alpha})`);
+    g.addColorStop(0.6, `rgba(20, 20, 20, ${alpha * 0.45})`);
+    g.addColorStop(1, 'rgba(20, 20, 20, 0)');
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + width - r, y);
-    ctx.quadraticCurveTo(x + width, y, x + width, y + r);
-    ctx.lineTo(x + width, y + height - r);
-    ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
-    ctx.lineTo(x + r, y + height);
-    ctx.quadraticCurveTo(x, y + height, x, y + height - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-    if (fill) {
-      ctx.fillStyle = fill;
-      ctx.fill();
-    }
-    if (stroke) {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = lineWidth;
-      ctx.stroke();
-    }
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
-  function drawBackdrop(ctx, w, h) {
-    const gradient = ctx.createLinearGradient(0, 0, 0, h);
-    gradient.addColorStop(0, '#151518');
-    gradient.addColorStop(1, '#0E0E10');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, w, h);
+  function linearFill(ctx, x0, y0, x1, y1, c0, c1) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, c0);
+    g.addColorStop(1, c1);
+    return g;
+  }
+
+  function isoBox(ctx, x, y, w, h, d, front, side, top, stroke = 'rgba(20,20,20,0.28)', lineWidth = 1) {
+    const ox = d * 0.52;
+    const oy = -d * 0.34;
+    // side face
+    ctx.beginPath();
+    ctx.moveTo(x + w, y - h);
+    ctx.lineTo(x + w + ox, y - h + oy);
+    ctx.lineTo(x + w + ox, y + oy);
+    ctx.lineTo(x + w, y);
+    ctx.closePath();
+    ctx.fillStyle = side;
+    ctx.fill();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+    // front face
+    ctx.beginPath();
+    ctx.rect(x, y - h, w, h);
+    ctx.fillStyle = front;
+    ctx.fill();
+    ctx.stroke();
+    // top face
+    ctx.beginPath();
+    ctx.moveTo(x, y - h);
+    ctx.lineTo(x + w, y - h);
+    ctx.lineTo(x + w + ox, y - h + oy);
+    ctx.lineTo(x + ox, y - h + oy);
+    ctx.closePath();
+    ctx.fillStyle = top;
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function drawGrid(ctx, w, h) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.09)';
+    ctx.strokeStyle = 'rgba(20, 20, 20, 0.055)';
     ctx.lineWidth = 1;
-    const step = Math.max(26, Math.round(Math.min(w, h) / 10));
+    const step = Math.max(42, Math.round(Math.min(w, h) / 8));
     for (let x = 0; x <= w; x += step) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -2197,456 +1911,794 @@ function createFallbackManager(options = {}) {
     ctx.restore();
   }
 
-  function drawAct1() {
-    const data = fitCanvas('act1');
-    if (!data) return;
-    const { ctx, w, h } = data;
-    drawBackdrop(ctx, w, h);
-    const healing = state.act1Mode === 'gridmind';
-    const accent = healing ? '#10B981' : '#EF4444';
-    const top = 54;
-    const bottom = h - 52;
-    const midY = top + (bottom - top) * 0.5;
-
-    roundRect(ctx, w * 0.05, midY - 30, w * 0.17, 60, 8, 'rgba(37, 37, 37, 0.96)', 'rgba(255, 255, 255, 0.24)', 1);
-    ctx.fillStyle = '#F8FAFC';
-    ctx.font = `600 12px ${mono}`;
-    ctx.fillText('110/33 kV', w * 0.05 + 8, midY - 4);
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `500 12px ${sans}`;
-    ctx.fillText('Substation', w * 0.05 + 8, midY + 14);
-
-    const xStart = w * 0.22;
-    const xEnd = w * 0.93;
-    const northY = midY - 22;
-    const southY = midY + 28;
-    const xFault = w * 0.47;
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = accent;
-    ctx.beginPath();
-    ctx.moveTo(xStart, northY);
-    ctx.lineTo(xFault, northY);
-    ctx.stroke();
-    ctx.strokeStyle = healing ? '#10B981' : '#2A2A30';
-    ctx.beginPath();
-    ctx.moveTo(xFault, northY);
-    ctx.lineTo(xEnd, northY);
-    ctx.stroke();
-    ctx.strokeStyle = healing ? '#34D399' : '#64748B';
-    ctx.beginPath();
-    ctx.moveTo(xStart, southY);
-    ctx.lineTo(xEnd, southY);
-    ctx.stroke();
-
-    const dtrPositions = [
-      { x: w * 0.34, y: northY, label: 'DTR-1' },
-      { x: xFault, y: northY, label: 'DTR-2', stress: true },
-      { x: w * 0.68, y: northY, label: 'DTR-3' },
-      { x: w * 0.82, y: northY, label: 'DTR-4' },
-      { x: w * 0.4, y: southY, label: 'DTR-5' },
-      { x: w * 0.76, y: southY, label: 'DTR-6' }
-    ];
-    for (const d of dtrPositions) {
-      const dead = !healing && (d.stress || d.label === 'DTR-3' || d.label === 'DTR-4');
-      roundRect(ctx, d.x - 15, d.y - 11, 30, 22, 4, dead ? '#18181B' : '#252525', d.stress ? accent : 'rgba(16, 185, 129, 0.6)', d.stress ? 2 : 1);
-      ctx.fillStyle = dead ? '#64748B' : '#E2E8F0';
-      ctx.font = `500 12px ${mono}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(d.label, d.x, d.y + (d.stress ? 4 : 4));
-      if (d.stress) {
-        ctx.strokeStyle = accent;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(d.x, d.y, 22, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
-    ctx.textAlign = 'left';
-
-    // Switches
-    const sws = [[w * 0.28, northY, 'N1'], [w * 0.56, northY, 'N2'], [xEnd, northY - 2, 'TIE']];
-    for (const [sx, sy, label] of sws) {
-      ctx.fillStyle = healing ? '#10B981' : '#64748B';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#94A3B8';
-      ctx.font = `500 12px ${mono}`;
-      ctx.fillText(label, sx - 8, sy - 12);
-    }
-
-    // 12 urban blocks (6 north, 6 south)
-    for (let i = 0; i < 6; i += 1) {
-      const bx = w * 0.64 + i * (w * 0.045);
-      const bhNorth = 14 + (i % 3) * 6;
-      const blacked = !healing;
-      roundRect(ctx, bx, northY + 22 - bhNorth, w * 0.034, bhNorth, 2, blacked ? '#18181B' : 'rgba(16, 185, 129, 0.35)', blacked ? 'rgba(148,163,184,0.25)' : 'rgba(16, 185, 129, 0.7)', 1);
-      const bhSouth = 16 + ((i + 1) % 3) * 5;
-      roundRect(ctx, bx, southY + 16 - bhSouth, w * 0.034, bhSouth, 2, 'rgba(16, 185, 129, 0.32)', 'rgba(16, 185, 129, 0.65)', 1);
-    }
-
-    ctx.fillStyle = accent;
-    ctx.font = `600 12px ${mono}`;
-    ctx.fillText(healing ? 'M1 EARLY WARNING · FLISR REROUTE VIA SW-TIE' : 'THERMAL RUNAWAY · DOWNSTREAM BLACKOUT', w * 0.05, h - 34);
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `500 12px ${mono}`;
-    ctx.fillText(healing ? 'All 12 city blocks illuminated' : '6 northern blocks dark', w * 0.05, h - 18);
+  function label(ctx, text, x, y, color = '#141414', size = 12, weight = 500, align = 'left') {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.font = `${weight} ${size}px ${mono}`;
+    ctx.textAlign = align;
+    ctx.fillText(text, x, y);
+    ctx.restore();
   }
 
-  function drawAct2() {
-    const data = fitCanvas('act2');
-    if (!data) return;
-    const { ctx, w, h } = data;
-    drawBackdrop(ctx, w, h);
-    const level = FOUR_LEVEL_ANALYSIS.find((row) => row.id === state.act2Level) || FOUR_LEVEL_ANALYSIS[0];
-    const top = 76;
-    const baseline = h - 72;
-    const maxH = Math.max(50, baseline - top - 28);
-    const centerX = w * 0.5;
+  function drawAct1(ctx, w, h, t) {
+    drawGrid(ctx, w, h);
+    const healing = state.act1Mode === 'gridmind';
+    const accent = healing ? '#0052FF' : '#D92D20';
+    const accentDeep = healing ? '#0039B3' : '#B42318';
+    const baseY = h * 0.7;
+    const scale = Math.min(w / 720, h / 500);
+    softShadow(ctx, w * 0.48, baseY + 34 * scale, w * 0.36, 30 * scale, 0.13);
+
+    // substation
+    const sx = w * 0.07;
+    const sy = baseY - 2 * scale;
+    isoBox(ctx, sx, sy, 112 * scale, 62 * scale, 46 * scale,
+      linearFill(ctx, sx, sy - 62 * scale, sx + 112 * scale, sy, '#F7F7F4', '#E6E6E1'),
+      linearFill(ctx, sx + 112 * scale, sy - 62 * scale, sx + 170 * scale, sy - 12 * scale, '#D6D6D2', '#BDBDB8'),
+      linearFill(ctx, sx, sy - 78 * scale, sx + 112 * scale, sy - 62 * scale, '#FFFFFF', '#EFEFEB'));
+    isoBox(ctx, sx + 24 * scale, sy - 60 * scale, 32 * scale, 40 * scale, 16 * scale, '#D6D6D2', '#B9B9B4', '#EDEDEA');
+    isoBox(ctx, sx + 68 * scale, sy - 58 * scale, 30 * scale, 38 * scale, 16 * scale, '#D6D6D2', '#B9B9B4', '#EDEDEA');
+    label(ctx, '110/33 kV', sx + 4, sy - 84 * scale, '#5C5C58');
+    label(ctx, healing ? 'GRIDMIND · COBALT REROUTE' : 'RDGM · REACTIVE FAILURE', w - 18, 30, accentDeep, 12, 600, 'right');
+
+    const x0 = sx + 150 * scale;
+    const x1 = w * 0.93;
+    const northY = baseY - 42 * scale;
+    const southY = baseY + 28 * scale;
+    const dtr2x = x0 + (x1 - x0) * 0.38;
+
     ctx.save();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 4; i += 1) {
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 4 * scale;
+    ctx.strokeStyle = '#C9C9C4';
+    ctx.beginPath();
+    ctx.moveTo(x0, northY);
+    ctx.lineTo(dtr2x, northY);
+    ctx.stroke();
+    ctx.strokeStyle = healing ? '#0052FF' : '#4A4A48';
+    ctx.beginPath();
+    ctx.moveTo(dtr2x, northY);
+    ctx.lineTo(x1, northY);
+    ctx.stroke();
+    ctx.strokeStyle = healing ? '#0052FF' : '#C9C9C4';
+    ctx.beginPath();
+    ctx.moveTo(x0, southY);
+    ctx.quadraticCurveTo((x0 + x1) / 2, southY + 44 * scale, x1, northY);
+    ctx.stroke();
+    ctx.restore();
+
+    // sonic rings around DTR-2
+    const ringPulse = reducedMotion ? 1 : 1 + 0.18 * Math.sin(t * 3.2);
+    ctx.save();
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = 0.66;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(dtr2x, northY + 12 * scale, 34 * scale * ringPulse, 13 * scale * ringPulse, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 0.38;
+    ctx.beginPath();
+    ctx.ellipse(dtr2x, northY + 12 * scale, 48 * scale * ringPulse, 18 * scale * ringPulse, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    const dtrXs = [0.16, 0.38, 0.62, 0.8, 0.28, 0.7];
+    const dtrYs = [-42, -42, -42, -42, 38, 38];
+    const dtrLabels = ['DTR-1', 'DTR-2', 'DTR-3', 'DTR-4', 'DTR-5', 'DTR-6'];
+    for (let i = 0; i < 6; i += 1) {
+      const dx = x0 + (x1 - x0) * dtrXs[i];
+      const dy = baseY + dtrYs[i] * scale;
+      const stress = i === 1;
+      const dark = !healing && (stress || i === 2 || i === 3);
+      const bodyFill = stress ? (healing ? '#E9EFFF' : '#F5DDDA') : dark ? '#4A4A48' : '#F7F7F4';
+      isoBox(ctx, dx - 15 * scale, dy + 8 * scale, 30 * scale, 25 * scale, 14 * scale,
+        bodyFill,
+        stress ? accentDeep : dark ? '#3A3A38' : '#D6D6D2',
+        stress ? accent : dark ? '#555552' : '#FFFFFF');
+      label(ctx, dtrLabels[i], dx - 3 * scale, dy - 22 * scale, stress ? accentDeep : '#5C5C58');
+    }
+
+    // switches
+    const sws = [[0.07, -42, 'N1'], [0.5, -42, 'N2'], [0.94, -24, 'TIE']];
+    for (const [u, vy, txt] of sws) {
+      const px = x0 + (x1 - x0) * u;
+      const py = baseY + vy * scale;
+      ctx.save();
+      ctx.fillStyle = healing ? '#0052FF' : '#252525';
+      ctx.strokeStyle = 'rgba(20,20,20,0.3)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.ellipse(centerX, baseline + 14, w * (0.14 + i * 0.07), h * (0.035 + i * 0.018), 0, 0, Math.PI * 2);
+      ctx.rect(px - 7 * scale, py - 6 * scale, 14 * scale, 12 * scale);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      label(ctx, txt, px - 5 * scale, py - 12 * scale, '#5C5C58');
+    }
+
+    // 12 urban blocks
+    for (let i = 0; i < 6; i += 1) {
+      const bx = w * 0.54 + i * (w * 0.06);
+      const bh = (30 + (i % 3) * 14) * scale;
+      const dark = !healing;
+      isoBox(ctx, bx, northY + 48 * scale, 20 * scale, bh, 12 * scale,
+        dark ? '#3A3A38' : linearFill(ctx, bx, northY, bx + 20 * scale, northY + 48 * scale, '#FFFFFF', '#EBEBE6'),
+        dark ? '#2C2C2A' : '#D6D6D2',
+        dark ? '#4A4A48' : '#FFFFFF');
+      isoBox(ctx, bx + 2 * scale, southY + 54 * scale, 20 * scale, bh * 0.9, 12 * scale,
+        linearFill(ctx, bx, southY, bx + 20 * scale, southY + 48 * scale, '#FFFFFF', '#EBEBE6'),
+        '#D6D6D2', '#FFFFFF');
+    }
+
+    // packets
+    ctx.save();
+    ctx.fillStyle = accent;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 8;
+    for (let i = 0; i < 14; i += 1) {
+      const phase = i / 14;
+      if (healing) {
+        const p = (phase + t * 0.16) % 1;
+        const px = x0 + (x1 - x0) * (0.08 + 0.82 * p);
+        const py = p < 0.55 ? southY + Math.sin(p * Math.PI) * 34 * scale : northY + (0.55 - p) * 60 * scale;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.2 * scale, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const p = (phase + t * 0.11) % 1;
+        const px = x0 + (dtr2x - x0) * Math.min(0.92, p);
+        ctx.beginPath();
+        ctx.arc(px, northY + Math.sin(i) * 2, 3.0 * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    label(ctx, healing ? 'All 12 blocks porcelain-lit · cobalt FLISR reroute via SW-TIE' : '6 northern blocks blacked out · packets stall at DTR-2', 18, h - 18, '#5C5C58');
+  }
+
+  function drawAct2(ctx, w, h, t) {
+    drawGrid(ctx, w, h);
+    const level = FOUR_LEVEL_ANALYSIS.find((row) => row.id === state.act2Level) || FOUR_LEVEL_ANALYSIS[1];
+    const cx = w * 0.5;
+    const baseY = h * 0.78;
+    const scale = Math.min(w / 620, h / 500);
+
+    softShadow(ctx, cx, baseY + 14 * scale, w * 0.4, 42 * scale, 0.17);
+    ctx.save();
+    const plinthGrad = ctx.createLinearGradient(0, baseY - 50 * scale, 0, baseY + 40 * scale);
+    plinthGrad.addColorStop(0, '#F2F2EE');
+    plinthGrad.addColorStop(0.45, '#D6D6D2');
+    plinthGrad.addColorStop(1, '#B9B9B4');
+    ctx.fillStyle = plinthGrad;
+    ctx.strokeStyle = 'rgba(20,20,20,0.24)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(cx, baseY, w * 0.42, 58 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    const ringSpecs = [
+      { id: 'global', rx: 0.36 },
+      { id: 'india', rx: 0.27 },
+      { id: 'tamilnadu', rx: 0.18 },
+      { id: 'chennai', rx: 0.09 }
+    ];
+    for (const spec of ringSpecs) {
+      const active = spec.id === level.id;
+      ctx.save();
+      ctx.strokeStyle = active ? '#0052FF' : 'rgba(20,20,20,0.28)';
+      ctx.lineWidth = active ? 2.2 : 1;
+      if (active) {
+        ctx.shadowColor = 'rgba(0,82,255,0.45)';
+        ctx.shadowBlur = 8;
+      }
+      ctx.beginPath();
+      ctx.ellipse(cx, baseY, w * spec.rx, w * spec.rx * 0.19, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const heights = level.scaleHeights;
+    const maxPx = h * 0.56;
+    const bars = [
+      { key: 'loss', x: cx - w * 0.2, h: heights.loss, fill0: '#E4554B', fill1: '#B42318', side: '#8E1B12', top: '#F28A83', label: 'LOSS' },
+      { key: 'invest', x: cx, h: heights.invest, fill0: '#E7E7E3', fill1: '#BDBDB8', side: '#9A9A95', top: '#FFFFFF', label: 'INVEST' },
+      { key: 'savings', x: cx + w * 0.2, h: heights.savings, fill0: '#2E72FF', fill1: '#0039B3', side: '#002A86', top: '#76A4FF', label: 'SAVINGS*' }
+    ];
+    const barW = 68 * scale;
+    for (const bar of bars) {
+      const bh = (bar.h / 5.4) * maxPx;
+      const x = bar.x - barW / 2;
+      const y = baseY + 16 * scale;
+      isoBox(ctx, x, y, barW, bh, 38 * scale,
+        linearFill(ctx, x, y - bh, x + barW, y, bar.fill0, bar.fill1),
+        bar.side,
+        bar.top);
+      label(ctx, bar.label, bar.x, baseY + 76 * scale, '#141414', 12, 600, 'center');
+    }
+    label(ctx, `${level.shortLabel} · ${level.reductionMid.toFixed(1)}% modeled reduction`, 18, 32, '#0039B3', 12, 600);
+    label(ctx, `${level.annualLossesDisplay} loss · ${level.currentInvestmentDisplay} invest · ${level.estimatedSavingsDisplay} savings`, 18, h - 18, '#5C5C58');
+  }
+
+  function drawAct3(ctx, w, h, t) {
+    drawGrid(ctx, w, h);
+    const cx = w * 0.52;
+    const scale = Math.min(w / 620, h / 500);
+    softShadow(ctx, cx, h * 0.84, w * 0.3, 26 * scale, 0.13);
+    const rodsX = [cx - 150 * scale, cx + 150 * scale];
+    ctx.save();
+    ctx.strokeStyle = 'rgba(20,20,20,0.34)';
+    ctx.lineWidth = 2;
+    for (const rx of rodsX) {
+      ctx.beginPath();
+      ctx.moveTo(rx, h * 0.12);
+      ctx.lineTo(rx, h * 0.84);
       ctx.stroke();
     }
     ctx.restore();
 
-    const bars = [
-      { key: 'loss', x: w * 0.3, color: '#EF4444', fill: 'rgba(239, 68, 68, 0.38)', label: 'LOSS' },
-      { key: 'invest', x: w * 0.5, color: '#94A3B8', fill: 'rgba(148, 163, 184, 0.34)', label: 'INVEST' },
-      { key: 'savings', x: w * 0.7, color: '#10B981', fill: 'rgba(16, 185, 129, 0.40)', label: 'SAVINGS*' }
-    ];
-    const barW = Math.min(72, w * 0.14);
-    for (const bar of bars) {
-      const norm = level.barNormalized[bar.key];
-      const barH = 26 + norm * maxH;
-      roundRect(ctx, bar.x - barW / 2, baseline - barH, barW, barH, 6, bar.fill, bar.color, 1.5);
-      roundRect(ctx, bar.x - barW / 2, baseline - barH, barW, 8, 3, bar.color, null, 0);
-      ctx.fillStyle = '#F8FAFC';
-      ctx.font = `600 12px ${mono}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(bar.label, bar.x, baseline + 16);
-      ctx.textAlign = 'left';
-    }
-    ctx.fillStyle = '#34D399';
-    ctx.font = `600 12px ${mono}`;
-    ctx.fillText(`${level.label} · ${level.reductionRange}`, 16, h - 34);
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `500 12px ${sans}`;
-    ctx.fillText('3D scale sculpture fallback · bar heights normalized', 16, h - 18);
-  }
-
-  function drawAct3() {
-    const data = fitCanvas('act3');
-    if (!data) return;
-    const { ctx, w, h } = data;
-    drawBackdrop(ctx, w, h);
-    const top = 58;
-    const bottom = h - 58;
-    const gap = (bottom - top) / 5;
-    const slabH = Math.max(24, gap - 10);
     const ids = ['M1', 'M2', 'M3', 'M4', 'M5'];
-    for (let i = 0; i < ids.length; i += 1) {
+    const plateW = 220 * scale;
+    const plateD = 62 * scale;
+    const baseYs = [0.72, 0.62, 0.52, 0.42, 0.32].map((v) => h * v);
+    for (let i = 0; i < 5; i += 1) {
       const id = ids[i];
-      const mod = GRIDMIND_MODULES.find((m) => m.id === id);
       const active = state.act3Module === id;
-      const x = w * (active ? 0.2 : 0.16);
-      const width = w * (active ? 0.68 : 0.64);
-      const y = top + i * gap + (gap - slabH) / 2;
-      roundRect(ctx, x, y, width, slabH, 8, active ? 'rgba(16, 185, 129, 0.2)' : 'rgba(148, 163, 184, 0.10)', active ? '#10B981' : 'rgba(148, 163, 184, 0.35)', active ? 2 : 1);
-      ctx.fillStyle = active ? '#34D399' : '#CBD5E1';
-      ctx.font = `600 12px ${mono}`;
-      ctx.fillText(id, x + 10, y + slabH / 2 + 4);
-      ctx.fillStyle = active ? '#F8FAFC' : '#94A3B8';
-      ctx.font = `500 12px ${sans}`;
-      ctx.fillText(mod ? mod.name : id, x + 38, y + slabH / 2 + 4);
-    }
-    ctx.fillStyle = '#34D399';
-    ctx.font = `600 12px ${mono}`;
-    ctx.fillText('ONNX + physical layer stack · selected plane forward', 16, h - 28);
-  }
-
-  function drawAct4() {
-    const data = fitCanvas('act4');
-    if (!data) return;
-    const { ctx, w, h } = data;
-    drawBackdrop(ctx, w, h);
-    const top = 58;
-    const bottom = h - 54;
-    const midY = top + (bottom - top) * 0.48;
-    const scenario = state.act4Scenario;
-    const accent = scenario === 'major' ? '#EF4444' : scenario === 'fdi' ? '#F59E0B' : '#10B981';
-    const nodeW = w * 0.17;
-    const nodeH = 54;
-    const nodes = [
-      { x: w * 0.04, label: 'Passive OT', sub: 'OPEN API' },
-      { x: w * 0.28, label: 'OpenDSS AC', sub: 'Physics' },
-      { x: w * 0.52, label: '8/8 ONNX', sub: '2.55 ms MILP' },
-      { x: w * 0.76, label: 'Governance', sub: '21 / 3 / 24' }
-    ];
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-    ctx.lineWidth = 3;
-    for (let i = 0; i < nodes.length - 1; i += 1) {
-      ctx.beginPath();
-      ctx.moveTo(nodes[i].x + nodeW, midY);
-      ctx.lineTo(nodes[i + 1].x, midY);
-      ctx.stroke();
-    }
-    for (const [idx, node] of nodes.entries()) {
-      const active = idx === (scenario === 'fdi' ? 3 : 2);
-      roundRect(ctx, node.x, midY - nodeH / 2, nodeW, nodeH, 8, active ? 'rgba(16, 185, 129, 0.18)' : 'rgba(37, 37, 37, 0.94)', active ? accent : 'rgba(255, 255, 255, 0.22)', 1.2);
-      ctx.fillStyle = '#F8FAFC';
-      ctx.font = `600 12px ${sans}`;
-      ctx.fillText(node.label, node.x + 8, midY - 3);
-      ctx.fillStyle = '#94A3B8';
-      ctx.font = `500 12px ${mono}`;
-      ctx.fillText(node.sub, node.x + 8, midY + 14);
-    }
-    // Gate outputs
-    const gateX = nodes[3].x + nodeW;
-    ctx.strokeStyle = scenario === 'major' ? '#64748B' : '#10B981';
-    ctx.beginPath();
-    ctx.moveTo(gateX, midY);
-    ctx.lineTo(w * 0.94, midY);
-    ctx.stroke();
-    ctx.fillStyle = scenario === 'major' ? '#64748B' : '#10B981';
-    ctx.font = `600 12px ${mono}`;
-    ctx.fillText(scenario === 'major' ? 'LOCKED' : 'AUTO 21/24', Math.min(gateX + 6, w - 92), midY - 10);
-
-    // FDI shield
-    const shieldX = w * 0.245;
-    ctx.strokeStyle = scenario === 'fdi' ? '#F59E0B' : 'rgba(245, 158, 11, 0.35)';
-    ctx.lineWidth = scenario === 'fdi' ? 3 : 1.5;
-    ctx.beginPath();
-    ctx.arc(shieldX, midY, 16, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Packets
-    const packetCount = 4;
-    for (let i = 0; i < packetCount; i += 1) {
-      let px = w * (0.12 + i * 0.2);
-      let py = midY;
-      if (scenario === 'fdi') {
-        px = w * (0.12 + i * 0.035);
-        py = midY - 22;
-      } else if (scenario === 'major') {
-        py = midY + 18;
+      const offX = active ? 24 * scale : 0;
+      const x = cx - plateW / 2 + offX;
+      const y = baseYs[4 - i] + 30 * scale;
+      const front = active
+        ? linearFill(ctx, x, y - 30 * scale, x + plateW, y, 'rgba(0,82,255,0.58)', 'rgba(0,57,179,0.72)')
+        : linearFill(ctx, x, y - 30 * scale, x + plateW, y, 'rgba(255,255,255,0.88)', 'rgba(226,226,221,0.9)');
+      isoBox(ctx, x, y, plateW, 22 * scale, plateD, front,
+        active ? '#0039B3' : '#C9C9C4',
+        active ? 'rgba(117,162,255,0.92)' : '#F7F7F4',
+        active ? 'rgba(0,82,255,0.75)' : 'rgba(20,20,20,0.3)', active ? 2 : 1);
+      // circuit trace motif
+      ctx.save();
+      ctx.strokeStyle = active ? '#FFFFFF' : '#6F6F6A';
+      ctx.fillStyle = active ? '#FFFFFF' : '#6F6F6A';
+      ctx.lineWidth = active ? 2 : 1.4;
+      if (i === 0) {
+        ctx.beginPath(); ctx.ellipse(x + plateW * 0.5, y - 14 * scale, 26 * scale, 12 * scale, 0, 0, Math.PI * 2); ctx.stroke();
+      } else if (i === 1) {
+        ctx.beginPath(); ctx.rect(x + plateW * 0.35, y - 22 * scale, 56 * scale, 18 * scale); ctx.stroke();
+      } else if (i === 2) {
+        ctx.fillRect(x + plateW * 0.3, y - 20 * scale, 10 * scale, 12 * scale);
+        ctx.fillRect(x + plateW * 0.42, y - 25 * scale, 10 * scale, 17 * scale);
+        ctx.fillRect(x + plateW * 0.54, y - 30 * scale, 10 * scale, 22 * scale);
+      } else if (i === 3) {
+        ctx.beginPath();
+        ctx.moveTo(x + plateW * 0.28, y - 14 * scale);
+        ctx.lineTo(x + plateW * 0.38, y - 22 * scale);
+        ctx.lineTo(x + plateW * 0.48, y - 10 * scale);
+        ctx.lineTo(x + plateW * 0.58, y - 20 * scale);
+        ctx.lineTo(x + plateW * 0.7, y - 14 * scale);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        for (let k = 0; k < 6; k += 1) {
+          const a = (k / 6) * Math.PI * 2 - Math.PI / 2;
+          const px = x + plateW * 0.5 + Math.cos(a) * 13 * scale;
+          const py = y - 15 * scale + Math.sin(a) * 8 * scale;
+          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath(); ctx.stroke();
       }
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.arc(px, py, 5, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.restore();
+      label(ctx, id, x - 28 * scale, y - 6 * scale, active ? '#0039B3' : '#5C5C58', 12, 600);
     }
-    ctx.fillStyle = accent;
-    ctx.font = `600 12px ${mono}`;
-    const label = scenario === 'major'
-      ? '422 OPERATOR_APPROVAL_REQUIRED · 3 / 24 human queue'
-      : scenario === 'fdi'
-        ? '422 FDI_LOCKOUT_ACTIVE · rejected at M5 shield'
-        : scenario === 'routine'
-          ? 'AUTONOMOUS FLISR · gate emerald · 21 / 24'
-          : 'IDLE · deterministic pipeline ready';
-    ctx.fillText(label, 16, h - 30);
+
+    const busX = [cx - 86 * scale, cx + 86 * scale];
+    for (let b = 0; b < busX.length; b += 1) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(0,82,255,0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(busX[b], h * 0.16);
+      ctx.lineTo(busX[b], h * 0.8);
+      ctx.stroke();
+      ctx.fillStyle = '#0052FF';
+      for (let k = 0; k < 3; k += 1) {
+        const p = reducedMotion ? (k + 0.5) / 3 : ((k / 3 + t * 0.22 + b * 0.3) % 1);
+        ctx.beginPath();
+        ctx.arc(busX[b], h * (0.2 + p * 0.52), 4 * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    const mod = GRIDMIND_MODULES.find((m) => m.id === state.act3Module);
+    label(ctx, `${state.act3Module} · ${mod ? mod.primaryMetric : ''} · ${mod ? mod.primaryMetricLabel : ''}`, 18, 30, '#0039B3', 12, 600);
+    label(ctx, '5 porcelain & frosted-glass ONNX layers · cobalt tensor bus', 18, h - 18, '#5C5C58');
   }
 
-  function drawAct5() {
-    const data = fitCanvas('act5');
-    if (!data) return;
-    const { ctx, w, h } = data;
-    drawBackdrop(ctx, w, h);
-    const mode = state.act5Mode;
-    const cx = w * 0.5;
-    const cy = h * 0.56;
-    const nodeY = cy;
-    const leftX = w * 0.08;
-    const rightX = w * 0.74;
-    const boxW = w * 0.18;
-    const boxH = 52;
+  function drawAct4(ctx, w, h, t) {
+    drawGrid(ctx, w, h);
+    const scenario = state.act4Scenario;
+    const scale = Math.min(w / 1200, h / 500);
+    const baseY = h * 0.68;
+    const xs = [w * 0.1, w * 0.34, w * 0.58, w * 0.82];
+    softShadow(ctx, w * 0.5, baseY + 24 * scale, w * 0.42, 30 * scale, 0.13);
 
-    // Left substation / DER yard
-    roundRect(ctx, leftX, nodeY - boxH / 2, boxW, boxH, 8, 'rgba(37, 37, 37, 0.95)', mode === 'mcptt_major' ? '#EF4444' : 'rgba(16, 185, 129, 0.65)', 1.5);
-    ctx.fillStyle = '#F8FAFC';
-    ctx.font = `600 12px ${sans}`;
-    ctx.fillText('Substation', leftX + 8, nodeY - 2);
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `500 12px ${mono}`;
-    ctx.fillText('DER Yard', leftX + 8, nodeY + 15);
-
-    // Right control room / iota-dm
-    roundRect(ctx, rightX, nodeY - boxH / 2, boxW, boxH, 8, 'rgba(37, 37, 37, 0.95)', 'rgba(56, 189, 248, 0.7)', 1.5);
-    ctx.fillStyle = '#7DD3FC';
-    ctx.font = `600 12px ${sans}`;
-    ctx.fillText('Control Room', rightX + 8, nodeY - 2);
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = `500 12px ${mono}`;
-    ctx.fillText('iota-dm/dg', rightX + 8, nodeY + 15);
-
-    // Center appliance layers
-    const layerLabels = ['Hardware OEM', 'K8s / OpenVINO', 'iota-e / FlexEDGE', 'GRIDMIND ONNX'];
-    const layerColors = ['rgba(37, 37, 37, 0.96)', 'rgba(28, 28, 32, 0.96)', 'rgba(56, 189, 248, 0.16)', 'rgba(16, 185, 129, 0.2)'];
-    const layerBorders = ['rgba(255,255,255,0.22)', 'rgba(255,255,255,0.22)', '#38BDF8', '#10B981'];
-    const appW = w * 0.24;
-    const layerH = 20;
-    const spacing = state.act5Exploded ? 32 : 22;
-    const startY = cy - (spacing * 3 + layerH) / 2;
-    for (let i = 0; i < 4; i += 1) {
-      const lx = cx - appW / 2;
-      const ly = startY + i * spacing;
-      roundRect(ctx, lx, ly, appW, layerH, 5, layerColors[i], layerBorders[i], 1.2);
-      ctx.fillStyle = i >= 2 ? '#F8FAFC' : '#CBD5E1';
-      ctx.font = `500 12px ${mono}`;
-      ctx.fillText(layerLabels[i], lx + 8, ly + 14);
-    }
-
-    // Top cloud / WAN
-    const cloudX = cx;
-    const cloudY = Math.max(58, cy - (h * 0.3));
-    roundRect(ctx, cloudX - 44, cloudY - 16, 88, 32, 12, mode === 'wan_cut' ? 'rgba(38, 38, 43, 0.85)' : 'rgba(56, 189, 248, 0.16)', mode === 'wan_cut' ? 'rgba(148, 163, 184, 0.3)' : 'rgba(56, 189, 248, 0.65)', 1.2);
-    ctx.fillStyle = mode === 'wan_cut' ? '#94A3B8' : '#7DD3FC';
-    ctx.font = `600 12px ${mono}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(mode === 'wan_cut' ? 'WAN OFFLINE' : 'Cloud / WAN', cloudX, cloudY + 4);
-    ctx.textAlign = 'left';
-
-    // Uplink line / red X
-    ctx.strokeStyle = mode === 'wan_cut' ? 'rgba(239, 68, 68, 0.55)' : 'rgba(56, 189, 248, 0.55)';
+    ctx.save();
+    ctx.strokeStyle = 'rgba(20,20,20,0.28)';
     ctx.lineWidth = 2;
-    ctx.setLineDash([5, 5]);
     ctx.beginPath();
-    ctx.moveTo(cx, startY - 2);
-    ctx.lineTo(cx, cloudY + 16);
+    ctx.moveTo(xs[0] + 80 * scale, baseY - 36 * scale);
+    ctx.lineTo(xs[3] - 70 * scale, baseY - 36 * scale);
     ctx.stroke();
-    ctx.setLineDash([]);
-    if (mode === 'wan_cut') {
-      const xY = (startY + cloudY + 16) / 2;
-      ctx.strokeStyle = '#EF4444';
-      ctx.lineWidth = 4;
+    ctx.restore();
+
+    // Station 1 — Open API passive tap
+    isoBox(ctx, xs[0] - 54 * scale, baseY, 108 * scale, 62 * scale, 38 * scale,
+      linearFill(ctx, xs[0] - 54 * scale, baseY - 62 * scale, xs[0] + 54 * scale, baseY, '#FFFFFF', '#ECECE7'),
+      '#D6D6D2', '#FFFFFF');
+    for (let i = 0; i < 3; i += 1) {
+      ctx.fillStyle = '#D6D6D2';
+      ctx.strokeStyle = 'rgba(20,20,20,0.3)';
       ctx.beginPath();
-      ctx.moveTo(cx - 14, xY - 14);
-      ctx.lineTo(cx + 14, xY + 14);
-      ctx.moveTo(cx + 14, xY - 14);
-      ctx.lineTo(cx - 14, xY + 14);
+      ctx.arc(xs[0] - 32 * scale + i * 32 * scale, baseY - 40 * scale, 7 * scale, 0, Math.PI * 2);
+      ctx.fill();
       ctx.stroke();
     }
+    label(ctx, 'OPEN API', xs[0], baseY + 28 * scale, '#5C5C58', 12, 600, 'center');
 
-    // Wired OT cable (left to center) and 3GPP MCPTT arcs (center to right)
-    ctx.strokeStyle = mode === 'mcptt_major' ? '#F59E0B' : '#10B981';
+    // Station 2 — OpenDSS gyroscope
+    ctx.save();
+    const cx2 = xs[1];
+    const cy2 = baseY - 72 * scale;
+    ctx.fillStyle = 'rgba(233,233,227,0.9)';
+    ctx.strokeStyle = 'rgba(20,20,20,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(cx2, baseY, 66 * scale, 17 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = '#B9B9B4';
+    ctx.lineWidth = 7 * scale;
+    ctx.beginPath();
+    ctx.ellipse(cx2, cy2, 56 * scale, 34 * scale, reducedMotion ? 0.4 : t * 0.6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#0052FF';
+    ctx.lineWidth = 5 * scale;
+    ctx.beginPath();
+    ctx.ellipse(cx2, cy2, 36 * scale, 24 * scale, reducedMotion ? -0.5 : -t * 0.8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#F7F7F4';
+    ctx.strokeStyle = 'rgba(20,20,20,0.3)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.rect(cx2 - 12 * scale, cy2 - 12 * scale, 24 * scale, 24 * scale);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    label(ctx, 'OPENDSS AC', cx2, baseY + 28 * scale, '#5C5C58', 12, 600, 'center');
+
+    // Station 3 — ONNX monolith
+    const x3 = xs[2] - 64 * scale;
+    isoBox(ctx, x3, baseY, 128 * scale, 116 * scale, 44 * scale,
+      linearFill(ctx, x3, baseY - 116 * scale, x3 + 128 * scale, baseY, '#2B2B2B', '#181818'),
+      '#111111', '#3B3B3B', 'rgba(255,255,255,0.18)', 1);
+    for (let i = 0; i < 8; i += 1) {
+      const col = i % 4;
+      const row = Math.floor(i / 4);
+      ctx.fillStyle = '#0052FF';
+      ctx.shadowColor = 'rgba(0,82,255,0.6)';
+      ctx.shadowBlur = 7;
+      ctx.fillRect(x3 + (20 + col * 24) * scale, baseY - (92 - row * 38) * scale, 14 * scale, 30 * scale);
+    }
+    ctx.shadowBlur = 0;
+    label(ctx, '8/8 ONNX · 2.55 ms', xs[2], baseY + 28 * scale, '#5C5C58', 12, 600, 'center');
+
+    // Station 4 — Governance gate
+    const gx = xs[3];
+    isoBox(ctx, gx - 54 * scale, baseY, 108 * scale, 16 * scale, 36 * scale, '#F7F7F4', '#D6D6D2', '#FFFFFF');
+    ctx.fillStyle = '#252525';
+    ctx.fillRect(gx - 46 * scale, baseY - 150 * scale, 12 * scale, 150 * scale);
+    ctx.fillRect(gx + 34 * scale, baseY - 150 * scale, 12 * scale, 150 * scale);
+    ctx.fillRect(gx - 52 * scale, baseY - 158 * scale, 104 * scale, 12 * scale);
+    ctx.strokeStyle = scenario === 'major' ? '#D92D20' : '#0052FF';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(leftX + boxW, nodeY);
-    ctx.lineTo(cx - appW / 2, nodeY);
+    ctx.arc(gx, baseY - 104 * scale, 17 * scale, 0, Math.PI * 2);
     ctx.stroke();
+    // upper track
+    ctx.strokeStyle = scenario === 'major' ? '#9A9A95' : '#0052FF';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(gx + 46 * scale, baseY - 122 * scale);
+    ctx.lineTo(gx + 104 * scale, baseY - 122 * scale);
+    ctx.stroke();
+    // lower crimson portal
+    ctx.strokeStyle = '#D92D20';
+    ctx.lineWidth = scenario === 'major' ? 6 : 2;
+    ctx.beginPath();
+    ctx.arc(gx + 76 * scale, baseY - 34 * scale, 15 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+    if (scenario === 'major') {
+      ctx.fillStyle = '#252525';
+      ctx.fillRect(gx + 70 * scale, baseY - 103 * scale, 12 * scale, 66 * scale);
+    }
+    label(ctx, 'GOVERNANCE', gx, baseY + 28 * scale, '#5C5C58', 12, 600, 'center');
 
-    ctx.strokeStyle = '#38BDF8';
-    ctx.lineWidth = mode === 'mcptt_major' ? 3 : 1.5;
+    // M5 shield in fdi / cobalt accent
+    const shieldX = w * 0.455;
+    const shieldOn = scenario === 'fdi';
+    ctx.save();
+    ctx.strokeStyle = '#0052FF';
+    ctx.lineWidth = shieldOn ? 2.4 : 1.2;
+    ctx.globalAlpha = shieldOn ? 0.9 : 0.24;
+    ctx.beginPath();
+    for (let k = 0; k < 6; k += 1) {
+      const a = (k / 6) * Math.PI * 2;
+      const px = shieldX + Math.cos(a) * 24 * scale;
+      const py = baseY - 66 * scale + Math.sin(a) * 24 * scale;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+
+    // Packet and shatter particles
+    if (scenario === 'routine') {
+      const p = reducedMotion ? 0.55 : (t * 0.42) % 1;
+      const px = xs[0] + (gx + 90 * scale - xs[0]) * p;
+      const py = baseY - (60 + 72 * Math.sin(p * Math.PI)) * scale;
+      ctx.save();
+      ctx.fillStyle = '#0052FF';
+      ctx.shadowColor = '#0052FF';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(px, py, 6 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (scenario === 'major') {
+      const p = reducedMotion ? 1 : Math.min(1, t * 0.85);
+      const px = xs[0] + (gx + 76 * scale - xs[0]) * (p * 0.76);
+      const py = baseY - (60 + 20 * Math.sin(p * Math.PI)) * scale;
+      ctx.save();
+      ctx.fillStyle = '#D92D20';
+      ctx.shadowColor = '#D92D20';
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(px, py, 7 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      const cycle = reducedMotion ? 0.8 : t % 2.4;
+      if (cycle < 0.55) {
+        const p = cycle / 0.55;
+        const px = xs[0] + (shieldX - xs[0]) * p;
+        const py = baseY - 62 * scale - 8 * Math.sin(p * Math.PI);
+        ctx.fillStyle = '#D92D20';
+        ctx.beginPath();
+        ctx.arc(px, py, 6 * scale, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const age = cycle - 0.55;
+        for (let i = 0; i < 12; i += 1) {
+          const a = (i / 12) * Math.PI * 2;
+          const dist = (1 - Math.exp(-3 * age)) * 38 * scale;
+          ctx.fillStyle = `rgba(217, 45, 32, ${Math.max(0, 1 - age / 1.2)})`;
+          ctx.beginPath();
+          ctx.rect(shieldX + Math.cos(a) * dist, baseY - 66 * scale + Math.sin(a) * dist, 5 * scale, 5 * scale);
+          ctx.fill();
+        }
+      }
+    }
+
+    const caption = scenario === 'major' ? '422 OPERATOR_APPROVAL_REQUIRED · lower crimson lock gate'
+      : scenario === 'fdi' ? '422 FDI_LOCKOUT_ACTIVE · M5 integrity shield'
+        : '21 / 24 AUTONOMOUS · cobalt upper track';
+    label(ctx, caption, 18, 30, scenario === 'routine' ? '#0039B3' : '#B42318', 12, 600);
+  }
+
+  function drawAct5(ctx, w, h, t) {
+    drawGrid(ctx, w, h);
+    const mode = state.act5Mode;
+    const exploded = state.act5Exploded;
+    const scale = Math.min(w / 780, h / 520);
+    const cx = w * 0.5;
+    const baseY = h * 0.75;
+    softShadow(ctx, cx, baseY + 12 * scale, w * 0.32, 24 * scale, 0.16);
+    softShadow(ctx, w * 0.12, baseY + 4 * scale, w * 0.1, 16 * scale, 0.12);
+    softShadow(ctx, w * 0.88, baseY + 4 * scale, w * 0.1, 16 * scale, 0.12);
+
+    const accent = '#0052FF';
+    const accentDeep = '#0039B3';
+
+    // top cloud / WAN ring
+    const cloudY = h * 0.14;
+    ctx.save();
+    ctx.strokeStyle = mode === 'wan-cut' ? 'rgba(20,20,20,0.22)' : '#B9B9B4';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cloudY, 46 * scale, 22 * scale, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = mode === 'wan-cut' ? 'rgba(200,200,196,0.35)' : 'rgba(255,255,255,0.72)';
+    ctx.strokeStyle = mode === 'wan-cut' ? 'rgba(20,20,20,0.25)' : 'rgba(0,82,255,0.45)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.arc(cx - 14 * scale, cloudY - 2 * scale, 16 * scale, 0, Math.PI * 2);
+    ctx.arc(cx + 12 * scale, cloudY - 6 * scale, 19 * scale, 0, Math.PI * 2);
+    ctx.arc(cx + 2 * scale, cloudY + 6 * scale, 15 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    label(ctx, mode === 'wan-cut' ? 'WAN OFFLINE' : 'CLOUD / WAN', cx, cloudY - 31 * scale, mode === 'wan-cut' ? '#B42318' : '#5C5C58', 12, 600, 'center');
+
+    // dashed vertical beam
+    for (let i = 0; i < 6; i += 1) {
+      if (mode === 'wan-cut' && (i === 2 || i === 3)) continue;
+      ctx.fillStyle = mode === 'wan-cut' ? '#D92D20' : accent;
+      ctx.fillRect(cx - 2 * scale, cloudY + 26 * scale + i * 15 * scale, 4 * scale, 8 * scale);
+    }
+
+    // left substation / DER yard
+    const lx = w * 0.05;
+    const tRaw = reducedMotion ? 0.82 : t % 4.2;
+    const faultActive = mode === 'mcptt' && tRaw < 2.55;
+    isoBox(ctx, lx, baseY, 90 * scale, 44 * scale, 28 * scale,
+      faultActive ? '#F2DBD7' : linearFill(ctx, lx, baseY - 44 * scale, lx + 90 * scale, baseY, '#FFFFFF', '#ECECE7'),
+      faultActive ? '#E4A59D' : '#D6D6D2',
+      faultActive ? '#F8ECE9' : '#FFFFFF');
+    ctx.fillStyle = faultActive ? '#D92D20' : accent;
+    ctx.fillRect(lx + 18 * scale, baseY - 36 * scale, 26 * scale, 4 * scale);
+    // solar
+    ctx.fillStyle = '#0052FF';
+    ctx.beginPath();
+    ctx.moveTo(lx + 58 * scale, baseY - 54 * scale);
+    ctx.lineTo(lx + 88 * scale, baseY - 40 * scale);
+    ctx.lineTo(lx + 64 * scale, baseY - 30 * scale);
+    ctx.lineTo(lx + 42 * scale, baseY - 44 * scale);
+    ctx.closePath();
+    ctx.fill();
+    // BESS
+    isoBox(ctx, lx + 66 * scale, baseY, 20 * scale, 22 * scale, 10 * scale, '#E7E7E3', '#C9C9C4', '#FFFFFF');
+    label(ctx, 'SUBSTATION + DER', lx, baseY + 24 * scale, faultActive ? '#B42318' : '#5C5C58', 12, 600);
+
+    // right field engineer tablet / glasses
+    const rx = w * 0.83;
+    isoBox(ctx, rx, baseY, 86 * scale, 38 * scale, 24 * scale,
+      linearFill(ctx, rx, baseY - 38 * scale, rx + 86 * scale, baseY, '#FFFFFF', '#ECECE7'), '#D6D6D2', '#FFFFFF');
+    ctx.save();
+    ctx.translate(rx + 40 * scale, baseY - 50 * scale);
+    ctx.transform(1, -0.12, -0.3, 0.9, 0, 0);
+    ctx.fillStyle = '#252525';
+    ctx.fillRect(-22 * scale, -18 * scale, 44 * scale, 32 * scale);
+    ctx.fillStyle = accent;
+    ctx.fillRect(-17 * scale, -13 * scale, 34 * scale, 22 * scale);
+    ctx.restore();
+    ctx.fillStyle = accent;
+    ctx.shadowColor = 'rgba(0,82,255,0.5)';
+    ctx.shadowBlur = 7;
+    ctx.beginPath();
+    ctx.arc(rx + 18 * scale, baseY - 78 * scale, 7 * scale, 0, Math.PI * 2);
+    ctx.arc(rx + 38 * scale, baseY - 78 * scale, 7 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    label(ctx, 'iota-dm / iota-dg', rx, baseY + 24 * scale, '#5C5C58', 12, 600);
+
+    // OT cable and pulses
+    ctx.save();
+    ctx.strokeStyle = '#252525';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(lx + 90 * scale, baseY - 26 * scale);
+    ctx.lineTo(cx - 64 * scale, baseY - 50 * scale);
+    ctx.stroke();
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(lx + 90 * scale, baseY - 30 * scale);
+    ctx.lineTo(cx - 64 * scale, baseY - 54 * scale);
+    ctx.stroke();
+    if (mode !== 'mcptt') {
+      ctx.fillStyle = accent;
+      for (let i = 0; i < 4; i += 1) {
+        const p = reducedMotion ? (i + 0.5) / 4 : ((i / 4 + t * 0.28) % 1);
+        const px = lx + 90 * scale + (cx - 64 * scale - (lx + 90 * scale)) * p;
+        const py = baseY - 26 * scale - p * 24 * scale;
+        ctx.beginPath();
+        ctx.arc(px, py, 4 * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // 4 explodable center layers
+    const layerHs = 26 * scale;
+    const layerWs = [170, 158, 158, 126];
+    const labels = ['L0 · OEM CHASSIS', 'L1 · K8s / OpenVINO', 'L2 · iota-e / FlexEDGE', 'L3 · GRIDMIND ONNX'];
+    const ys = exploded
+      ? [baseY - 12 * scale, baseY - 66 * scale, baseY - 134 * scale, baseY - 224 * scale]
+      : [baseY - 14 * scale, baseY - 46 * scale, baseY - 78 * scale, baseY - 110 * scale];
+    for (let i = 0; i < 4; i += 1) {
+      const lw = layerWs[i] * scale;
+      const lx0 = cx - lw / 2;
+      const y0 = ys[i];
+      let front;
+      let side;
+      let top;
+      if (i === 0) {
+        front = linearFill(ctx, lx0, y0 - layerHs, lx0 + lw, y0, '#E4E4E0', '#BDBDB8');
+        side = '#A9A9A4';
+        top = '#F4F4F0';
+      } else if (i === 1) {
+        front = 'rgba(255,255,255,0.72)';
+        side = 'rgba(214,214,210,0.75)';
+        top = 'rgba(245,245,242,0.9)';
+      } else if (i === 2) {
+        front = linearFill(ctx, lx0, y0 - layerHs, lx0 + lw, y0, '#FFFFFF', '#ECECE7');
+        side = '#D6D6D2';
+        top = '#FFFFFF';
+      } else {
+        front = linearFill(ctx, lx0, y0 - layerHs, lx0 + lw, y0, '#2E72FF', '#0039B3');
+        side = '#002A86';
+        top = '#76A4FF';
+      }
+      isoBox(ctx, lx0, y0, lw, layerHs, 22 * scale, front, side, top);
+      if (i === 2) {
+        ctx.fillStyle = accent;
+        ctx.fillRect(lx0 + 8 * scale, y0 - layerHs + 5 * scale, lw - 16 * scale, 3 * scale);
+        ctx.fillRect(lx0 - 5 * scale, y0 - layerHs - 38 * scale, 4 * scale, 40 * scale);
+        ctx.fillRect(lx0 + lw + 1 * scale, y0 - layerHs - 38 * scale, 4 * scale, 40 * scale);
+      }
+      if (i === 3) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(lx0 + lw * 0.2, y0 - layerHs + 4 * scale, lw * 0.28, 3 * scale);
+      }
+      if (exploded) {
+        label(ctx, labels[i], cx + lw / 2 + 14 * scale, y0 - layerHs * 0.4, '#5C5C58', 12, 500);
+      }
+    }
+
+    // wireless arched 3GPP MCPTT waves
+    const arcAlpha = mode === 'mcptt' ? 0.9 : mode === 'wan-cut' ? 0.32 : 0.52;
+    ctx.save();
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = arcAlpha;
+    ctx.lineWidth = 2.2;
     for (let k = 0; k < 3; k += 1) {
       ctx.beginPath();
-      ctx.moveTo(cx + appW / 2, nodeY - 4);
-      ctx.quadraticCurveTo((cx + appW / 2 + rightX) / 2, nodeY - 44 - k * 9, rightX, nodeY);
+      ctx.moveTo(cx + 78 * scale, baseY - 100 * scale);
+      ctx.bezierCurveTo(
+        cx + 150 * scale, baseY - (180 + k * 14) * scale,
+        rx - 140 * scale, baseY - (180 + k * 14) * scale,
+        rx + 4 * scale, baseY - 58 * scale
+      );
       ctx.stroke();
     }
-    if (mode === 'mcptt_major') {
-      ctx.fillStyle = '#38BDF8';
-      ctx.beginPath();
-      ctx.arc((cx + appW / 2 + rightX) / 2, nodeY - 48, 6, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.restore();
+
+    if (mode === 'mcptt') {
+      const arcPath = (p) => {
+        const sx0 = cx + 78 * scale;
+        const sy0 = baseY - 100 * scale;
+        const ex = rx + 4 * scale;
+        const ey = baseY - 58 * scale;
+        const cpY = baseY - 204 * scale;
+        const mt = 1 - p;
+        return {
+          x: mt * mt * sx0 + 2 * mt * p * ((sx0 + ex) / 2) + p * p * ex,
+          y: mt * mt * sy0 + 2 * mt * p * cpY + p * p * ey
+        };
+      };
+      if (tRaw >= 0.25 && tRaw < 1.25) {
+        const p = clamp((tRaw - 0.25) / 1.0, 0, 1);
+        const pt = arcPath(p);
+        ctx.save();
+        ctx.fillStyle = accent;
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 6 * scale, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      if (tRaw >= 1.35 && tRaw < 2.45) {
+        const p = clamp(1 - (tRaw - 1.35) / 1.1, 0, 1);
+        const pt = arcPath(p);
+        ctx.save();
+        ctx.fillStyle = accent;
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 6 * scale, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
-    ctx.fillStyle = mode === 'wan_cut' ? '#EF4444' : mode === 'mcptt_major' ? '#7DD3FC' : '#34D399';
-    ctx.font = `600 12px ${mono}`;
-    const caption = mode === 'wan_cut'
-      ? 'WAN OFFLINE · Local ONNX Active · iota-e resilience'
-      : mode === 'mcptt_major'
-        ? '3GPP MCPTT approval loop · iota-e Alert Engine'
-        : 'Normal · wired OT → local ONNX → cloud sync';
-    ctx.fillText(caption, 16, h - 30);
+    // right/left labels
+    label(ctx, 'WIRED OT', w * 0.25, baseY + 8 * scale, '#5C5C58');
+    label(ctx, '3GPP MCPTT', w * 0.72, baseY - 160 * scale, mode === 'mcptt' ? accentDeep : '#5C5C58', 12, 600);
+    const status = mode === 'wan-cut' ? 'WAN OFFLINE · Local ONNX Active' : mode === 'mcptt' ? 'MAJOR FAULT · 3GPP MCPTT loop' : 'Normal · Edge + Cloud Sync';
+    label(ctx, status, 18, h - 18, mode === 'wan-cut' ? '#B42318' : accentDeep);
   }
 
-  const drawMap = { act1: drawAct1, act2: drawAct2, act3: drawAct3, act4: drawAct4, act5: drawAct5 };
-  function redraw(id) {
-    if (drawMap[id] && canvases[id]) drawMap[id]();
+  function drawAll() {
+    for (const id of STAGE_IDS) {
+      const el = containers[id];
+      const c = canvases[id];
+      if (!el || !c) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight || rect.width < 10 || rect.height < 10) continue;
+      const data = fit(id);
+      if (!data) continue;
+      const t = reducedMotion ? 0 : performance.now() / 1000;
+      if (id === 'act1') drawAct1(data.ctx, data.w, data.h, t);
+      else if (id === 'act2') drawAct2(data.ctx, data.w, data.h, t);
+      else if (id === 'act3') drawAct3(data.ctx, data.w, data.h, t);
+      else if (id === 'act4') drawAct4(data.ctx, data.w, data.h, t);
+      else if (id === 'act5') drawAct5(data.ctx, data.w, data.h, t);
+    }
   }
-  for (const id of STAGE_IDS) redraw(id);
+
+  let rafId = 0;
+  let lastDraw = 0;
+  function loop(now) {
+    if (now - lastDraw > 32) {
+      lastDraw = now;
+      drawAll();
+    }
+    rafId = window.requestAnimationFrame(loop);
+  }
+  rafId = window.requestAnimationFrame(loop);
 
   const observers = [];
   if (typeof ResizeObserver !== 'undefined') {
     for (const id of STAGE_IDS) {
       if (!containers[id] || !canvases[id]) continue;
-      const observer = new ResizeObserver(() => redraw(id));
-      observer.observe(containers[id]);
-      observers.push(observer);
+      const obs = new ResizeObserver(() => drawAll());
+      obs.observe(containers[id]);
+      observers.push(obs);
     }
   }
-  const onResize = () => {
-    for (const id of STAGE_IDS) redraw(id);
-  };
+  const onResize = () => drawAll();
   window.addEventListener('resize', onResize, { passive: true });
 
-  const manager = {
-    rendererType: 'canvas2d-fallback',
-    setAct1Mode(mode) {
-      state.act1Mode = mode === 'gridmind' ? 'gridmind' : 'rdgm';
-      redraw('act1');
-      return state.act1Mode;
+  const controller = {
+    rendererMode: 'canvas2d',
+    getSceneCount() {
+      return STAGE_IDS.length;
     },
-    setAct2Level(level) {
-      state.act2Level = FOUR_LEVEL_ANALYSIS.some((row) => row.id === level) ? level : 'global';
-      redraw('act2');
-      return state.act2Level;
+    setSceneState(stageId, payload) {
+      if (stageId === 'act1') {
+        state.act1Mode = payload === 'gridmind' ? 'gridmind' : 'rdgm';
+      } else if (stageId === 'act2') {
+        state.act2Level = FOUR_LEVEL_ANALYSIS.some((row) => row.id === payload) ? payload : 'india';
+      } else if (stageId === 'act3') {
+        state.act3Module = GRIDMIND_MODULES.some((m) => m.id === payload) ? payload : 'M2';
+      } else if (stageId === 'act4') {
+        state.act4Scenario = ['routine', 'major', 'fdi'].includes(payload) ? payload : 'routine';
+      } else if (stageId === 'act5') {
+        const obj = payload || {};
+        if (['normal', 'wan-cut', 'mcptt'].includes(obj.mode)) state.act5Mode = obj.mode;
+        if (typeof obj.exploded === 'boolean') state.act5Exploded = obj.exploded;
+      }
+      drawAll();
+      return true;
     },
-    setAct3Module(id) {
-      state.act3Module = GRIDMIND_MODULES.some((m) => m.id === id) ? id : 'M1';
-      redraw('act3');
-      return state.act3Module;
-    },
-    triggerAct4Scenario(type) {
-      state.act4Scenario = ['routine', 'major', 'fdi'].includes(type) ? type : 'routine';
-      redraw('act4');
-      return state.act4Scenario;
-    },
-    setAct5Mode(mode) {
-      state.act5Mode = ['normal', 'wan_cut', 'mcptt_major'].includes(mode) ? mode : 'normal';
-      redraw('act5');
-      return state.act5Mode;
-    },
-    toggleAct5Explode() {
-      state.act5Exploded = !state.act5Exploded;
-      redraw('act5');
-      return state.act5Exploded;
-    },
-    zoomStage() {
-      return false;
+    getState() {
+      return {
+        act1Mode: state.act1Mode,
+        act2Level: state.act2Level,
+        act3Module: state.act3Module,
+        act4Scenario: state.act4Scenario,
+        act5Mode: state.act5Mode,
+        act5Exploded: state.act5Exploded
+      };
     },
     getStatus() {
       const scenes = {};
       for (const id of STAGE_IDS) {
-        const container = containers[id];
-        const rect = container ? container.getBoundingClientRect() : { width: 0, height: 0 };
-        scenes[id] = {
-          initialized: true,
-          id,
-          width: Math.round(rect.width),
-          height: Math.round(rect.height),
-          state: {}
-        };
+        const el = containers[id];
+        const rect = el ? el.getBoundingClientRect() : { width: 0, height: 0 };
+        scenes[id] = { initialized: true, width: Math.round(rect.width), height: Math.round(rect.height) };
       }
-      scenes.act1.mode = state.act1Mode;
-      scenes.act1.state = { mode: state.act1Mode };
-      scenes.act2.level = state.act2Level;
-      scenes.act2.state = { level: state.act2Level };
-      scenes.act3.module = state.act3Module;
-      scenes.act3.state = { module: state.act3Module };
-      scenes.act4.scenario = state.act4Scenario;
-      scenes.act4.state = { scenario: state.act4Scenario };
-      scenes.act5.mode = state.act5Mode;
-      scenes.act5.exploded = state.act5Exploded;
-      scenes.act5.state = { mode: state.act5Mode, exploded: state.act5Exploded };
       return {
-        renderer: 'canvas2d-fallback',
+        renderer: 'canvas2d',
         initialized: true,
-        allInitialized: true,
         sceneCount: STAGE_IDS.length,
         contexts: 0,
         reducedMotion,
@@ -2654,9 +2706,10 @@ function createFallbackManager(options = {}) {
       };
     },
     dispose() {
-      for (const observer of observers) observer.disconnect();
+      window.cancelAnimationFrame(rafId);
+      for (const obs of observers) obs.disconnect();
       window.removeEventListener('resize', onResize);
     }
   };
-  return manager;
+  return controller;
 }

@@ -1,295 +1,346 @@
 // GRIDMIND × Ecrio Executive Showcase — audited single source of truth.
-// All figures below are anchored to the verified briefing ledger (FX ₹92.40/USD, Dec 21, 2026).
-// Modeled projections are explicitly flagged with isModeled: true.
+// Visual rebuild anchored to December 21, 2026 (FX ₹92.40/USD). Modeled projections stay labeled.
+
+export const FX_ANCHOR = {
+  rateInrPerUsd: 92.40,
+  dateLabel: 'December 21, 2026',
+  methodologyNote:
+    'FX anchored at ₹92.40 / USD (Dec 21, 2026). All loss and investment baselines are audited from primary public filings (World Bank GFDRR, IEA WEI 2026, Mordor Intelligence Aug 2026, PFC FY24–25, MoP RDSS, ICRA Jun 2026, PRS India TN Budget FY26–27). Reduction ranges and annual savings are transparent modeled projections; Chennai is modeled at 20% of TNPDCL load share (5,008–5,014 MW Jun 2026 peak vs. 21,724 MW TN record).'
+};
 
 export const FOUR_LEVEL_ANALYSIS = [
   {
-    id: "global",
-    label: "Global",
-    rdgmLossInr: "~₹17.1 lakh Cr/yr",
-    rdgmLossDetail: "$185B/yr lower-bound direct business power-outage cost (World Bank GFDRR)",
-    investmentInr: "₹50.82 lakh Cr/yr",
-    investmentDetail: "$550B/yr global grid capex (IEA WEI 2026); ₹39,824 Cr ($4.31B) ADMS (Mordor 2026)",
+    id: 'global',
+    level: 'Global',
+    shortLabel: 'Global',
+    annualLossesDisplay: '~₹17.1 lakh Cr/yr',
+    annualLossesSub: '$185B/yr lower-bound firm outage cost',
+    annualLossesDetail:
+      'World Bank GFDRR lower-bound developing & global firm power-outage cost: $38B utilization loss + $82B lost sales + $59B backup-gen opex + $6B backup-gen capex.',
+    currentInvestmentDisplay: '₹50.82 lakh Cr/yr',
+    currentInvestmentSub: '$550B/yr global grid capex (IEA WEI 2026)',
+    currentInvestmentDetail:
+      'IEA World Energy Investment 2026 tracks $550B/yr in global electricity grid investment; global ADMS software/services market stands at $4.31B (₹39,824 Cr) in 2026 (Mordor Aug 2026).',
+    reductionPctDisplay: '~21.5%*',
+    reductionRangeDisplay: '18–25% (Modeled)',
     reductionMid: 21.5,
-    reductionRange: "~21.5% (18–25%)",
-    savingsInr: "~₹3.68 lakh Cr/yr",
-    isModeled: true,
-    rationale: "Diluted across mature US/EU/Japan grids already running legacy ADMS and emerging rural grids lacking field sensors.",
-    barNormalized: { loss: 1.0, invest: 1.0, savings: 0.215 }
+    estimatedSavingsDisplay: '~₹3.68 lakh Cr/yr*',
+    estimatedSavingsSub: 'Modeled annual value at 21.5% reduction',
+    scaleHeights: { loss: 4.8, invest: 5.4, savings: 1.9 },
+    leverageWhy:
+      'Across heterogeneous global grids, software-only edge FLISR + DERMS captures 18–25% of avoidable outage and curtailment losses without waiting for multi-year copper reconductoring.',
+    sourceIds: ['src-01', 'src-02', 'src-03']
   },
   {
-    id: "india",
-    label: "National (India)",
-    rdgmLossInr: "~₹1.54 lakh Cr/yr",
-    rdgmLossDetail: "15.04% AT&C loss on ₹10,25,210 Cr revenue (PFC FY24–25); ₹6,47,210 Cr accumulated DISCOM losses",
-    investmentInr: "₹3,03,758 Cr",
-    investmentDetail: "Ministry of Power RDSS outlay (FY21–28, ₹97,631 Cr Central GBS); 7.24 Cr smart meters live (Jun 2026)",
+    id: 'india',
+    level: 'National (India)',
+    shortLabel: 'India',
+    annualLossesDisplay: '~₹1.54 lakh Cr/yr',
+    annualLossesSub: '15.04% AT&C on ₹10,25,210 Cr revenue (PFC FY24–25)',
+    annualLossesDetail:
+      'PFC FY24–25: 15.04% All-India AT&C loss on ₹10,25,210 Cr revenue (13,34,905 MU sold), ₹6,47,210 Cr accumulated losses, ₹7,26,378 Cr debt, ₹2,40,992 Cr tariff subsidy, 112 receivable days. FY23–24 T&D loss hit 288.9 TWh (17.63%); 1.3M DTRs fail annually (~10% CEA avg, >20% northern states); peak demand hit 270.82 GW (May 2026).',
+    currentInvestmentDisplay: '₹3,03,758 Cr',
+    currentInvestmentSub: 'RDSS FY21–28 (₹97,631 Cr GBS)',
+    currentInvestmentDetail:
+      'MoP RDSS sanctions: ₹1.53L Cr loss reduction + ₹1.31L Cr smart metering (20.34 Cr meters sanctioned, 7.24 Cr live as of Jun 30, 2026). Pure IT/OT (₹3,999 Cr) + SCADA/DMS (₹2,627 Cr) represent only 2.34% of sanctions across 394 towns (text) / 396 (table sum).',
+    reductionPctDisplay: '~26.5%*',
+    reductionRangeDisplay: '23–30% (Modeled)',
     reductionMid: 26.5,
-    reductionRange: "~26.5% (23–30%)",
-    savingsInr: "~₹40,800 Cr/yr",
-    isModeled: true,
-    rationale: "Strong upside from 7.24 Cr installed smart meters (20.34 Cr sanctioned), capped by rural feeders awaiting hardware through Mar 2028.",
-    barNormalized: { loss: 0.78, invest: 0.65, savings: 0.265 }
+    estimatedSavingsDisplay: '~₹40,800 Cr/yr*',
+    estimatedSavingsSub: 'Modeled annual recovery at 26.5% reduction',
+    scaleHeights: { loss: 4.1, invest: 4.9, savings: 2.35 },
+    leverageWhy:
+      'India is spending ₹2.84L Cr on meters and wires but only 2.34% on IT/OT & SCADA intelligence—giving edge AI outsized leverage on DTR burnout prevention, FLISR, and audit-first NTL detection.',
+    sourceIds: ['src-09', 'src-10', 'src-11', 'src-12', 'src-13']
   },
   {
-    id: "tamilnadu",
-    label: "State (Tamil Nadu)",
-    rdgmLossInr: "~₹13,219 Cr/yr",
-    rdgmLossDetail: "13.10% AT&C (FY26 prov., ICRA Jun 2026) on ₹1,00,906 Cr operating income (FY25 prov.)",
-    investmentInr: "₹15,176 Cr/yr",
-    investmentDetail: "TN FY26–27 BE Energy Budget (PRS India; incl. ₹5,000 Cr TNPDCL loss funding + ₹8,452 Cr domestic subsidy)",
+    id: 'tamilnadu',
+    level: 'State (Tamil Nadu)',
+    shortLabel: 'Tamil Nadu',
+    annualLossesDisplay: '~₹13,219 Cr/yr',
+    annualLossesSub: '13.10% FY26 prov. AT&C (TNPDCL, ICRA Jun 2026)',
+    annualLossesDetail:
+      'ICRA Jun 2026: TNPDCL FY26 provisional AT&C at 13.10% on ₹1,00,906 Cr FY25 provisional operating income (net profit ~₹1,570 Cr, down from ₹2,073 Cr in FY25). Serves 7.71 lakh industrial consumers with ~29.8 GW RE installed; TN BESS Policy 2026 (Nov 2, 2026) mandates 2.5 GW / 10 GWh storage.',
+    currentInvestmentDisplay: '₹15,176 Cr/yr',
+    currentInvestmentSub: 'FY26–27 BE Energy (PRS India)',
+    currentInvestmentDetail:
+      'PRS India TN Budget Analysis 2026–27: ₹15,176 Cr Energy BE (including ₹5,000 Cr TNPDCL loss funding + ₹8,452 Cr domestic subsidy). Under RDSS, Tamil Nadu has 0 SCADA/DMS towns and only ₹3 Cr IT/OT sanctioned.',
+    reductionPctDisplay: '~31.0%*',
+    reductionRangeDisplay: '28–34% (Modeled)',
     reductionMid: 31.0,
-    reductionRange: "~31.0% (28–34%)",
-    savingsInr: "~₹4,100 Cr/yr",
-    isModeled: true,
-    rationale: "India's largest industrial consumer base (7.71 lakh) + ~29.8 GW renewables + 2.5 GW / 10 GWh BESS mandate (Nov 2026), tempered by unmetered farm power.",
-    barNormalized: { loss: 0.62, invest: 0.56, savings: 0.31 }
+    estimatedSavingsDisplay: '~₹4,100 Cr/yr*',
+    estimatedSavingsSub: 'Modeled annual recovery at 31.0% reduction',
+    scaleHeights: { loss: 3.4, invest: 3.85, savings: 2.75 },
+    leverageWhy:
+      'With ~29.8 GW renewables, a 2.5 GW / 10 GWh BESS mandate, and zero RDSS SCADA/DMS towns sanctioned, software-only edge DERMS + FLISR unlocks immediate state-level ROI.',
+    sourceIds: ['src-11', 'src-15', 'src-16', 'src-17']
   },
   {
-    id: "chennai",
-    label: "City (Chennai)†",
-    rdgmLossInr: "~₹2,640 Cr/yr",
-    rdgmLossDetail: "Modeled 20% load share of TNPDCL (Chennai peaked at 5,008–5,014 MW vs. TN 21,724 MW record)",
-    investmentInr: "~₹3,035 Cr/yr",
-    investmentDetail: "Modeled 20% share of TN FY26–27 Energy Budget (33,307 km LT + 2,005 km HT UG cabling; 0 RDSS SCADA/DMS towns)",
+    id: 'chennai',
+    level: 'City (Chennai)†',
+    shortLabel: 'Chennai',
+    annualLossesDisplay: '~₹2,640 Cr/yr',
+    annualLossesSub: 'Modeled 20% load share of TNPDCL†',
+    annualLossesDetail:
+      'Modeled at 20% of TNPDCL load share: Chennai hit 5,008–5,014 MW peak demand in June 2026 against Tamil Nadu’s 21,724 MW all-time record (Jul 14, 2026), backed by 33,307 km LT and 2,005 km HT underground cabling.',
+    currentInvestmentDisplay: '~₹3,035 Cr/yr',
+    currentInvestmentSub: 'Pro-rata 20% metro grid & subsidy share†',
+    currentInvestmentDetail:
+      'Dense urban ring feeders, underground HT/LT cables, commercial IT/data-center corridors, and high-value industrial loads make Chennai the highest-density edge AI beachhead.',
+    reductionPctDisplay: '~37.0%*',
+    reductionRangeDisplay: '34–40% (Modeled)',
     reductionMid: 37.0,
-    reductionRange: "~37.0% (34–40%)",
-    savingsInr: "~₹975 Cr/yr",
-    isModeled: true,
-    isCityModeled: true,
-    rationale: "Dense urban feeders, 10:30 PM AC/IT/metro peak after solar drop-off, minimal agricultural subsidy distortion—maximum edge-AI ROI.",
-    barNormalized: { loss: 0.48, invest: 0.44, savings: 0.37 }
+    estimatedSavingsDisplay: '~₹975 Cr/yr*',
+    estimatedSavingsSub: 'Modeled annual value at 37.0% reduction',
+    scaleHeights: { loss: 2.9, invest: 3.25, savings: 3.1 },
+    leverageWhy:
+      'Dense underground ring topology (33,307 km LT + 2,005 km HT) and concentrated commercial/data-center loads give GRIDMIND’s 4,004-asset Chennai digital twin its highest leverage (34–40%).',
+    sourceIds: ['src-15', 'src-16']
   }
 ];
 
 export const GRIDMIND_MODULES = [
   {
-    id: "M1",
-    name: "Thermal & Predictive Health",
-    headline: "+60 min Pre-Fault Warning",
-    metrics: ["+60 min lead time", "49 preventive directives", "30–40% industry AI failure cut"],
-    detail: "Forecasts transformer oil/winding thermal runaway before breakdown—directly targeting India's 1.3 million annual distribution transformer burnouts.",
-    onnxVerified: true
+    id: 'M1',
+    code: 'M1',
+    name: 'Predictive Thermal & Asset Health',
+    tagline: 'Detects transformer degradation before thermal runaway',
+    primaryMetric: '+60 min',
+    primaryMetricLabel: 'Pre-fault warning lead time',
+    secondaryMetrics: [
+      { label: 'Automated Directives', value: '49 directives' },
+      { label: 'Model Runtime', value: 'ONNX · SHA-256 Verified' },
+      { label: 'Target Failure Mode', value: 'DTR Winding / Oil Hot-Spot' }
+    ],
+    summary:
+      'Forecasts distribution transformer thermal stress 60 minutes ahead of failure, issuing 49 verified load-shedding and tap-adjustment directives before insulation breakdown occurs.'
   },
   {
-    id: "M2",
-    name: "Autonomous FLISR Healing",
-    headline: "42.38 min SAIDI Saved / Event",
-    metrics: ["42.38 min SAIDI saved", "0 / 4,004 false positives", "120 / 120 faults detected"],
-    detail: "Isolates faulted feeder sections and closes tie-switches automatically across 21 routine fault classes while escalating 3 major contingencies for operator approval.",
-    onnxVerified: true
+    id: 'M2',
+    code: 'M2',
+    name: 'Autonomous FLISR Self-Healing',
+    tagline: 'Isolates faults and restores unfaulted feeder sections',
+    primaryMetric: '42.38 min',
+    primaryMetricLabel: 'SAIDI saved per outage event',
+    secondaryMetrics: [
+      { label: 'False Positives', value: '0 / 4,004 assets' },
+      { label: 'Autonomous Scope', value: '21 / 24 fault classes' },
+      { label: 'Major Approval Gate', value: '3 / 24 human-in-loop' }
+    ],
+    summary:
+      'Executes sub-second fault location, isolation, and service restoration across looped feeders—saving 42.38 minutes of SAIDI per event with zero false positives across 4,004 Greater Chennai assets.'
   },
   {
-    id: "M3",
-    name: "MILP DER & BESS Dispatch",
-    headline: "2.55 ms Solve · 0.00 kWh Curtailment",
-    metrics: ["2.55 ms MILP solve", "-4.80% peak shaving", "$117.71 verified ToU savings"],
-    detail: "Co-optimizes rooftop solar, BESS, and EV loads under feeder thermal limits—ready for Tamil Nadu's 2.5 GW / 10 GWh BESS Policy (Nov 2026).",
-    onnxVerified: true
+    id: 'M3',
+    code: 'M3',
+    name: 'Sub-Millisecond MILP DERMS & BESS',
+    tagline: 'Zero-curtailment solar, EV, and storage dispatch',
+    primaryMetric: '2.55 ms',
+    primaryMetricLabel: 'MILP solver latency',
+    secondaryMetrics: [
+      { label: 'Peak Load Reduction', value: '-4.80%' },
+      { label: 'Solar Curtailment', value: '0.00 kWh' },
+      { label: 'ToU Economic Value', value: '$117.71 / cycle' }
+    ],
+    summary:
+      'Solves mixed-integer linear dispatch in 2.55 ms—shaving peak demand by 4.80%, eliminating solar curtailment to 0.00 kWh, and capturing $117.71 ToU arbitrage aligned with Tamil Nadu’s 2.5 GW / 10 GWh BESS mandate.'
   },
   {
-    id: "M4",
-    name: "Distribution Voltage State Estimation",
-    headline: "-75.28% Voltage RMSE Reduction",
-    metrics: ["-69.16% IEEE 13 (0.00724 p.u.)", "-75.28% IEEE 123 (0.00581 p.u.)", "OpenDSS AC power-flow"],
-    detail: "Reconstructs low-voltage feeder states even where legacy GIS maps drift or 56% of distribution transformers remain unmetered.",
-    onnxVerified: true
+    id: 'M4',
+    code: 'M4',
+    name: 'Physics-Validated State Estimation',
+    tagline: 'OpenDSS AC power-flow verification for stale GIS networks',
+    primaryMetric: '-75.28%',
+    primaryMetricLabel: 'IEEE 123-bus RMSE reduction',
+    secondaryMetrics: [
+      { label: 'IEEE 123-Bus RMSE', value: '0.00581 p.u.' },
+      { label: 'IEEE 13-Bus RMSE', value: '0.00724 p.u. (-69.16%)' },
+      { label: 'Physics Core', value: 'OpenDSS AC Power Flow' }
+    ],
+    summary:
+      'Fuses real-time telemetry with OpenDSS AC power flow to cut voltage estimation error by 69.16% on IEEE 13-bus and 75.28% on IEEE 123-bus feeders—remaining resilient even on outdated utility GIS maps.'
   },
   {
-    id: "M5",
-    name: "NTL Theft & FDI Cyber Lockout",
-    headline: "3/3 Recall · 0 FP · auto_disconnect: false",
-    metrics: ["4.51% NTL vs 9.92% AT&C", "3/3 recall, 0 false positives", "FDI_LOCKOUT_ACTIVE guard"],
-    detail: "Separates commercial theft from technical line heat with audit-first governance (no political auto-cutoffs) and blocks False Data Injection cyber spoofing.",
-    onnxVerified: true
+    id: 'M5',
+    code: 'M5',
+    name: 'Audit-First NTL & Cyber FDI Shield',
+    tagline: 'Catches revenue leakage and spoofing without remote cutoffs',
+    primaryMetric: '3 / 3',
+    primaryMetricLabel: 'NTL recall with 0 false positives',
+    secondaryMetrics: [
+      { label: 'Suspected NTL Isolated', value: '4.51% vs 9.92% AT&C' },
+      { label: 'Remote Cutoff Policy', value: 'auto_disconnect: false' },
+      { label: 'Cyber Spoof Defense', value: '422 FDI_LOCKOUT_ACTIVE' }
+    ],
+    summary:
+      'Separates 4.51% suspected non-technical loss from 9.92% baseline AT&C with 3/3 recall and 0 false positives, while locking out False Data Injection (FDI) attacks without ever triggering politically risky auto-disconnects.'
   }
 ];
 
 export const ENGINEERING_TRUST_BAR = [
-  { value: "564 / 564", label: "Automated tests passing (0 failed, mypy --strict clean)" },
-  { value: "8 / 8", label: "SHA-256-verified ONNX models running live" },
-  { value: "4,004 / 4,004", label: "Greater Chennai assets verified (0 false positives)" },
-  { value: "120 / 120", label: "5-suite × 24-destroyer matrix (3 Major / 21 Autonomous)" }
+  { metric: '564 / 564', label: 'Automated Tests Passing', detail: '0 failed · mypy --strict · 0 # type: ignore' },
+  { metric: '8 / 8', label: 'SHA-256 ONNX Models', detail: 'Cryptographically verified edge runtime' },
+  { metric: '4,004 / 4,004', label: 'Greater Chennai Assets', detail: '0 false positives · Live OpenDSS twin' },
+  { metric: '120 / 120', label: '5-Suite Fault Matrix', detail: '24 destroyers · 21 Autonomous / 3 Major' }
 ];
 
 export const COMPETITIVE_MATRIX = [
-  { vendor: "GridOS ADMS", parent: "GE Vernova", tier: "incumbent", flisr: "YES", derms: "YES", pdm: "Adjacent", voltage: "YES", ntl: "NO", edgeAi: "Cloud/microservices; >18% share ($973M SW)" },
-  { vendor: "EcoStruxure ADMS", parent: "Schneider Electric", tier: "incumbent", flisr: "YES", derms: "YES", pdm: "Adjacent", voltage: "YES", ntl: "NO", edgeAi: "On-prem heavy; $21.8M 5-yr TEI TCO (39% SI)" },
-  { vendor: "Spectrum Power / Gridscale X", parent: "Siemens", tier: "incumbent", flisr: "YES", derms: "YES", pdm: "Adjacent", voltage: "YES", ntl: "NO", edgeAi: "Split on-prem core + cloud SaaS (>$1.81B SW)" },
-  { vendor: "Network Manager", parent: "Hitachi Energy", tier: "incumbent", flisr: "YES", derms: "YES", pdm: "Partial", voltage: "YES", ntl: "NO", edgeAi: "Control-room core; custom engineering lock-in" },
-  { vendor: "Utilities NMS", parent: "Oracle Utilities", tier: "incumbent", flisr: "YES", derms: "YES", pdm: "Partial", voltage: "YES", ntl: "NO", edgeAi: "Hybrid/cloud; heavy GIS/CIS tuning (>61M cust.)" },
-  { vendor: "Karman (ex-Utilidata)", parent: "Rebranded Sep 2026", tier: "challenger", flisr: "NO", derms: "Partial", pdm: "Partial", voltage: "Local", ntl: "NO", edgeAi: "Hardware-tied (NVIDIA Jetson embedded in meters)" },
-  { vendor: "Uplight / AutoGrid", parent: "Octopus Energy (2026)", tier: "challenger", flisr: "NO", derms: "YES (VPP)", pdm: "NO", voltage: "Indirect", ntl: "NO", edgeAi: "Cloud SaaS VPP (8 GW flex); no OT FLISR" },
-  { vendor: "Tapestry", parent: "Alphabet / X", tier: "challenger", flisr: "NO", derms: "Indirect", pdm: "Visual", voltage: "Planning", ntl: "NO", edgeAi: "Google Cloud co-dev; sovereignty friction" },
-  { vendor: "Bidgely + Grid4C", parent: "Acquired Mar 2025", tier: "challenger", flisr: "NO", derms: "Partial", pdm: "Meter", voltage: "Load only", ntl: "YES (AMI)", edgeAi: "Cloud AMI SaaS; no closed-loop breaker control" },
-  { vendor: "GRIDMIND", parent: "Open-API Edge Twin", tier: "gridmind", flisr: "YES (ONNX)", derms: "YES (MILP)", pdm: "YES (ONNX)", voltage: "YES (ONNX)", ntl: "YES (ONNX)", edgeAi: "100% Software-Only Edge AI · FlexEDGE™ Ready" }
+  {
+    vendor: 'GE Vernova GridOS',
+    category: 'incumbent',
+    categoryLabel: 'Tier-1 Incumbent',
+    edgeOnnx: 'No (Cloud / On-Prem)',
+    softwareOnly: 'No (Legacy Hardware/SI)',
+    physicsAc: 'Yes',
+    openApi: 'Partial',
+    telecomEdge: 'No',
+    benchmarkNote: '>18% global ADMS share · $973M SW rev · >150M CMI/yr avoided · multi-year SI'
+  },
+  {
+    vendor: 'Schneider EcoStruxure ADMS',
+    category: 'incumbent',
+    categoryLabel: 'Tier-1 Incumbent',
+    edgeOnnx: 'No (Centralized)',
+    softwareOnly: 'No (39% SI / HW Ecosystem)',
+    physicsAc: 'Yes',
+    openApi: 'Partial',
+    telecomEdge: 'No',
+    benchmarkNote: '75+ utilities / 70M cust. · Forrester TEI $21.8M 5-yr TCO ($8.5M SI) · 184% ROI'
+  },
+  {
+    vendor: 'Siemens Spectrum / Gridscale X',
+    category: 'incumbent',
+    categoryLabel: 'Tier-1 Incumbent',
+    edgeOnnx: 'Split (On-Prem / Cloud)',
+    softwareOnly: 'No (Heavy SI)',
+    physicsAc: 'Yes',
+    openApi: 'Partial',
+    telecomEdge: 'No',
+    benchmarkNote: '>$1.81B SW segment · modular cloud transition but heavy legacy footprint'
+  },
+  {
+    vendor: 'Hitachi Energy Network Manager',
+    category: 'incumbent',
+    categoryLabel: 'Tier-1 Incumbent',
+    edgeOnnx: 'No (Central SCADA)',
+    softwareOnly: 'No (Custom Lock-In)',
+    physicsAc: 'Yes',
+    openApi: 'Limited',
+    telecomEdge: 'No',
+    benchmarkNote: '140+ countries · deep control-center incumbent with bespoke integration costs'
+  },
+  {
+    vendor: 'Oracle Utilities NMS',
+    category: 'incumbent',
+    categoryLabel: 'Tier-1 Incumbent',
+    edgeOnnx: 'No (Enterprise Server)',
+    softwareOnly: 'Partial (Heavy SI)',
+    physicsAc: 'Yes',
+    openApi: 'Partial',
+    telecomEdge: 'No',
+    benchmarkNote: '6/10 top US utilities · >61M customers · traditional utility IT procurement cycle'
+  },
+  {
+    vendor: 'Karman (ex-Utilidata)',
+    category: 'challenger',
+    categoryLabel: 'AI / Edge Challenger',
+    edgeOnnx: 'Yes (NVIDIA Jetson)',
+    softwareOnly: 'No (Meter Silicon Lock-In)',
+    physicsAc: 'Partial',
+    openApi: 'Limited',
+    telecomEdge: 'No',
+    benchmarkNote: 'Rebranded Sep 2026 · $60.3M Series C · requires custom hardware in smart meters'
+  },
+  {
+    vendor: 'Uplight / AutoGrid',
+    category: 'challenger',
+    categoryLabel: 'AI / Edge Challenger',
+    edgeOnnx: 'No (Cloud VPP)',
+    softwareOnly: 'Yes (Cloud SaaS)',
+    physicsAc: 'No (Market Dispatch)',
+    openApi: 'Yes',
+    telecomEdge: 'No',
+    benchmarkNote: 'Octopus Energy 2026 · 8 GW cloud VPP · no autonomous substation FLISR'
+  },
+  {
+    vendor: 'Tapestry (Alphabet / X)',
+    category: 'challenger',
+    categoryLabel: 'AI / Edge Challenger',
+    edgeOnnx: 'No (Cloud Twin)',
+    softwareOnly: 'Yes (Cloud)',
+    physicsAc: 'Yes (Planning)',
+    openApi: 'Partial',
+    telecomEdge: 'No',
+    benchmarkNote: 'Cloud-first grid visualization & planning · not an offline-resilient edge controller'
+  },
+  {
+    vendor: 'Bidgely + Grid4C',
+    category: 'challenger',
+    categoryLabel: 'AI / Edge Challenger',
+    edgeOnnx: 'No (Cloud AMI)',
+    softwareOnly: 'Yes (Cloud)',
+    physicsAc: 'No',
+    openApi: 'Yes',
+    telecomEdge: 'No',
+    benchmarkNote: 'Combined Mar 2025 · strong AMI disaggregation & NTL analytics · zero breaker control'
+  },
+  {
+    vendor: 'GRIDMIND (on Ecrio FlexEDGE™)',
+    category: 'gridmind',
+    categoryLabel: 'Edge AI + Physics',
+    edgeOnnx: 'Yes (8/8 SHA-256 ONNX)',
+    softwareOnly: 'Yes (100% Software)',
+    physicsAc: 'Yes (OpenDSS AC)',
+    openApi: 'Yes (Open API)',
+    telecomEdge: 'Yes (iota-e + 3GPP MCPTT)',
+    benchmarkNote: 'All 5 pillars · zero proprietary HW · WAN-offline resilient · CEA 2026 sovereign edge'
+  }
 ];
 
 export const ECRIO_SYNERGY = {
-  stack: [
-    { name: "FlexEDGE™ / iota-e", role: "Edge AI Workload Framework with native ONNX Model Plug-in, Alert Management Engine, and Connectivity Resilience (survives cloud/WAN outages)." },
-    { name: "FlexIMS™ / 3GPP MCPTT", role: "Mission-critical VoNR, VoLTE, RCS, and Push-to-Talk powering 2-way human-in-the-loop approval for GRIDMIND's 3 Major contingencies." },
-    { name: "iota-dm & iota-dg SDKs", role: "Mobile & smart-glasses HMI enabling field engineers to receive AI fault advisories and confirm switching commands with full audit logs." },
-    { name: "Certified Hardware Partners", role: "Intel Xeon/OpenVINO (Canonical K8s), Qualcomm Dragonwing QCS6490 (Edgecore MWC 2026), Qualcomm AI 100 (Lanner), Dell XR8000, SEMPRE.ai, and ADTL India NIB." }
+  platformFacts: [
+    'FlexIMS™ deployed across >100M devices globally',
+    'FlexEDGE™ / iota-e ships native Flexible AI Model Plug-in (ONNX-based)',
+    'Built-in Alert Management Engine, Connectivity Resilience & 3GPP MCPTT / VoNR / RCS',
+    'Field SDKs: iota-dm (mobile) & iota-dg (smart-glasses)',
+    'Certified OEMs: Intel Xeon / OpenVINO (Canonical K8s), Qualcomm Dragonwing QCS6490 (Edgecore MWC Mar 2026), Qualcomm AI 100 (Lanner Mar 2026), Dell PowerEdge XR8000, SEMPRE.ai, Airspan, Casa, Saviah',
+    'India Defense & Sovereign Channel: Bengaluru partner ADTL (5G/LTE Network-in-a-Box)'
   ],
-  marketDrivers: [
-    { metric: "22.60% CAGR", label: "IT, telecom & hyperscale data centers — fastest-growing ADMS vertical (Mordor 2026)" },
-    { metric: "$24.44B (2026)", label: "Global microgrid market; APAC fastest at 23.7% CAGR (Mordor Sep 2026)" },
-    { metric: "57% >$100K · 20% >$1M", label: "Data-center major outage cost thresholds (Uptime Institute 2026); $2.3M/hr auto mfg downtime (Siemens)" },
-    { metric: "8.5 ms 5G Latency", label: "MDPI Aug 2025 IEC 61850 substation test proves why ONNX inference MUST sit locally on FlexEDGE™" }
-  ],
-  commercialModels: [
-    { title: "OEM Appliance Bundle", desc: "Pre-load GRIDMIND ONNX inside Edgecore (QCS6490), Lanner (AI 100), or ADTL India NIB boxes alongside iota-e as a turnkey Edge AI Microgrid appliance." },
-    { title: "Workload Revenue-Share", desc: "Add GRIDMIND as a per-substation or per-MW recurring software SKU aligned cleanly with Ecrio's existing licensing & subscription model." },
-    { title: "60–90 Day Shadow-Mode POC", desc: "Non-intrusive shadow pilot (auto_disconnect: false) at an Indian private DISCOM (Torrent Dholera SIR, TPDDL) or hyperscale DC microgrid." }
+  empirical5gProof: {
+    citation: 'MDPI Energies (August 2025) — Empirical IEC 61850 5G Substation Evaluation',
+    meanLatencyMs: '8.5 ms mean latency',
+    syncAccuracy: '14.3% IEEE 1588 sub-0.1 ms sync accuracy',
+    takeaway:
+      'Proves ultra-fast relay protection must remain wired locally while Private 5G/LTE ($6.8B Private 5G + $6.54B Private LTE in 2026) excels at FLISR coordination, DER telemetry, and 3GPP MCPTT approval—making local ONNX inference inside FlexEDGE™ architecturally mandatory.'
+  },
+  privateDiscomBeachheads: [
+    'TPDDL (5.41% AT&C FY26)',
+    'BYPL (5.83% AT&C FY26)',
+    'BRPL (6.00% AT&C FY26)',
+    'Torrent Power (₹1,200 Cr Dholera SIR smart grid)',
+    'Adani Electricity · CESC · CPDL'
   ]
 };
 
-export const RDGM_FRONTS = [
-  {
-    id: "power",
-    title: "Power · Outages",
-    figure: "~47 min/day",
-    unit: "urban outage",
-    body: "State DISCOMs lose ~47 min/day urban and ~1.5 hrs/day rural supply (FY24–25) as peak demand hit 270.82 GW (May 2026)."
-  },
-  {
-    id: "energy",
-    title: "Energy · Leakage",
-    figure: "288.9 TWh",
-    unit: "Indian T&D losses",
-    body: "17.63% of generation lost in Indian T&D (FY23–24); 15.04% All-India DISCOM AT&C loss (FY24–25)."
-  },
-  {
-    id: "money",
-    title: "Money · Bleeding",
-    figure: "₹6,47,210 Cr",
-    unit: "accumulated losses",
-    body: "DISCOM losses and ₹7,26,378 Cr debt (Mar 2025); ~₹1.54 lakh Cr/yr leaked via AT&C."
-  },
-  {
-    id: "assets",
-    title: "Assets · Burnout",
-    figure: "1.3 million",
-    unit: "DTs burn out / yr",
-    body: "India's distribution transformers fail at ~10% nationally (>20% in northern states) amid 18–24 month replacement lead times."
-  }
-];
-
-export const CEA_REGULATIONS = {
-  title: "CEA (Cyber Security in Power Sector) Regulations, 2026",
-  effective: "Effective April 1, 2027",
-  requirements: [
-    "India data localization: AES-256 at rest, TLS 1.3 in transit",
-    "Strict IT/OT isolation with passive-only Level 0–2 monitoring",
-    "MFA jump-host vendor access",
-    "6-hour incident reporting",
-    "Annual CERT-In audits"
-  ],
-  gridmindFit: "GRIDMIND's local edge ONNX runtime keeps OT telemetry strictly on-premises—solving data sovereignty by design."
-};
-
 export const PRIMARY_SOURCES = [
-  {
-    n: 1,
-    title: "IEA — World Energy Investment 2026",
-    url: "https://iea.blob.core.windows.net/assets/64594543-cf6e-4fd9-8238-d3cae35daf48/WorldEnergyInvestment2026.pdf"
-  },
-  {
-    n: 2,
-    title: "World Bank / GFDRR — Business Costs of Unreliable Infrastructure",
-    url: "https://openknowledge.worldbank.org/bitstreams/91be6edc-ce92-5d83-ae04-3b8d287b470d/download"
-  },
-  {
-    n: 3,
-    title: "Mordor Intelligence — ADMS Market Report, Aug 2026",
-    url: "https://www.mordorintelligence.com/industry-reports/advanced-distribution-management-system-market"
-  },
-  {
-    n: 4,
-    title: "Global Market Insights — ADMS Market, Nov 2026",
-    url: "https://www.gminsights.com/industry-analysis/advanced-distribution-management-system-market"
-  },
-  {
-    n: 5,
-    title: "MarketsandMarkets — APAC DERMS & Edge Control, Sep 2026",
-    url: "https://www.marketsandmarkets.com/Market-Reports/geography/derms-architecture-and-edge-control-market/Asia-Pacific"
-  },
-  {
-    n: 6,
-    title: "Meticulous Research — DERMS Market, Oct 2026",
-    url: "https://www.meticulousresearch.com/product/distributed-energy-resource-management-systems-market-6365"
-  },
-  {
-    n: 7,
-    title: "Schneider Electric — Forrester TEI EcoStruxure ADMS, Oct 2025",
-    url: "https://blog.se.com/energy-management-energy-efficiency/2026/07/03/unlocking-grid-efficiency-and-roi-findings-from-a-forrester-total-economic-impact-study-of-schneider-electrics-ecostruxure-adms-with-embedded-derms/"
-  },
-  {
-    n: 8,
-    title: "GE Vernova — GridOS ADMS",
-    url: "https://www.gevernova.com/software/products/gridos/advanced-distribution-management-system"
-  },
-  {
-    n: 9,
-    title: "PFC India — Report on Performance of Power Utilities 2024–25",
-    url: "https://cms.pfcindia.co.in/media/documents/Report%20on%20Performance%20of%20Power%20Utilities%202024-25.pdf"
-  },
-  {
-    n: 10,
-    title: "Ministry of Power — RDSS Official Portal",
-    url: "https://rdss.powermin.gov.in/rdss"
-  },
-  {
-    n: 11,
-    title: "Rajya Sabha Unstarred Q943 — Smart Meters & RDSS, Jul 2026",
-    url: "https://powermin.gov.in/static/uploads/2026/07/f59419a881df9acc24bed8753f6d9fda.pdf"
-  },
-  {
-    n: 12,
-    title: "PIB PRID 2297225 — RDSS Works & SCADA/DMS, Aug 2026",
-    url: "https://www.pib.gov.in/PressReleaseDetail.aspx?PRID=2297225&reg=3&lang=1"
-  },
-  {
-    n: 13,
-    title: "Prayas Energy Group — DT & Feeder Smart Metering, Oct 2026",
-    url: "https://energy.prayaspune.org/power-perspectives/dt-feeder-smart-metering"
-  },
-  {
-    n: 14,
-    title: "CEA (Cyber Security in Power Sector) Regulations, 2026",
-    url: "https://ccc-consultants.org/cea-cyber-security-regulations-2026/"
-  },
-  {
-    n: 15,
-    title: "ICRA — TNPDCL Rating Rationale, Jun 26, 2026",
-    url: "https://www.icra.in/Rating/ShowRationalReportFilePdfViewer/143852"
-  },
-  {
-    n: 16,
-    title: "PRS India — Tamil Nadu Budget Analysis 2026–27",
-    url: "https://prsindia.org/files/budget/budget_state/tamil-nadu/2026/Budget_Analysis_2026-27-TN.pdf"
-  },
-  {
-    n: 17,
-    title: "Tamil Nadu BESS Policy, 2026",
-    url: "https://goodenough.energy/tamil-nadu-bess-policy-2026/"
-  },
-  {
-    n: 18,
-    title: "Ecrio Inc. — FlexEDGE™, iota-e & Edge AI Stack",
-    url: "https://www.ecrio.com/products/"
-  },
-  {
-    n: 19,
-    title: "MDPI Energies — 5G for IEC 61850 Substations, Aug 2025",
-    url: "https://www.mdpi.com/1996-1073/18/16/4387"
-  },
-  {
-    n: 20,
-    title: "Uptime Institute — Annual Outage Analysis 2026",
-    url: "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf"
-  }
+  { id: 'src-01', num: '01', category: 'Global Market', title: 'IEA — World Energy Investment 2026 ($550B/yr global grid capex)', url: 'https://iea.blob.core.windows.net/assets/64594543-cf6e-4fd9-8238-d3cae35daf48/WorldEnergyInvestment2026.pdf' },
+  { id: 'src-02', num: '02', category: 'Global Losses', title: 'World Bank / GFDRR — Lifelines: Power Outage Costs ($185B/yr lower-bound)', url: 'https://openknowledge.worldbank.org/bitstreams/91be6edc-ce92-5d83-ae04-3b8d287b470d/download' },
+  { id: 'src-03', num: '03', category: 'ADMS Market', title: 'Mordor Intelligence (Aug 2026) — Global ADMS Market ($4.31B → $10.53B, 19.60% CAGR)', url: 'https://www.mordorintelligence.com/industry-reports/advanced-distribution-management-system-market' },
+  { id: 'src-04', num: '04', category: 'ADMS Share', title: 'Global Market Insights (Nov 2026) — ADMS Competitive Share (Top 5 hold 67%)', url: 'https://www.gminsights.com/industry-analysis/advanced-distribution-management-system-market' },
+  { id: 'src-05', num: '05', category: 'APAC DERMS', title: 'MarketsandMarkets (Sep 2026) — APAC DERMS & Edge Control ($789.8M → $2.38B, 24.3% CAGR)', url: 'https://www.marketsandmarkets.com/Market-Reports/geography/derms-architecture-and-edge-control-market/Asia-Pacific' },
+  { id: 'src-06', num: '06', category: 'India DERMS', title: 'Meticulous Research (Oct 2026) — Global DERMS (India fastest country at 23.9% CAGR)', url: 'https://www.meticulousresearch.com/product/distributed-energy-resource-management-systems-market-6365' },
+  { id: 'src-07', num: '07', category: 'Legacy TCO', title: 'Schneider Electric / Forrester TEI (Jul 2026) — EcoStruxure ADMS ($21.8M 5-yr TCO, 39% SI)', url: 'https://blog.se.com/energy-management-energy-efficiency/2026/07/03/unlocking-grid-efficiency-and-roi-findings-from-a-forrester-total-economic-impact-study-of-schneider-electrics-ecostruxure-adms-with-embedded-derms/' },
+  { id: 'src-08', num: '08', category: 'Incumbent', title: 'GE Vernova — GridOS Advanced Distribution Management System', url: 'https://www.gevernova.com/software/products/gridos/advanced-distribution-management-system' },
+  { id: 'src-09', num: '09', category: 'India DISCOMs', title: 'PFC — Report on Performance of Power Utilities 2024–25 (15.04% AT&C, ₹6.47L Cr losses)', url: 'https://cms.pfcindia.co.in/media/documents/Report%20on%20Performance%20of%20Power%20Utilities%202024-25.pdf' },
+  { id: 'src-10', num: '10', category: 'RDSS', title: 'Ministry of Power — Revamped Distribution Sector Scheme (₹3,03,758 Cr)', url: 'https://rdss.powermin.gov.in/rdss' },
+  { id: 'src-11', num: '11', category: 'RDSS IT/OT', title: 'Ministry of Power (Jul 2026) — RDSS Sanctions & SCADA/DMS Breakdown (2.34% IT/OT+SCADA)', url: 'https://powermin.gov.in/static/uploads/2026/07/f59419a881df9acc24bed8753f6d9fda.pdf' },
+  { id: 'src-12', num: '12', category: 'Smart Meters', title: 'PIB India — Smart Meter Progress & Peak Demand Official Release', url: 'https://www.pib.gov.in/PressReleaseDetail.aspx?PRID=2297225&reg=3&lang=1' },
+  { id: 'src-13', num: '13', category: 'DTR Failures', title: 'Prayas Energy Group — DT & Feeder Smart Metering Analysis (1.3M DTR failures/yr)', url: 'https://energy.prayaspune.org/power-perspectives/dt-feeder-smart-metering' },
+  { id: 'src-14', num: '14', category: 'Cyber Law', title: 'CEA (Cyber Security in Power Sector) Regulations, 2026 (Effective Apr 1, 2027)', url: 'https://ccc-consultants.org/cea-cyber-security-regulations-2026/' },
+  { id: 'src-15', num: '15', category: 'Tamil Nadu', title: 'ICRA (Jun 2026) — TNPDCL Credit Rating Rationale (13.10% FY26 prov. AT&C)', url: 'https://www.icra.in/Rating/ShowRationalReportFilePdfViewer/143852' },
+  { id: 'src-16', num: '16', category: 'TN Budget', title: 'PRS India — Tamil Nadu Budget Analysis 2026–27 (₹15,176 Cr Energy BE)', url: 'https://prsindia.org/files/budget/budget_state/tamil-nadu/2026/Budget_Analysis_2026-27-TN.pdf' },
+  { id: 'src-17', num: '17', category: 'TN BESS', title: 'Tamil Nadu BESS Policy 2026 (Nov 2, 2026 — 2.5 GW / 10 GWh Mandate)', url: 'https://goodenough.energy/tamil-nadu-bess-policy-2026/' },
+  { id: 'src-18', num: '18', category: 'Ecrio Stack', title: 'Ecrio Inc. — FlexIMS™, FlexEDGE™ / iota-e, iota-dm & iota-dg Product Architecture', url: 'https://www.ecrio.com/products/' },
+  { id: 'src-19', num: '19', category: '5G Latency', title: 'MDPI Energies (Aug 2025) — Empirical IEC 61850 5G Substation Latency (8.5 ms / 14.3% PTP)', url: 'https://www.mdpi.com/1996-1073/18/16/4387' },
+  { id: 'src-20', num: '20', category: 'Data Centers', title: 'Uptime Institute — 2026 Annual Outage Analysis (57% >$100K, 20% >$1M)', url: 'https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2026.AnnualOutageAnalysis.pdf' }
 ];
-
-export const SOURCES = PRIMARY_SOURCES;
