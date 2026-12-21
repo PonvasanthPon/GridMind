@@ -1,494 +1,163 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GRIDMIND × Ecrio — Edge AI Digital Twin for Autonomous Power Distribution</title>
-  <meta name="description" content="Executive & engineering showcase of GRIDMIND: 100% software-only ONNX Edge AI ADMS + DERMS powered by OpenDSS physics, built to run natively on Ecrio FlexEDGE™ / iota-e." />
-  <meta name="theme-color" content="#F5F5F2" />
-  <link rel="icon" type="image/svg+xml" href="./playground/favicon.svg" />
-  <link rel="apple-touch-icon" href="./playground/icons/apple-touch-icon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles/showcase.css" />
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
-    }
-  }
-  </script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0E0E10">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GRIDMIND">
+  <title>Republic of Greater Chennai · GRIDMIND</title>
+  <meta name="description" content="Interactive 3D Greater Chennai 6-tier power distribution map — 400 kV generation and backbone, 230/110 kV hubs, 33/11 kV distribution, 427 Ward DTs, 415 V street mains and live building service drops.">
+  <meta property="og:title" content="Republic of Greater Chennai · GRIDMIND">
+  <meta property="og:description" content="Interactive 3D 6-tier Greater Chennai power distribution digital twin with 24 live grid fault simulators and real-time M1–M5 ONNX telemetry.">
+  <meta name="twitter:title" content="Republic of Greater Chennai · GRIDMIND">
+  <meta name="twitter:description" content="Interactive 3D 6-tier Greater Chennai power distribution digital twin with 24 live grid fault simulators and real-time M1–M5 ONNX telemetry.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-  <canvas id="gm-webgl-canvas" aria-hidden="true"></canvas>
+<body data-theme="day" class="sidebar-collapsed">
+  <a class="skip-link" href="#map">Skip to map</a>
 
-  <header id="top-nav">
-    <div class="nav-inner wrap">
-      <a class="brand" href="#act-problem" aria-label="GRIDMIND — For Ecrio Inc.">
-        <svg id="brand-mark" viewBox="0 0 512 512" aria-hidden="true">
-          <rect width="512" height="512" rx="116" fill="#141414"/>
-          <rect x="10" y="10" width="492" height="492" rx="106" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="4"/>
-          <path d="M294 94 L142 266 L246 266 L218 418 L370 246 L266 246 Z" fill="#FFFFFF"/>
-          <circle cx="256" cy="256" r="34" fill="#141414"/>
-          <circle cx="256" cy="256" r="19" fill="#0052FF"/>
-        </svg>
-        <span class="brand-word">GRIDMIND</span>
-        <span class="brand-divider" aria-hidden="true"></span>
-        <span class="brand-for">For Ecrio Inc.</span>
-      </a>
+  <main class="stage">
+    <div id="map" class="map" role="application" tabindex="0" aria-label="Interactive 3D map of the Greater Chennai six-tier power grid"></div>
 
-      <nav class="nav-links" aria-label="Five-act executive briefing">
-        <a href="#act-problem" data-nav-link="act-problem" class="is-active" aria-current="true">01 Problem</a>
-        <a href="#act-stakes" data-nav-link="act-stakes">02 Stakes</a>
-        <a href="#act-gridmind" data-nav-link="act-gridmind">03 GRIDMIND</a>
-        <a href="#act-architecture" data-nav-link="act-architecture">04 Architecture</a>
-        <a href="#act-ecrio" data-nav-link="act-ecrio">05 Why Ecrio</a>
-      </nav>
+    <!-- Minimal frosted-glass map controls panel (collapsed by default) -->
+    <div class="left-dock" id="leftDock">
+      <button class="sidebar-reopen glass-toggle" id="sidebarReopen" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open map controls" title="Open map controls">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"></path></svg>
+      </button>
 
-      <div class="nav-actions">
-        <button id="btn-open-sources" class="nav-text-btn" type="button" data-open-sources>Sources [20]</button>
-        <a class="pill-cta nav-cta" data-cta="playground" href="./playground/">Live Playground ↗</a>
-      </div>
+      <aside class="sidebar glass-panel is-collapsed" id="sidebar" aria-label="Map controls and camera presets" aria-hidden="true">
+        <div class="sidebar__head">
+          <div class="segmented segmented--drawer" role="group" aria-label="Basemap theme">
+            <button class="segmented__btn is-active" type="button" data-theme-btn="day" aria-pressed="true" title="Day basemap">Day</button>
+            <button class="segmented__btn" type="button" data-theme-btn="cad" aria-pressed="false" title="CAD engineering basemap">CAD</button>
+            <button class="segmented__btn" type="button" data-theme-btn="night" aria-pressed="false" title="Night jet-black basemap">Night</button>
+          </div>
+          <button class="sidebar-collapse" id="sidebarToggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Collapse map controls" title="Collapse map controls">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"></path></svg>
+          </button>
+        </div>
+
+        <div class="sidebar__scroll">
+          <section class="panel-section panel-section--nav" aria-label="Map navigation">
+            <div class="section-heading">
+              <h2>Navigation</h2>
+            </div>
+            <div class="view-tools" role="group" aria-label="Map view controls">
+              <button class="tool-btn" id="compassBtn" type="button" aria-label="Reset bearing to north" title="Reset bearing to north">
+                <span class="compass-needle" id="compassNeedle" aria-hidden="true">
+                  <svg viewBox="0 0 24 24">
+                    <path d="M12 3.2 15.9 12 12 10.5 8.1 12 12 3.2Z" class="compass-needle__north"></path>
+                    <path d="M12 20.8 8.1 12l3.9 1.5 3.9-1.5-3.9 8.8Z" class="compass-needle__south"></path>
+                    <circle cx="12" cy="12" r="1.25" class="compass-needle__hub"></circle>
+                  </svg>
+                </span>
+              </button>
+              <button class="tool-btn tool-btn--mode" id="tiltToggle" type="button" aria-pressed="true" aria-label="Switch to 2D view" title="Switch to 2D view">3D</button>
+              <button class="tool-btn tool-btn--zoom" id="zoomInBtn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+              <button class="tool-btn tool-btn--zoom" id="zoomOutBtn" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+              <button class="tool-btn tool-btn--reset" id="fitBtn" type="button" aria-label="Reset to Greater Chennai Overview" title="Reset to Greater Chennai Overview">Reset</button>
+            </div>
+          </section>
+
+          <section class="panel-section panel-section--presets" aria-label="Camera presets">
+            <div class="section-heading">
+              <h2>Camera presets</h2>
+            </div>
+            <div class="preset-list">
+              <button class="preset-btn" type="button" data-preset="overview"><span class="preset-btn__title">Greater Chennai Overview</span></button>
+              <button class="preset-btn" type="button" data-preset="ennore"><span class="preset-btn__title">Ennore &amp; Vallur Power Plants (3D)</span></button>
+              <button class="preset-btn" type="button" data-preset="pulianthope"><span class="preset-btn__title">Pulianthope 400kV GIS &amp; Basin Bridge</span></button>
+              <button class="preset-btn" type="button" data-preset="annanagar"><span class="preset-btn__title">Anna Nagar Street Grid (Every Home Wired)</span></button>
+              <button class="preset-btn" type="button" data-preset="tnagar"><span class="preset-btn__title">T. Nagar Commercial Density (z16.2)</span></button>
+              <button class="preset-btn" type="button" data-preset="omr"><span class="preset-btn__title">OMR Tidel &amp; Sholinganallur 400kV</span></button>
+              <button class="preset-btn" type="button" data-preset="ambattur"><span class="preset-btn__title">Ambattur Industrial Corridor</span></button>
+              <button class="preset-btn" type="button" data-preset="guindy"><span class="preset-btn__title">Guindy &amp; MAA Airport</span></button>
+            </div>
+          </section>
+        </div>
+      </aside>
     </div>
-  </header>
 
-  <main>
-    <!-- ================= ACT 01 · THE PROBLEM ================= -->
-    <section id="act-problem" class="act-section act-1 band-paper" aria-labelledby="act1-title">
-      <div class="wrap act-wrap">
-        <div class="act-grid act1-grid">
-          <div class="act-copy hero-copy">
-            <p class="kicker">01 / 05 — THE PROBLEM · REACTIVE DISTRIBUTION GRID MANAGEMENT</p>
-            <h1 id="act1-title">
-              <span class="reveal-line"><span>Grids wait</span></span>
-              <span class="reveal-line"><span>for failure</span></span>
-              <span class="reveal-line"><span>before</span></span>
-              <span class="reveal-line"><span>reacting.</span></span>
-            </h1>
-            <p class="lead">Legacy power distribution runs blind below high-voltage substations. Utilities discover faults only after transformers burn out, feeders trip, and customers lose power.</p>
+    <div class="map-status" id="mapStatus" role="status" aria-live="polite">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="statusText">Loading Greater Chennai 6-tier grid…</span>
+    </div>
 
-            <div class="mode-toggle" role="group" aria-label="Compare RDGM reactive failure with GRIDMIND proactive healing">
-              <button type="button" class="mode-btn is-active-fault" data-act1-mode="rdgm" aria-pressed="true">01 · RDGM (Reactive Failure)</button>
-              <button type="button" class="mode-btn" data-act1-mode="gridmind" aria-pressed="false">02 · GRIDMIND (Proactive Healing)</button>
-            </div>
-
-            <div id="act1-metrics" class="metrics-strip" aria-live="polite">
-              <div class="metric-cell">
-                <span class="metric-key" data-act1-key="detection">Detection</span>
-                <strong class="metric-val" data-act1-metric="detection">Post-Outage Call</strong>
-              </div>
-              <div class="metric-cell">
-                <span class="metric-key" data-act1-key="restoration">Restoration</span>
-                <strong class="metric-val" data-act1-metric="restoration">45–120 min (Manual)</strong>
-              </div>
-              <div class="metric-cell">
-                <span class="metric-key" data-act1-key="fate">Asset Fate</span>
-                <strong class="metric-val" data-act1-metric="fate">Thermal Burnout</strong>
-              </div>
-            </div>
-
-            <div class="cta-row">
-              <a class="text-link-arrow" href="#act-stakes">Read the Audited Stakes ↓</a>
-              <a class="pill-cta pill-cta-outline" data-cta="playground" href="./playground/">Launch Greater Chennai Playground ↗</a>
-            </div>
-          </div>
-
-          <div class="stage-col">
-            <div id="stage-act1" class="stage-slot" role="group" aria-label="Studio-lit 3D Greater Chennai distribution substation and 11 kV ring feeder">
-              <div id="act1-inspect" class="stage-inspect" hidden></div>
-              <span class="stage-hint">Drag to inspect · Click component</span>
-            </div>
-            <div class="stage-rail">
-              <span class="rail-index">FIG. 01</span>
-              <span class="rail-note">110/33 kV substation · 2 × 11 kV ring feeders · 6 DTRs · 3 FLISR switches · 12 urban blocks</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="loss-strip" aria-label="What RDGM costs India every year">
-          <div class="section-rule-head">
-            <h2 class="small-head">What RDGM Costs India Every Year</h2>
-            <span class="mono-note">Audited baselines · FY24–25 / May 2026</span>
-          </div>
-          <div class="loss-grid">
-            <article class="loss-item">
-              <span class="loss-tag">Power</span>
-              <p class="loss-stat">47 min/day urban · 1.5 hr/day rural</p>
-              <p>Average state DISCOM supply loss (FY24–25) as peak demand hit <strong>270.82 GW</strong> (May 2026).</p>
-            </article>
-            <article class="loss-item">
-              <span class="loss-tag">Energy</span>
-              <p class="loss-stat">288.9 TWh</p>
-              <p>Lost in Indian T&amp;D (17.63% of generation, FY23–24); <strong>15.04%</strong> All-India AT&amp;C loss (FY24–25).</p>
-            </article>
-            <article class="loss-item">
-              <span class="loss-tag">Money</span>
-              <p class="loss-stat">₹6,47,210 Cr</p>
-              <p>Accumulated DISCOM losses &amp; <strong>₹7,26,378 Cr</strong> debt; <strong>~₹1.54 lakh Cr/yr</strong> leaked via AT&amp;C.</p>
-            </article>
-            <article class="loss-item">
-              <span class="loss-tag">Assets</span>
-              <p class="loss-stat">1.3 million DTRs</p>
-              <p>Distribution transformers burn out annually in India (~10% failure rate; &gt;20% in northern states).</p>
-            </article>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ================= ACT 02 · THE STAKES ================= -->
-    <section id="act-stakes" class="act-section act-2 band-white" aria-labelledby="act2-title">
-      <div class="wrap act-wrap">
-        <header class="section-head">
-          <p class="kicker">02 / 05 — MARKET VALUE &amp; STAKES · AUDITED 4-LEVEL CASCADE</p>
-          <h2 id="act2-title">
-            <span class="reveal-line"><span>From ₹17.1 lakh crore globally to</span></span>
-            <span class="reveal-line"><span>₹2,640 crore in Chennai.</span></span>
-          </h2>
-        </header>
-
-        <div class="act2-grid">
-          <div class="act2-left">
-            <div class="seg-tabs" role="group" aria-label="Select geographic analysis level">
-              <button type="button" class="tab-btn" data-act2-level="global" aria-pressed="false">Global</button>
-              <button type="button" class="tab-btn is-active" data-act2-level="india" aria-pressed="true">National · India</button>
-              <button type="button" class="tab-btn" data-act2-level="tamilnadu" aria-pressed="false">State · Tamil Nadu</button>
-              <button type="button" class="tab-btn" data-act2-level="chennai" aria-pressed="false">City · Chennai</button>
-            </div>
-
-            <div class="stage-figure">
-              <div id="stage-act2" class="stage-slot" role="group" aria-label="Studio-lit 3D scale and savings monoliths on a machined aluminum turntable">
-                <span class="stage-hint">Drag to inspect · Click monolith</span>
-              </div>
-              <div class="numeric-labels" aria-live="polite">
-                <div class="num-label label-loss"><span>Annual RDGM loss</span><strong id="act2-label-loss">~₹1.54 lakh Cr/yr</strong></div>
-                <div class="num-label label-invest"><span>Investment to solve</span><strong id="act2-label-invest">₹3,03,758 Cr</strong></div>
-                <div class="num-label label-savings"><span>Projected GRIDMIND savings*</span><strong id="act2-label-savings">~₹40,800 Cr/yr*</strong></div>
-              </div>
-              <div class="stage-rail">
-                <span class="rail-index">FIG. 02</span>
-                <span class="rail-note">Crimson RDGM losses · brushed-aluminum investment · cobalt modeled savings · 4 engraved geographic scale rings</span>
-              </div>
-            </div>
-
-            <div class="leverage-callout">
-              <p class="kicker">WHY SOFTWARE LEVERAGE SCALES UP HERE</p>
-              <h3 id="act2-insight-title">India · ~26.5% modeled reduction</h3>
-              <p id="act2-insight">India is spending ₹2.84L Cr on meters and wires but only 2.34% on IT/OT &amp; SCADA intelligence—giving edge AI outsized leverage on DTR burnout prevention, FLISR, and audit-first NTL detection.</p>
-              <p class="fine-print" id="act2-detail-loss"></p>
-              <p class="fine-print" id="act2-detail-invest"></p>
-            </div>
-          </div>
-
-          <div class="act2-right">
-            <div class="table-scroll">
-              <table class="swiss-table act2-table" aria-label="Audited four-level RDGM losses, investment and projected savings">
-                <thead>
-                  <tr>
-                    <th scope="col">Analysis Level</th>
-                    <th scope="col">Annual RDGM Losses (INR)</th>
-                    <th scope="col">Investment to Solve (INR)</th>
-                    <th scope="col">Projected GRIDMIND Reduction (%)*</th>
-                    <th scope="col">Projected Annual Savings (INR)*</th>
-                  </tr>
-                </thead>
-                <tbody id="act2-table-body"></tbody>
-              </table>
-            </div>
-            <div class="table-notes">
-              <p class="fine-print" id="fx-footnote"></p>
-              <p class="fine-print">*Modeled projections anchored to industry ADMS benchmarks and GRIDMIND simulation metrics. †Chennai modeled at 20% of TNPDCL load share (5,008–5,014 MW Jun 2026 peak vs. 21,724 MW TN record).</p>
-            </div>
-
-            <div class="velocity-strip">
-              <article class="velocity-item">
-                <span class="velocity-kpi">2.34%</span>
-                <p>Pure IT/OT (₹3,999 Cr) + SCADA/DMS (₹2,627 Cr) share of India's ₹2.84L Cr RDSS sanctions. Tamil Nadu has <strong>0 SCADA/DMS towns</strong> and only <strong>₹3 Cr IT/OT</strong> sanctioned.</p>
-              </article>
-              <article class="velocity-item">
-                <span class="velocity-kpi">$21.8M / 39% SI</span>
-                <p>Legacy ADMS deployments cost <strong>$5M–$50M</strong> and take <strong>12–18+ months</strong> (Forrester TEI: $21.8M 5-yr TCO with $8.5M spent solely on SI, commissioning &amp; training).</p>
-              </article>
-              <article class="velocity-item">
-                <span class="velocity-kpi">22.60% CAGR</span>
-                <p>IT, telecom &amp; hyperscale data centers are the fastest-growing ADMS vertical, while APAC DERMS &amp; Edge Control surges at <strong>24.3% CAGR</strong> ($789.8M → $2.38B by 2031).</p>
-              </article>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ================= ACT 03 · ENTER GRIDMIND ================= -->
-    <section id="act-gridmind" class="act-section act-3 band-paper" aria-labelledby="act3-title">
-      <div class="wrap act-wrap">
-        <header class="section-head">
-          <p class="kicker">03 / 05 — THE SOLUTION · EDGE AI DIGITAL TWIN</p>
-          <h2 id="act3-title">
-            <span class="reveal-line"><span>Five verified ONNX modules.</span></span>
-            <span class="reveal-line"><span>Zero proprietary hardware lock-in.</span></span>
-          </h2>
-          <p class="lead"><strong>GRIDMIND</strong> is a 100% software-only, open-API Edge AI ADMS + DERMS engine fusing real AC power-flow physics (<strong>OpenDSS</strong>) with <strong>8/8 SHA-256-verified ONNX models</strong>—delivering sub-second edge control without multi-year SI overhauls.</p>
-        </header>
-
-        <div class="act3-grid">
-          <div class="act3-left">
-            <div class="seg-tabs module-tabs" role="group" aria-label="Select GRIDMIND ONNX module">
-              <button type="button" class="tab-btn" data-act3-module="M1" aria-pressed="false">M1 Thermal</button>
-              <button type="button" class="tab-btn is-active" data-act3-module="M2" aria-pressed="true">M2 FLISR</button>
-              <button type="button" class="tab-btn" data-act3-module="M3" aria-pressed="false">M3 MILP</button>
-              <button type="button" class="tab-btn" data-act3-module="M4" aria-pressed="false">M4 Voltage SE</button>
-              <button type="button" class="tab-btn" data-act3-module="M5" aria-pressed="false">M5 NTL/FDI</button>
-            </div>
-            <div id="act3-detail" class="module-detail" aria-live="polite"></div>
-          </div>
-
-          <div class="act3-right stage-col">
-            <div id="stage-act3" class="stage-slot" role="group" aria-label="Studio-lit 3D exploded five-layer ONNX and physics stack">
-              <span class="stage-hint">Drag to inspect · Click a layer</span>
-            </div>
-            <div class="stage-rail">
-              <span class="rail-index">FIG. 03</span>
-              <span class="rail-note">M1 thermal → M2 FLISR → M3 MILP / BESS → M4 voltage SE → M5 NTL &amp; FDI shield</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="matrix-block">
-          <div class="section-rule-head matrix-head">
-            <div>
-              <p class="kicker">COMPETITIVE WHITESPACE · 10 PLATFORMS</p>
-              <h3 class="subhead">GRIDMIND is the only 100% software-only, OpenDSS-validated, ONNX edge platform across all five pillars.</h3>
-            </div>
-            <div class="seg-tabs matrix-filters" role="group" aria-label="Filter competitive matrix">
-              <button type="button" class="tab-btn is-active" data-matrix-filter="all" aria-pressed="true">All 10</button>
-              <button type="button" class="tab-btn" data-matrix-filter="incumbent" aria-pressed="false">Tier-1 Incumbents (5)</button>
-              <button type="button" class="tab-btn" data-matrix-filter="challenger" aria-pressed="false">AI / Edge Challengers (4)</button>
-            </div>
-          </div>
-          <div class="table-scroll">
-            <table class="swiss-table matrix-table" aria-label="Competitive whitespace matrix across ten ADMS and edge AI platforms">
-              <thead>
-                <tr>
-                  <th scope="col">Platform</th>
-                  <th scope="col">Edge ONNX</th>
-                  <th scope="col">100% Software-Only</th>
-                  <th scope="col">AC Physics</th>
-                  <th scope="col">Open API</th>
-                  <th scope="col">Telecom Edge</th>
-                  <th scope="col">Benchmark Note</th>
-                </tr>
-              </thead>
-              <tbody id="matrix-tbody"></tbody>
-            </table>
-          </div>
-          <p class="fine-print" id="matrix-note">Showing 10 platforms · GRIDMIND pinned as benchmark row.</p>
-        </div>
-
-        <div class="proof-strip">
-          <div class="proof-grid" id="engineering-trust-strip"></div>
-          <div class="proof-cta-row">
-            <span id="bridge-health-badge" class="bridge-badge" data-state="checking" role="status" aria-live="polite">Checking bridge…</span>
-            <a class="pill-cta" data-cta="playground" href="./playground/">Test Live on Greater Chennai (4,004 Assets) ↗</a>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ================= ACT 04 · ARCHITECTURE ================= -->
-    <section id="act-architecture" class="act-section act-4 band-stone" aria-labelledby="act4-title">
-      <div class="wrap act-wrap">
-        <header class="section-head centered-head">
-          <p class="kicker">04 / 05 — UNDER THE HOOD · DETERMINISTIC PHYSICS &amp; GOVERNANCE</p>
-          <h2 id="act4-title">
-            <span class="reveal-line"><span>Physics validates every AI decision</span></span>
-            <span class="reveal-line"><span>before a single breaker moves.</span></span>
-          </h2>
-        </header>
-
-        <div class="act4-stage-wrap">
-          <div id="stage-act4" class="stage-slot stage-slot-wide" role="group" aria-label="Studio-lit 3D four-stage deterministic physics and governance pipeline">
-            <span class="stage-hint">Drag to inspect · Trigger a scenario below</span>
-          </div>
-        </div>
-
-        <div class="scenario-rail" role="group" aria-label="Trigger Act 4 scenario">
-          <button type="button" class="tab-btn is-active" data-act4-scenario="routine" aria-pressed="true">Trigger Routine Fault (21/24)</button>
-          <button type="button" class="tab-btn" data-act4-scenario="major" aria-pressed="false">Trigger Major Contingency (3/24)</button>
-          <button type="button" class="tab-btn" data-act4-scenario="fdi" aria-pressed="false">Trigger FDI Cyber Spoof</button>
-        </div>
-        <div id="act4-status-log" class="status-line" role="status" aria-live="polite">ROUTINE FAULT · 21 / 24 AUTONOMOUS · OpenDSS AC verified → 8/8 ONNX + 2.55 ms MILP → Cobalt autonomous gate heals seamlessly.</div>
-
-        <div class="two-col-editorial">
-          <article class="editorial-col">
-            <p class="kicker">STATUTORY COMPLIANCE · EFFECTIVE APRIL 1, 2027</p>
-            <h3>CEA (Cyber Security in Power Sector) Regulations, 2026</h3>
-            <p>Binding India data localization (AES-256 / TLS 1.3), strict passive-only Level 0–2 OT monitoring, MFA jump-host vendor access, 6-hour incident reporting, and annual CERT-In audits. Local edge ONNX satisfies sovereignty by architecture.</p>
-            <ul class="hairline-list">
-              <li>India data localization · AES-256 at rest / TLS 1.3 in transit</li>
-              <li>Strict IT/OT isolation · passive-only Level 0–2 OT monitoring</li>
-              <li>MFA jump-host vendor access · 6-hour incident reporting</li>
-              <li>Annual CERT-In audits · on-prem edge inference keeps telemetry local</li>
-            </ul>
-          </article>
-          <article class="editorial-col">
-            <p class="kicker">AUDIT-FIRST GOVERNANCE</p>
-            <h3>auto_disconnect: false</h3>
-            <p>After Uttar Pradesh's May 2026 prepaid smart-meter rollback and the 2026 CEA amendment removing mandatory prepayment, GRIDMIND enforces zero remote auto-disconnections and tolerates stale legacy GIS maps via telemetry-driven state estimation.</p>
-            <p class="fine-print">Passive OT intake · <code>GENERIC_OPEN_API_EMULATION</code> · <code>proprietary_sdk_used: false</code> · hard lockout on FDI (<code>422 FDI_LOCKOUT_ACTIVE</code>).</p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- ================= ACT 05 · WHY ECRIO ================= -->
-    <section id="act-ecrio" class="act-section act-5 band-white" aria-labelledby="act5-title">
-      <div class="wrap act-wrap">
-        <div class="act-grid act5-grid">
-          <div class="act-copy act5-left">
-            <p class="kicker">05 / 05 — STRATEGIC FIT · BUILT FOR ECRIO INC.</p>
-            <h2 id="act5-title">
-              <span class="reveal-line"><span>Ecrio built the edge communication</span></span>
-              <span class="reveal-line"><span>nervous system. GRIDMIND is the</span></span>
-              <span class="reveal-line"><span>grid brain that runs on it.</span></span>
-            </h2>
-            <p class="lead">Ecrio's <strong>FlexEDGE™ / iota-e</strong> platform already ships with a Flexible AI Model Plug-in (ONNX-based), Connectivity Resilience, and 3GPP MCPTT—certified on Intel/Canonical, Qualcomm Dragonwing/AI 100 (Edgecore, Lanner), Dell XR8000, and India defense partner ADTL. GRIDMIND drops straight into iota-e as a zero-fork vertical workload, turning Private 5G pipes into autonomous grid control.</p>
-
-            <div class="act5-rail">
-              <div class="seg-tabs" role="group" aria-label="Ecrio FlexEDGE scenario controls">
-                <button type="button" class="tab-btn is-active" data-act5-mode="normal" aria-pressed="true">Normal · Edge + Cloud Sync</button>
-                <button type="button" class="tab-btn" data-act5-mode="wan-cut" aria-pressed="false">Simulate WAN / Cloud Blackout</button>
-                <button type="button" class="tab-btn" data-act5-mode="mcptt" aria-pressed="false">Major Fault → 3GPP MCPTT Approval</button>
-              </div>
-              <button id="btn-act5-explode" type="button" class="rail-btn" aria-pressed="false">Explode / Assemble Stack</button>
-            </div>
-            <div id="act5-status-log" class="status-line" role="status" aria-live="polite">NORMAL · EDGE + CLOUD SYNC · local wired OT + 2.55 ms ONNX inference + supervisory cloud link active.</div>
-
-            <div class="platform-facts">
-              <p class="kicker">ECRIO PLATFORM ARCHITECTURE</p>
-              <ul id="ecrio-facts-list" class="hairline-list"></ul>
-            </div>
-          </div>
-
-          <div class="stage-col act5-right">
-            <div id="stage-act5" class="stage-slot" role="group" aria-label="Studio-lit 3D Ecrio FlexEDGE iota-e appliance with GRIDMIND ONNX blade and 3GPP MCPTT loop">
-              <div class="layer-legend" aria-hidden="true">
-                <span>L3 · GRIDMIND ONNX Plug-in — 100% Software</span>
-                <span>L2 · Ecrio FlexEDGE™ / iota-e — Alert Engine + MCPTT</span>
-                <span>L1 · Canonical Ubuntu / Kubernetes / OpenVINO</span>
-                <span>L0 · OEM Hardware — Edgecore / Lanner / ADTL NIB</span>
-              </div>
-              <span class="stage-hint">Drag to inspect · Click blade to explode</span>
-            </div>
-            <div class="stage-rail">
-              <span class="rail-index">FIG. 05</span>
-              <span class="rail-note">Wired OT → iota-e / ONNX blade → 3GPP MCPTT field loop → optional cloud/WAN</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="fifth-callout">
-          <div class="section-rule-head">
-            <p class="kicker">EMPIRICAL PRIVATE 5G PROOF</p>
-            <span class="mono-note">MDPI Energies · August 2025 · IEC 61850 substation evaluation</span>
-          </div>
-          <div class="fifth-grid">
-            <div class="fifth-metric"><strong>8.5 ms</strong><span>mean latency</span></div>
-            <div class="fifth-metric"><strong>14.3%</strong><span>IEEE 1588 sub-0.1 ms sync accuracy</span></div>
-            <p id="ecrio-5g-takeaway" class="fifth-copy"></p>
-          </div>
-          <div class="private-discom-row">
-            <span class="mono-note">INDIA PRIVATE-DISCOM BEACHHEADS</span>
-            <ul id="private-discom-list" class="inline-tags"></ul>
-          </div>
-        </div>
-
-        <div class="advantages-block">
-          <div class="section-rule-head">
-            <p class="kicker">FOUR STRATEGIC ADVANTAGES FOR ECRIO</p>
-            <span class="mono-note">Commercial &amp; engineering upside</span>
-          </div>
-          <div class="advantages-grid">
-            <article class="advantage-item">
-              <span class="adv-index">01</span>
-              <h3>From Comms Pipe to Closed-Loop Action</h3>
-              <p>Realizes Ecrio's March 2026 Edgecore MWC vision (<em>"from AI detection to decision to action"</em>) in power distribution.</p>
-            </article>
-            <article class="advantage-item">
-              <span class="adv-index">02</span>
-              <h3>Captures the 22.60% CAGR Non-Utility Breakout</h3>
-              <p>Global microgrids hit <strong>$24.44B in 2026</strong> (APAC <strong>23.7% CAGR</strong>); hyperscale AI data centers (<strong>57% of outages &gt;$100K, 20% &gt;$1M</strong>, Uptime Institute 2026) and automotive plants (<strong>$2.3M/hr downtime</strong>, Siemens) buy on avoided-downtime ROI in months.</p>
-            </article>
-            <article class="advantage-item">
-              <span class="adv-index">03</span>
-              <h3>Immediate India Sovereign Channel</h3>
-              <p>Pairs Ecrio's Bengaluru partner <strong>ADTL</strong> (5G/LTE NIB) and India-educated C-suite with fast-moving Indian private DISCOMs (<strong>TPDDL 5.41% AT&amp;C</strong>, <strong>Torrent Power ₹1,200 Cr Dholera SIR</strong>, <strong>Adani Electricity</strong>, <strong>BSES</strong>).</p>
-            </article>
-            <article class="advantage-item">
-              <span class="adv-index">04</span>
-              <h3>Zero Hardware R&amp;D Overhead</h3>
-              <p>Unlike Karman ($60.3M+ custom NVIDIA Jetson meter silicon), GRIDMIND is <strong>100% ONNX software</strong> running on Ecrio's already-certified OEM boxes.</p>
-            </article>
-          </div>
-        </div>
-
-        <div class="pathways-block">
-          <div class="section-rule-head">
-            <p class="kicker">THREE COMMERCIAL PATHWAYS</p>
-            <span class="mono-note">Ready-to-execute models</span>
-          </div>
-          <div class="pathways-grid">
-            <article class="pathway-item">
-              <span class="path-index">01 · OEM Appliance Bundle</span>
-              <p>Turnkey <em>Edge AI Microgrid Box</em> on Edgecore / Lanner / ADTL NIB.</p>
-            </article>
-            <article class="pathway-item">
-              <span class="path-index">02 · Workload Revenue-Share</span>
-              <p>Per-substation or per-MW recurring add-on SKU inside Ecrio's existing licensing model.</p>
-            </article>
-            <article class="pathway-item">
-              <span class="path-index">03 · 60–90 Day Shadow-Mode POC</span>
-              <p>Non-intrusive pilot (<code>auto_disconnect: false</code>) at an Indian private DISCOM or hyperscale DC microgrid.</p>
-            </article>
-          </div>
-        </div>
-      </div>
-    </section>
+    <noscript>
+      <div class="noscript">JavaScript is required to render the 3D Greater Chennai 6-tier power grid map.</div>
+    </noscript>
   </main>
 
-  <footer id="site-footer">
-    <div class="wrap footer-inner">
-      <p class="kicker footer-kicker">LIVE ENGINE · 4,004 GREATER CHENNAI ASSETS</p>
-      <h2 class="footer-headline">
-        <span class="reveal-line"><span>Test the live ONNX engine on 4,004</span></span>
-        <span class="reveal-line"><span>Greater Chennai assets.</span></span>
-      </h2>
-      <div class="footer-actions">
-        <a class="pill-cta pill-cta-cobalt" data-cta="playground" href="./playground/">Launch Live Playground ↗</a>
-        <button type="button" class="pill-outline" data-open-sources>Inspect 20 Primary Sources</button>
-        <a class="pill-outline" href="https://github.com/PonvasanthPon/GridMind" target="_blank" rel="noopener noreferrer">GitHub Repository ↗</a>
-      </div>
-      <p class="footer-attribution">GRIDMIND · Authored by Ponvasanth · Prepared for Ecrio Inc. Executive &amp; Engineering Review · Audited Data Anchored to December 21, 2026 (FX ₹92.40/USD).</p>
-    </div>
-  </footer>
+  <aside id="telemetryPanel" class="telemetry-panel" aria-hidden="true" aria-label="Live Asset Telemetry Studio"></aside>
+  <section id="destructionDock" class="destruction-dock" aria-hidden="true" aria-label="Grid Destruction and Edge-Case Arsenal" data-open="false"></section>
 
-  <aside id="sources-drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="sources-title">
-    <div id="sources-backdrop"></div>
-    <div class="drawer-panel">
-      <div class="drawer-head">
-        <div>
-          <p class="kicker">PRIMARY SOURCES · 20</p>
-          <h2 id="sources-title">Audited source ledger</h2>
-        </div>
-        <button id="btn-close-sources" type="button" class="drawer-close" aria-label="Close sources drawer">Close ×</button>
+  <div id="gridmindHud" aria-live="polite">
+    <section id="gridmindIsland" class="gm-island" data-state="off" data-status="off" data-tone="neutral" data-phase="IDLE" data-expanded="false" aria-label="GRIDMIND real engine status">
+      <div class="gm-island__bar">
+        <button id="gridmindPill" type="button" aria-expanded="false" aria-controls="gridmindOfflinePopover" aria-pressed="false" aria-label="Turn GRIDMIND on" title="Click to turn GRIDMIND ON">
+          <span class="gridmind-pill__dot" id="gridmindPillDot" aria-hidden="true"></span>
+          <span class="gridmind-pill__brand" id="gridmindPillBrand">GRIDMIND</span>
+          <span class="gridmind-pill__state" id="gridmindPillState">OFF</span>
+          <span class="gridmind-pill__badge" id="gridmindPillBadge" hidden>8 ONNX</span>
+          <span class="gridmind-pill__active" id="gridmindPillActive" hidden></span>
+        </button>
+        <button type="button" class="gm-audio-btn" id="gridmindAudioBtn" aria-pressed="false" aria-label="Mute GRIDMIND alert audio" title="Mute alert audio">
+          <svg class="gm-audio-btn__on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6h2.2L8 3.4v9.2L4.7 10H2.5z"/><path d="M10.3 5.7a3.2 3.2 0 0 1 0 4.6M12.2 3.8a5.8 5.8 0 0 1 0 8.4"/></svg>
+          <svg class="gm-audio-btn__off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6h2.2L8 3.4v9.2L4.7 10H2.5z"/><path d="m10.4 6.1 3.2 3.8M13.6 6.1l-3.2 3.8"/></svg>
+        </button>
+        <button type="button" class="gm-expand-btn" id="gridmindIslandExpand" aria-label="Expand GRIDMIND work order details" aria-expanded="false" title="Inspect work order details" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.2 3.5 3.6 3.5-3.6"/></svg>
+        </button>
       </div>
-      <p class="fine-print">Every audited market baseline, engineering benchmark, regulatory rule, and modeled projection on this page maps to one of these 20 primary sources.</p>
-      <ol id="sources-list" class="sources-list"></ol>
+      <div class="gm-island__body" id="gridmindIslandBody">
+        <div class="gm-island__inner" id="gridmindIslandInner"></div>
+      </div>
+    </section>
+    <div id="gridmindOfflinePopover" class="gridmind-popover" role="dialog" aria-label="GRIDMIND local bridge offline" aria-hidden="true" hidden>
+      <button type="button" class="gridmind-popover__close" id="gridmindOfflineClose" aria-label="Dismiss offline notice" title="Dismiss offline notice">×</button>
+      <p class="gridmind-popover__status" id="gridmindOfflineStatus">Real Python/ONNX engine not reachable on 127.0.0.1:8765</p>
+      <div class="gridmind-popover__row">
+        <code class="gridmind-command" id="gridmindCommand">.venv/bin/python scripts/playground_gridmind_bridge.py</code>
+        <button type="button" class="gridmind-mini" id="gridmindCopyBtn">Copy</button>
+      </div>
+      <div class="gridmind-popover__row gridmind-popover__row--cloud">
+        <input type="url" class="gridmind-bridge-input" id="gridmindBridgeUrlInput" name="gridmindBridgeUrl" placeholder="https://your-space.hf.space" aria-label="Cloud bridge URL" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
+        <button type="button" class="gridmind-action-btn gridmind-connect-btn" id="gridmindConnectBtn">Connect</button>
+      </div>
+      <div class="gridmind-popover__row">
+        <button type="button" class="gridmind-action-btn gridmind-retry" id="gridmindRetryBtn">Retry</button>
+      </div>
     </div>
-  </aside>
+  </div>
+  <div id="gridmindAlertVignette" aria-hidden="true"></div>
 
-  <script type="module" src="./js/showcase_ui.js"></script>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="chennai_grid_data.js"></script>
+  <script src="chennai_distribution_data.js"></script>
+  <script src="topology_engine.js"></script>
+  <script src="building_connector.js"></script>
+  <script src="telemetry_charts.js"></script>
+  <script src="telemetry_panel.js"></script>
+  <script src="destruction_engine.js"></script>
+  <script src="map.js"></script>
+  <script src="./gridmind_client.js"></script>
+  <script>
+    window.addEventListener('load', () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      }
+    });
+  </script>
 </body>
 </html>

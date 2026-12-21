@@ -3,7 +3,7 @@
  * Keeps the static playground shell available offline while passing every
  * live bridge / AI engine request straight through to the network.
  */
-const PLAYGROUND_CACHE = 'gridmind-playground-v2';
+const PLAYGROUND_CACHE = 'gridmind-playground-v3';
 const FONTS_CACHE = 'gridmind-fonts-v1';
 const PLAYGROUND_PREFIX = 'gridmind-playground-';
 
